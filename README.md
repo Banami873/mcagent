@@ -9,8 +9,9 @@
 ## 当前状态（2026-12-18 夜）
 
 - 设计：`docs/requirements-v0.2.md` + `docs/cross-machine.md`（跨机修订）。
-- 代码：M0/M1 骨架与插件核心逻辑、模组骨架（见各仓库 README 与 `docs/progress-2026-12-18.md`）。
-- 需要人工验收的事项见 `docs/progress-2026-12-18.md` 末尾。
+- 插件：核心 + AstrBot 入口 + 协议 v1 已完成，63 个测试通过（`astrbot-plugin/`）。
+- 模组：源码已写完（纯 Java 单测已写），**未编译验证**（本机无 JDK 25 / Gradle），见 `fabric-mod/README.md`。
+- 需要人工验收的事项见 `docs/progress-2026-12-18.md` 第 2 节。
 
 ## 快速入口
 
