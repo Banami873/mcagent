@@ -1,0 +1,5 @@
+# 子项目各自是独立 git 仓库，根仓库只跟踪总览文档
+astrbot-plugin/
+fabric-mod/
+.workbuddy-ai/
+.DS_Store
