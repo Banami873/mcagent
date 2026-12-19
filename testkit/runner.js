@@ -54,8 +54,11 @@ async function runRound({ round, outFile, fullWait, followerOnline, sidecarHandl
       } else {
         if (typeof spec.waitBefore === 'function') await spec.waitBefore(ctx);
         if (Array.isArray(spec.prepare)) {
-          for (const line of spec.prepare) await consoleCmd(line);
-          await sleep(spec.prepareDelayMs ?? 500);
+          for (const line of spec.prepare) {
+            await consoleCmd(line);
+            await sleep(spec.prepareStepMs ?? 120);
+          }
+          await sleep(spec.prepareDelayMs ?? 600);
         }
         res = await ctx.request(spec.method, spec.path, spec.body, spec.timeoutMs ?? 15000);
         verdict = await spec.expect(res, ctx);

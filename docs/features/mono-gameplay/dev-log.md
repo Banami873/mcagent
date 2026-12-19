@@ -453,3 +453,92 @@
   - 控制台/架设说明：`E:/tmp/gate0-*.js`、`E:/tmp/stagec-e2e.py` 为本次临时驱动（不入库）；平台与难度改动只存在于隔离测试服存档。
 - **环境现状**：`Mcc.Cli.exe` 已停（原 PID 50928）；隔离测试服已控制台 `stop` 正常退出，8765 / 25575 / 18765 / 25576 均无监听；sidecar 已停；AstrBot 6185 仍在监听（PID 45248，未重载）；真实 MC 客户端 `java.exe`（PID 50936）未触碰。恢复隔离测试：Java 25 在 `E:/mcagent/tools/testserver` 跑 `fabric-server-launch.jar nogui`，需要控制台时用临时驱动或手工输入；恢复 MCC 降级通道：启动 `Mcc.Cli.exe` 并 `/connect 127.0.0.1:25575`（会占回 8765，先停 sidecar）。
 - **回退**：插件 `git revert 0856b62`（`player_client.py` 回到仅 MCC；`config.py`/schema 去掉 `backend`，默认 MCC 写法用 `backend: "mcc"`）；根仓库 `git revert` 本记录提交（`mcagent-body` 回到 `97bd663` 的 18 项单测版本，Gate 0 证据随本提交一并回退）。
+
+## Stage D 首轮正式取证（2026-12-19 20:12–20:45，子代理 hy4-flash 执行）
+
+验收号：U06 首步、G01、G08（Phase 2 正式记录）。版本：根仓库 `134ad06`、插件 `0856b62`、模组 `905a47d`；`mcagent-body` 0.1.0。全程模型调用 0 次；未改代码、未提交。证据：`evidence/stage-d-2026-12-19/`（`rounds.jsonl` 33 行、`README.md`、`raw/`）。
+
+- **通过（20 行）**：U06 登录 3/3（1.5–2.7s spawn、服务端 `logged in`+`joined`、`list` 仅 1 个 mono）；真实发言 3/3（`[Not Secure] <Mono_official>`）；移动 3/3（`arrived`，距目标 1.0 格）；途中叫停 3/3（10s 已走 55.5 格，`/stop` 2–5ms，1/2/5s 位移 0.000）；断线重连 3/3（踢出 106ms 见断开、约 1.2s 重连）；手动退出 60 秒不重连 3/3；G01 连续在线 10 分钟（peaceful+day 测试准备，600.6s、21 次取样在线、仅 1 个 mono；首次 easy 下被 Phantom 击杀的尝试已排除并留在 raw）。
+- **失败（10 行，均为 sidecar 执行层缺口，不是测试环境问题）**：
+  - G01 绕障 3/3：3.0s 绕南侧、墙 6/6 完好、无传送，但终点距目标中心 1.20 格 > 1（`GoalNear` 按整数方块中心判定，请求坐标 `(11.5,111,5.5)` 落格 `(11,111,5)`，`range=1` 站在 `(10,111,5)` 即触发）。
+  - G01 封闭终点 3/3：pathfinder 默认 `canDig=true` 且 sidecar 未设 `Movements`，角色挖掉 2 块石头进入后 `arrived`（外壳 25→23），无不可达说明。
+  - G08 无位移卡住 3/3：目标空中 `(20.5,125,5.5)`，走到正下方静止约 24s，30s 仅返回 `timeout`；无卡住检测/改路次数/暂停说明。
+  - G08 角色死亡 1 轮：`/kill` 后 ≤0.5s 自动重生（首样本已 health 20），`/status` 无 `dead`/`death_count`/`last_death`，无死亡日志、无停任务、无通知。
+- **阻塞（3 行）**：G01 退出后 QQ 查服（需真实 QQ 会话向运行中 AstrBot 发查询，未触碰运行进程）；G08 拉杆回执丢失并断线、G08 重复提交拉杆任务（依赖 G07 交互）。补充观察：`/move` 同 `request_id` 顺序 3 次均执行，sidecar 未按 request_id 去重（任务层 `TaskManager` 幂等已单测，未接入 sidecar 运行时）。
+- **环境**：只用隔离测试服 + sidecar；结束时 sidecar 停、测试服 `stop` 退出码 0、25575/18765/25576/8765 无监听、墙/封闭盒/forceload 已还原；AstrBot 6185 与真实 MC 客户端未触碰。
+
+## Stage D 失败项修复（2026-12-19 20:46–21:00，sidecar 工作区未提交）
+
+验收号：G01（绕障精度、封闭终点）、G08（卡住、死亡）。变更为对既有 `mcagent-body/src/session.js` 的最小扩展，不新增依赖（复用 `mineflayer-pathfinder` 的 `Movements`、`GoalNear`、`path_update`、mineflayer `death`/`spawn` 事件）。
+
+- **`mcagent-body/src/session.js`**：
+  - `_applyMovements`：spawn 后设 `canDig=false`、`allow1by1towers=false`、`scaffoldingBlocks=[]`、`allowFreeMotion=false`（不挖不放不飞；`canOpenDoors` 留待 G12 再评估）。
+  - `move` 到达核对：`goal_reached` 后按真实距离 ≤ range 结算；否则半径 `-0.5/次` 重设 GoalNear（最多 3 次），仍不满足返回 `arrived` 且 `within_range:false`（不谎报）。监听 `path_update`：`noPath` 且真实距离仍超范围 → `result:"no_path"`（含 distance）。
+  - 卡住检测：250ms 轮询、5s 窗口位移 <0.4 格 → 重设同一目标，最多 2 次；仍不动 → `result:"stuck"`（`replans`、`replans_attempted`）并 `stop()`。阈值可在构造参数覆盖供单测。
+  - 死亡：`bot.on('death')` 置 `dead`、`death_count`、`last_death{ts,x,y,z}`，立即以 `result:"died"` 收口在途 `/move` 并停 pathfinder；`bot.on('spawn')` 在 dead 时置 `dead=false` 并记 `last_respawn`；`/status` 增 `dead/death_count/last_death/last_respawn`；死亡期间 `/move` 抛 `dead`（HTTP 409）。
+- **`mcagent-body/src/server.js`**：`dead` 错误码映射 409。
+- **单测**：`test/session.test.js` 新增 4 项（1.2 格不判到达→收紧后 arrived；noPath 立即 no_path；卡住 2 次改路后 stuck 并停；死亡 died + 死后拒移动 + 重生后可移动），既有「goal_reached 判定」用例把替身位置改到 range 内以匹配新语义（不再接受范围外 arrived）。`npm test` **32 passed**。实机复测交 hy4-flash（`retest-1/`）。
+
+## Stage E 插件侧 L1 接线（2026-12-19 20:05–20:50，工作区未提交）
+
+验收号：G01、G08、G12 的插件侧支撑（阶段 6 接线首片）。复用清单：
+- 现有调用方/测试｜`tasks.py`（`TaskManager`、`stop_hook`）、`player_client.py`（`create_player_client`、`McagentBodyClient`）、`config.py`（`features.embodiment`、`player_client.*`）、`tests/test_tasks.py`、`tests/test_player_client.py`。
+- 上游/许可｜无新增第三方依赖，沿用 mineflayer 生态（MIT）。
+- 方式｜薄胶水：新增 `mcagent/skills.py`，只把现有 `player_client` 动作与 `TaskManager` 组合；`main.py` 只做工具入口与结果转述，不新增动作实现。
+- 不能直接用的证据｜回滚的 `character.py` 是 HTTP 直挂 LLM 工具、且当时阶段 2 未过；本次按 AGENT 要求走 `skills.py + tasks.py`，且只实现已冒烟通过的 `status/say/move/stop`（L1 新路由未实现前不在客户端声明）。
+- 最小改动｜`mcagent/skills.py`（新）、`tasks.py` 补回 `fail()`（pending/running/paused→failed，`unknown_result` 不可直接 fail）、`main.py`（embodiment 初始化 + 4 个 LLM 工具 `mc_character_status/say/go/stop` + `_stop_character` 直连 stop）、`context.py`（启用时的角色工具说明）。
+- 行为：`go` 先查 `/status`（不在线或 `dead` 不创建任务）→ 距离上限检查 → `TaskManager.submit/start` → 写意图 `intent_emitted` → `POST /move`；`arrived`→completed；`stopped`→stopped；`timeout`/断线/不可达→`unknown_result`，只读 `/status` 核对（到达→completed，否则 paused），**不重发**；`no_path`→failed 并说明不可达；`stuck`→paused 并说明改路次数；`died`→failed 并提示复活后核对；后端 4xx/5xx→failed。`say` 清洗控制字符、按 `chat_max_length` 截断并写审计 `character.say`。停止工具调 `TaskManager.stop`（先落库再发 sidecar `/stop`）并等待停止信号最多 5s。
+- **测试**：新增 `tests/test_skills.py` 23 项、`test_context.py` +1；插件全量 **230 passed / 0 failed / 0 skipped**，`py_compile` 通过。`player_client` 未加 L1 新路由（待 sidecar 实现并逐项实机冒烟后）。
+- **未完成/待办**：`main.py` 未在运行中的 AstrBot 加载（需服主重载）；L1 其余路由（inventory/eat/equip/interact/follow/flee/screenshot）与对应 skills 未实现；`no_path`/`stuck`/`died` 的实机端到端（插件→sidecar）未验证；`/move` 同 request_id 的 sidecar 层幂等未做（任务层已幂等）；`POST /quit` 去留仍待服主定（暂保留）。
+- **回退**：`git checkout -- astrbot-plugin/main.py astrbot-plugin/mcagent/tasks.py astrbot-plugin/mcagent/context.py && rm astrbot-plugin/mcagent/skills.py astrbot-plugin/tests/test_skills.py`（并还原 test_context 追加）。
+
+## Stage D 复测与补修（2026-12-19 20:53–21:20，子代理 hy4-flash 执行）
+
+- **retest-1（12 轮，9 通过 / 3 失败）**：G01 绕障 **3/3 通过**（`arrived`，distance 0.21，3.2–3.3s，墙 6/6 完好）；G08 卡住 **3/3 通过**（`stuck`，20.6–20.7s，`replans:2`，已停）；G08 死亡 **3/3 通过**（在途 `/move` 以 `died` 收口 0.80–0.81s，死亡窗口 `/move` 均 409 `dead`，`death_count` 1→2→3，`last_death`/`last_respawn` 齐全，重生后 `arrived` 0.31）；G01 封闭终点 3/3 仍失败（返回 `stuck` 而非判定不可达）：诊断确认封闭空间 pathfinder 只发 `path_update{status:"timeout", path:[]}`，不发 `noPath`。证据 `evidence/stage-d-2026-12-19/retest-1/`。
+- **补修**：`session.js` 的 `onPathUpdate` 对 `status==="timeout"` 且空路径：下一拍重设同一目标重试 1 次，再次为空即 `result:"no_path"`（`reason:"path_timeout"`）；新增 1 项 node 单测（`npm test` 33 passed）。
+- **retest-2（只重跑 G01 封闭终点 3 轮）**：**3/3 通过**——`no_path` / `path_timeout`，distance 2，耗时 20502 / 25233 / 20359 ms（≤60s 内停下说明不可达；不比 stuck 更快，属可接受），封闭盒 25/25 完好未挖方块。证据 `retest-2/`。
+- 阶段 2 可测项至此全部通过；仍阻塞 3 项：G01 退出后 QQ 查服（需真实 QQ 会话向运行中 AstrBot 发查询）、G08 拉杆回执丢失断线、G08 重复提交拉杆任务（依赖 G07）。G01 绕障“AstrBot 重载后/正式验收”另计。
+
+## Stage E1：sidecar L1 首批路由 + 插件技能（2026-12-19 21:00–21:20，工作区未提交）
+
+验收号：G04（查看/切手持/戴装备/丢弃）、G05（吃）、G07（门/按钮/拉杆）。方式：复用 mineflayer 自带 `inventory/equip/toss/consume/blockAt/activateBlock`，只写白名单胶水，无新依赖。
+
+- **`mcagent-body/src/session.js` + `server.js`**：新增 `GET /inventory`（items/total_count/held_item/held_slot/equipment/food/health）、`POST /equip {item,destination}`（hand/head/torso/legs/feet/offhand）、`POST /toss {item,count}`、`POST /eat {item?}`、`POST /interact {x,y,z}`（仅 `*door/*trapdoor/*fence_gate/*button/*lever`，≤5 格 `activateBlock`）。错误码：`invalid_item/invalid_destination/invalid_count/not_food/not_interactable/out_of_range`→400，`item_not_found/no_food/block_missing`→404。单测 `test/l1-routes.test.js` 7 项，`npm test` **40 passed**。
+- **`astrbot-plugin/mcagent/player_client.py`**：`McagentBodyClient` 加同名 5 方法（白名单测试同步）；`config.py`/`_conf_schema.json` 新增 `player_client.interact_targets`（G07 授权坐标白名单，分号分隔 `x,y,z`，留空全部拒绝 fail-closed）。
+- **`mcagent/skills.py`**：新增 `inventory/equip/toss/eat/interact`（`format_inventory`、交互白名单校验与 `character.*` 审计；`SKILLS` 增 5 项版本）。**LLM 工具暂未暴露**，等实机冒烟通过后接线。
+- 测试：插件全量 **239 passed / 0 failed**。实机冒烟交 hy4-flash（`evidence/l1-smoke-2026-12-19/`，进行中）。
+- **未做**：背包“整理”（槽位合并 40+30→64+6，需点击序列）、装备/丢弃后的地面物品核对、`/follow /flee /screenshot`、G05 危险监测规则、G06 游泳/潜行/转向动作接口；`interact_targets` 尚未写入运行配置。
+
+## 开发规范落盘与单测收口（2026-12-19 21:50，工作区未提交）
+
+- 新增 `docs/dev-conventions.md`：固化服主两条原则——1）不重复造轮子，社区已有功能只接入（先复用清单、只自研独有控制面、新写须给证据、锁定版本、不建第二套）；2）LLM 只做感知与决策，机械重复交给脚本（高层工具、确定性执行与核对、Token 约束、如实返回）。附每次提交前检查清单。
+- 单测收口：`tests/test_player_client.py` 白名单期望已含 `follow`/`flee`（工作区实测已修复）；`mcagent/context.py` 的 embodiment 说明补齐 11 个 `mc_character_*` 工具与“动作由程序执行和核对/超时后不要重发/未授权会被拒绝”；`tests/test_context.py` 断言同步。
+- 复跑：插件 `pytest tests` **239 passed / 0 failed**，`py_compile` 通过；`mcagent-body` `npm test` **46 passed / 0 failed**。未改任何业务预期。
+- 复用：无新增依赖；仅补提示词文本与测试断言。
+- 回退：`git checkout -- astrbot-plugin/mcagent/context.py astrbot-plugin/tests/test_context.py` 并删除 `docs/dev-conventions.md`；不影响其余未提交改动。
+- 未验证：L1 新路由（inventory/equip/toss/eat/interact/follow/flee）仍只有替身单测，实机冒烟待服主批准启动隔离测试服 + sidecar 后进行；AstrBot 未重载。
+
+## Stage E2：背包整理（槽位合并）复用清单（2026-12-19 21:55，先记后改）
+
+验收号：G04 背包整理（两叠圆石 40+30 → 64+6）。按 `docs/dev-conventions.md` 原则一/二先记复用清单再动手：
+
+- 已有实现可复用｜`mcagent-body` mineflayer 自带 `bot.inventory.slots/items()` 与 `bot.clickWindow(slot, mouseButton, mode)`（`@wp2508/mineflayer@4.42.10`，MIT，包内已装）；本次只写确定性槽位合并脚本，不引入新依赖、不新增第三方分拣插件（社区无锁定许可的分拣插件；mineflayer 本身已提供窗口点击原语）。
+- 现有测试｜`mcagent-body/test/l1-routes.test.js`（替身 bot）、`astrbot-plugin/tests/test_skills.py`、`tests/test_player_client.py`、`tests/test_context.py`。
+- 方式｜新写薄胶水：`session.sortInventory()` 只用 `clickWindow` 左键拾取/放置完成同物品同 metadata 合并（满栈截断、余量放回原槽），忽略不可堆叠物（工具/护甲 maxStack 1）；`POST /sort` 白名单路由；`McagentBodyClient.sort_inventory()`；`CharacterSkills.sort_inventory()`；LLM 工具 `mc_character_sort_inventory`。机械点击序列全部在脚本内完成，LLM 只发一次高层调用。
+- 不能直接用的证据｜mineflayer 无内置“整理/合并”函数；社区分拣插件未核对许可与 26.3 兼容，不做新依赖。
+- 最小改动｜`mcagent-body/src/session.js`、`server.js`、`test/l1-routes.test.js`；`astrbot-plugin/mcagent/player_client.py`、`skills.py`、`main.py`、`context.py` 及对应测试。
+- 未验证：需实机冒烟（`/sort` 点击序列在 26.3 服务端的确认），当前只做替身单测。
+
+## Stage E2 完成：背包整理（槽位合并）2026-12-19 22:00，工作区未提交
+
+- 实现：`mcagent-body/src/session.js` `sortInventory()`（只合并同 name+metadata 散叠，满叠不动、不可堆叠跳过；`clickWindow` 左键拾取/放置，余量放回原槽，最多保护 64 轮）；`server.js` 新增 `POST /sort`；`astrbot-plugin/mcagent/player_client.py` `sort_inventory()`；`skills.py` `sort_inventory()`（`character.inventory.sort@1`，审计 `character.sort_inventory`）；`main.py` 工具 `mc_character_sort_inventory`；`context.py` 工具说明同步。
+- 测试：node 新增 3 项合并用例 + HTTP 路由 + 未连接断言 → `npm test` **49 passed / 0 failed**；插件 `pytest tests` **240 passed / 0 failed**（退出码 0），`py_compile` 通过。
+- 未验证：`/sort` 实机点击序列（26.3 服务端窗口确认、40+30→64+6 实景）尚未冒烟；同样待冒烟的还有 inventory/equip/toss/eat/interact/follow/flee 7 条路由；AstrBot 未重载。
+- 回退（仅本项，不整体回退含 Stage D 的 `mcagent-body/src`）：删除 `session.sortInventory` 与 `sortInventory` 方法、`POST /sort` 路由及新增测试用例；插件侧删除 `sort_inventory` 客户端/技能/工具/上下文句子与对应测试断言。
+
+## L1 smoke 27/27（2026-12-19 22:34，工作区未提交）
+
+- 复用 hy 合并的 `testkit/`（`d3f0581`）：`node testkit/cli.js smoke --out docs/features/mono-gameplay/evidence/l1-smoke-2026-12-19`，单次隔离测试服 + 单 sidecar 会话，27 行 **27 通过 / 0 失败**（含新增 `/sort` 3 条）。证据：`evidence/l1-smoke-2026-12-19/`（results.jsonl、summary.json、README.md）。
+- 期间修了 testkit 三处稳定性问题：`server-driver.js` 启动前清空旧 server.log（修“读到旧 Done 提前判就绪致 sidecar 连不上”）；`runner.js` prepare 逐条间隔 120ms；`cases/l1.js` 的 `dead_409` 死窗重试与 `flee_with_threat` 对无威胁 `/flee` 重试（测试服 tick 积压时 setblock 滞后）。
+- 未验证：均为 1 次冒烟，不是正式验收；`/eat` 成功进食路径仍只单测；AstrBot 未重载。
+- 回退：仅 testkit 三个文件的修正可单独还原，不影响业务代码。

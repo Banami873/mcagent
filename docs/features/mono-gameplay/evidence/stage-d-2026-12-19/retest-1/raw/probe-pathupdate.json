@@ -1,0 +1,582 @@
+{
+  "closed": {
+    "label": "closed_target",
+    "statuses": [
+      "partial",
+      "timeout"
+    ],
+    "counts": {
+      "partial": 171,
+      "timeout": 1
+    },
+    "events": [
+      {
+        "event": "console_tp",
+        "label": "closed_target"
+      },
+      {
+        "t_ms": 57,
+        "status": "partial",
+        "path_len": 23,
+        "time": 40.8,
+        "visited": 33
+      },
+      {
+        "t_ms": 118,
+        "status": "partial",
+        "path_len": 23,
+        "time": 102.4,
+        "visited": 114
+      },
+      {
+        "t_ms": 161,
+        "status": "partial",
+        "path_len": 23,
+        "time": 145.9,
+        "visited": 197
+      },
+      {
+        "t_ms": 231,
+        "status": "partial",
+        "path_len": 23,
+        "time": 215.3,
+        "visited": 254
+      },
+      {
+        "t_ms": 273,
+        "status": "partial",
+        "path_len": 22,
+        "time": 257.7,
+        "visited": 328
+      },
+      {
+        "t_ms": 330,
+        "status": "partial",
+        "path_len": 22,
+        "time": 315.2,
+        "visited": 406
+      },
+      {
+        "t_ms": 373,
+        "status": "partial",
+        "path_len": 22,
+        "time": 357.8,
+        "visited": 489
+      },
+      {
+        "t_ms": 431,
+        "status": "partial",
+        "path_len": 22,
+        "time": 415.6,
+        "visited": 569
+      },
+      {
+        "t_ms": 474,
+        "status": "partial",
+        "path_len": 21,
+        "time": 458.3,
+        "visited": 654
+      },
+      {
+        "t_ms": 524,
+        "status": "partial",
+        "path_len": 21,
+        "time": 509,
+        "visited": 739
+      },
+      {
+        "t_ms": 566,
+        "status": "partial",
+        "path_len": 21,
+        "time": 551.1,
+        "visited": 852
+      },
+      {
+        "t_ms": 622,
+        "status": "partial",
+        "path_len": 20,
+        "time": 606,
+        "visited": 976
+      },
+      {
+        "t_ms": 664,
+        "status": "partial",
+        "path_len": 20,
+        "time": 648.4,
+        "visited": 1113
+      },
+      {
+        "t_ms": 716,
+        "status": "partial",
+        "path_len": 20,
+        "time": 700.9,
+        "visited": 1249
+      },
+      {
+        "t_ms": 758,
+        "status": "partial",
+        "path_len": 20,
+        "time": 742.8,
+        "visited": 1444
+      },
+      {
+        "t_ms": 807,
+        "status": "partial",
+        "path_len": 19,
+        "time": 791.6,
+        "visited": 1649
+      },
+      {
+        "t_ms": 860,
+        "status": "partial",
+        "path_len": 19,
+        "time": 845.1,
+        "visited": 1911
+      },
+      {
+        "t_ms": 903,
+        "status": "partial",
+        "path_len": 19,
+        "time": 888.1,
+        "visited": 2091
+      },
+      {
+        "t_ms": 963,
+        "status": "partial",
+        "path_len": 18,
+        "time": 947.4,
+        "visited": 2290
+      },
+      {
+        "t_ms": 1005,
+        "status": "partial",
+        "path_len": 18,
+        "time": 989.5,
+        "visited": 2540
+      },
+      {
+        "t_ms": 1062,
+        "status": "partial",
+        "path_len": 18,
+        "time": 1046.5,
+        "visited": 2752
+      },
+      {
+        "t_ms": 1104,
+        "status": "partial",
+        "path_len": 18,
+        "time": 1088.4,
+        "visited": 2983
+      },
+      {
+        "t_ms": 1157,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1141.8,
+        "visited": 3191
+      },
+      {
+        "t_ms": 1207,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1191.8,
+        "visited": 3384
+      },
+      {
+        "t_ms": 1257,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1241.7,
+        "visited": 3631
+      },
+      {
+        "t_ms": 1309,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1293.5,
+        "visited": 3898
+      },
+      {
+        "t_ms": 1351,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1335.6,
+        "visited": 4130
+      },
+      {
+        "t_ms": 1406,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1390.7,
+        "visited": 4420
+      },
+      {
+        "t_ms": 1456,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1441,
+        "visited": 4659
+      },
+      {
+        "t_ms": 1507,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1491.4,
+        "visited": 4935
+      },
+      {
+        "t_ms": 1557,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1541.5,
+        "visited": 5158
+      },
+      {
+        "t_ms": 1607,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1592.1,
+        "visited": 5408
+      },
+      {
+        "t_ms": 1657,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1641.5,
+        "visited": 5658
+      },
+      {
+        "t_ms": 1707,
+        "status": "partial",
+        "path_len": 14,
+        "time": 1691.7,
+        "visited": 5857
+      },
+      {
+        "t_ms": 1757,
+        "status": "partial",
+        "path_len": 14,
+        "time": 1741.7,
+        "visited": 6127
+      },
+      {
+        "t_ms": 1807,
+        "status": "partial",
+        "path_len": 14,
+        "time": 1791.8,
+        "visited": 6412
+      },
+      {
+        "t_ms": 1857,
+        "status": "partial",
+        "path_len": 13,
+        "time": 1841.4,
+        "visited": 6698
+      },
+      {
+        "t_ms": 1907,
+        "status": "partial",
+        "path_len": 13,
+        "time": 1892.1,
+        "visited": 6972
+      },
+      {
+        "t_ms": 1958,
+        "status": "partial",
+        "path_len": 13,
+        "time": 1943.2,
+        "visited": 7204
+      }
+    ]
+  },
+  "air": {
+    "label": "air_target",
+    "statuses": [
+      "partial",
+      "timeout"
+    ],
+    "counts": {
+      "partial": 170,
+      "timeout": 1
+    },
+    "events": [
+      {
+        "event": "console_tp",
+        "label": "air_target"
+      },
+      {
+        "t_ms": 65,
+        "status": "partial",
+        "path_len": 25,
+        "time": 40.3,
+        "visited": 70
+      },
+      {
+        "t_ms": 114,
+        "status": "partial",
+        "path_len": 25,
+        "time": 89.3,
+        "visited": 162
+      },
+      {
+        "t_ms": 165,
+        "status": "partial",
+        "path_len": 25,
+        "time": 140.6,
+        "visited": 260
+      },
+      {
+        "t_ms": 214,
+        "status": "partial",
+        "path_len": 25,
+        "time": 189.4,
+        "visited": 352
+      },
+      {
+        "t_ms": 264,
+        "status": "partial",
+        "path_len": 24,
+        "time": 239.3,
+        "visited": 448
+      },
+      {
+        "t_ms": 314,
+        "status": "partial",
+        "path_len": 24,
+        "time": 289.4,
+        "visited": 533
+      },
+      {
+        "t_ms": 364,
+        "status": "partial",
+        "path_len": 24,
+        "time": 340,
+        "visited": 614
+      },
+      {
+        "t_ms": 414,
+        "status": "partial",
+        "path_len": 24,
+        "time": 389.8,
+        "visited": 698
+      },
+      {
+        "t_ms": 464,
+        "status": "partial",
+        "path_len": 23,
+        "time": 439.7,
+        "visited": 778
+      },
+      {
+        "t_ms": 514,
+        "status": "partial",
+        "path_len": 23,
+        "time": 490,
+        "visited": 868
+      },
+      {
+        "t_ms": 564,
+        "status": "partial",
+        "path_len": 23,
+        "time": 540.1,
+        "visited": 960
+      },
+      {
+        "t_ms": 614,
+        "status": "partial",
+        "path_len": 22,
+        "time": 589.6,
+        "visited": 1023
+      },
+      {
+        "t_ms": 664,
+        "status": "partial",
+        "path_len": 22,
+        "time": 640,
+        "visited": 1084
+      },
+      {
+        "t_ms": 715,
+        "status": "partial",
+        "path_len": 22,
+        "time": 691,
+        "visited": 1157
+      },
+      {
+        "t_ms": 765,
+        "status": "partial",
+        "path_len": 22,
+        "time": 741,
+        "visited": 1205
+      },
+      {
+        "t_ms": 816,
+        "status": "partial",
+        "path_len": 21,
+        "time": 791.2,
+        "visited": 1302
+      },
+      {
+        "t_ms": 865,
+        "status": "partial",
+        "path_len": 21,
+        "time": 840.8,
+        "visited": 1436
+      },
+      {
+        "t_ms": 917,
+        "status": "partial",
+        "path_len": 21,
+        "time": 892.4,
+        "visited": 1573
+      },
+      {
+        "t_ms": 969,
+        "status": "partial",
+        "path_len": 20,
+        "time": 944.4,
+        "visited": 1754
+      },
+      {
+        "t_ms": 1020,
+        "status": "partial",
+        "path_len": 20,
+        "time": 995.5,
+        "visited": 1923
+      },
+      {
+        "t_ms": 1079,
+        "status": "partial",
+        "path_len": 20,
+        "time": 1053.6,
+        "visited": 2032
+      },
+      {
+        "t_ms": 1165,
+        "status": "partial",
+        "path_len": 20,
+        "time": 1140.2,
+        "visited": 2184
+      },
+      {
+        "t_ms": 1208,
+        "status": "partial",
+        "path_len": 19,
+        "time": 1183.9,
+        "visited": 2325
+      },
+      {
+        "t_ms": 1259,
+        "status": "partial",
+        "path_len": 19,
+        "time": 1234,
+        "visited": 2462
+      },
+      {
+        "t_ms": 1301,
+        "status": "partial",
+        "path_len": 19,
+        "time": 1276.8,
+        "visited": 2629
+      },
+      {
+        "t_ms": 1346,
+        "status": "partial",
+        "path_len": 18,
+        "time": 1321.4,
+        "visited": 2806
+      },
+      {
+        "t_ms": 1387,
+        "status": "partial",
+        "path_len": 18,
+        "time": 1363,
+        "visited": 2971
+      },
+      {
+        "t_ms": 1431,
+        "status": "partial",
+        "path_len": 18,
+        "time": 1406.6,
+        "visited": 3142
+      },
+      {
+        "t_ms": 1481,
+        "status": "partial",
+        "path_len": 18,
+        "time": 1456.7,
+        "visited": 3313
+      },
+      {
+        "t_ms": 1531,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1507,
+        "visited": 3494
+      },
+      {
+        "t_ms": 1581,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1556.5,
+        "visited": 3676
+      },
+      {
+        "t_ms": 1632,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1607.2,
+        "visited": 3837
+      },
+      {
+        "t_ms": 1684,
+        "status": "partial",
+        "path_len": 17,
+        "time": 1659.2,
+        "visited": 4017
+      },
+      {
+        "t_ms": 1736,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1711.4,
+        "visited": 4186
+      },
+      {
+        "t_ms": 1786,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1761.3,
+        "visited": 4346
+      },
+      {
+        "t_ms": 1834,
+        "status": "partial",
+        "path_len": 16,
+        "time": 1810,
+        "visited": 4524
+      },
+      {
+        "t_ms": 1885,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1860.4,
+        "visited": 4707
+      },
+      {
+        "t_ms": 1936,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1911.4,
+        "visited": 4900
+      },
+      {
+        "t_ms": 1987,
+        "status": "partial",
+        "path_len": 15,
+        "time": 1962.8,
+        "visited": 5085
+      }
+    ]
+  }
+}

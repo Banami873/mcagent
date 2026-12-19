@@ -18,7 +18,10 @@ async function start() {
   if (await portListening(cfg.CTRL_PORT)) {
     throw new Error(`端口 ${cfg.CTRL_PORT} 已有服务，拒绝重复启动（不会杀现有进程）`);
   }
-  const out = fs.createWriteStream(cfg.LOG_SERVER, { flags: 'w' });
+  // 先同步清空旧日志，避免读到上一轮残留的 Done 而误判就绪（曾导致 sidecar 早于测试服启动）。
+  ensureTmp();
+  fs.writeFileSync(cfg.LOG_SERVER, '');
+  const out = fs.createWriteStream(cfg.LOG_SERVER, { flags: 'a' });
   const child = spawn(cfg.JAVA, ['-Xms1G', '-Xmx2G', '-jar', 'fabric-server-launch.jar', 'nogui'], {
     cwd: cfg.SERVER_DIR,
     stdio: ['pipe', 'pipe', 'pipe'],

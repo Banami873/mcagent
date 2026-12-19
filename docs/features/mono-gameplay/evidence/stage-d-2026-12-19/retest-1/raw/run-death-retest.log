@@ -1,0 +1,5 @@
+[2026-12-19T12:57:01.292Z] REC 0 login_prereq ok=true
+[2026-12-19T12:57:11.616Z] REC 1 g08_death ok=true
+[2026-12-19T12:57:21.968Z] REC 2 g08_death ok=true
+[2026-12-19T12:57:32.213Z] REC 3 g08_death ok=true
+[2026-12-19T12:57:32.855Z] REC 0 sidecar_release ok=true

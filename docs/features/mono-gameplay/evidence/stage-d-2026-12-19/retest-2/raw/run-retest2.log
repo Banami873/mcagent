@@ -1,0 +1,23 @@
+[2026-12-19T13:03:05.732Z] RETEST-2 START rounds 1 .. 3 out: E:/tmp/hy4-stageD/retest2-detail.jsonl
+[2026-12-19T13:03:05.736Z] ===== retest-2 round 1 =====
+[2026-12-19T13:03:06.908Z] REC 1 round_prepare ok=true
+[2026-12-19T13:03:09.685Z] REC 1 login_prereq ok=true
+[2026-12-19T13:03:32.876Z] REC 1 g01_closed_target ok=true
+[2026-12-19T13:03:33.316Z] REC 1 round_forceload_cleanup ok=true
+[2026-12-19T13:03:33.844Z] REC 1 sidecar_release ok=true
+[2026-12-19T13:03:33.848Z] REC 1 round_summary ok=true
+[2026-12-19T13:03:34.450Z] ===== retest-2 round 2 =====
+[2026-12-19T13:03:35.015Z] REC 2 round_prepare ok=true
+[2026-12-19T13:03:37.016Z] REC 2 login_prereq ok=true
+[2026-12-19T13:04:04.622Z] REC 2 g01_closed_target ok=true
+[2026-12-19T13:04:05.051Z] REC 2 round_forceload_cleanup ok=true
+[2026-12-19T13:04:05.658Z] REC 2 sidecar_release ok=true
+[2026-12-19T13:04:05.663Z] REC 2 round_summary ok=true
+[2026-12-19T13:04:06.263Z] ===== retest-2 round 3 =====
+[2026-12-19T13:04:06.816Z] REC 3 round_prepare ok=true
+[2026-12-19T13:04:08.583Z] REC 3 login_prereq ok=true
+[2026-12-19T13:04:31.557Z] REC 3 g01_closed_target ok=true
+[2026-12-19T13:04:31.996Z] REC 3 round_forceload_cleanup ok=true
+[2026-12-19T13:04:32.575Z] REC 3 sidecar_release ok=true
+[2026-12-19T13:04:32.581Z] REC 3 round_summary ok=true
+[2026-12-19T13:04:33.184Z] RETEST-2 DONE

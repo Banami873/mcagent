@@ -1,0 +1,7 @@
+[2026-12-19T12:36:08.998Z] sample 150s state=connected connected=true list=[20:36:08] [Server thread/INFO]: System chat: There are 1 of a max of 8 players online: Mono_official
+[2026-12-19T12:38:38.999Z] sample 300s state=connected connected=true list=[20:38:38] [Server thread/INFO]: System chat: There are 1 of a max of 8 players online: Mono_official
+[2026-12-19T12:41:09.004Z] sample 450s state=connected connected=true list=[20:41:08] [Server thread/INFO]: System chat: There are 1 of a max of 8 players online: Mono_official
+[2026-12-19T12:43:38.997Z] sample 600s state=connected connected=true list=[20:43:38] [Server thread/INFO]: System chat: There are 1 of a max of 8 players online: Mono_official
+[2026-12-19T12:43:39.012Z] REC g01_online_10min ok=true
+[2026-12-19T12:43:42.048Z] REC g01_exit_after_10min ok=true
+[2026-12-19T12:43:42.609Z] REC sidecar_release ok=true

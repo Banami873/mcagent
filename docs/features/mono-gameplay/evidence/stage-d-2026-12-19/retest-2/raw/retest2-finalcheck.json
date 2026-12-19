@@ -1,0 +1,15 @@
+{
+  "ts": "2026-12-19T13:06:50.907Z",
+  "note": "preceded by forceload add -16 -16 176 32; server freshly restarted after empty-pause",
+  "final_box_air": {
+    "block": "air",
+    "expected": 27,
+    "matched": 27,
+    "ok": true,
+    "missing": []
+  },
+  "cleanup_lines": [
+    "[21:06:50] [Server thread/INFO]: System chat: Unmarked 52 chunks in minecraft:overworld from [-1, -1] to [11, 2] for force loading",
+    "[21:06:50] [Server thread/INFO]: System chat: There are 0 of a max of 8 players online: "
+  ]
+}

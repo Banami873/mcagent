@@ -187,6 +187,50 @@ function cases() {
     ),
   });
 
+  // ---------------------------------------------------------------- POST /sort
+  add({
+    route: 'POST /sort', case: 'sort_merge_partial_stacks', method: 'POST', path: '/sort', body: {},
+    input: 'clear; item replace hotbar.0 cobblestone 40; hotbar.1 cobblestone 30; hotbar.2 iron_pickaxe 1 → POST /sort',
+    prepare: [
+      `clear ${cfg.PLAYER}`,
+      `item replace entity ${cfg.PLAYER} hotbar.0 with minecraft:cobblestone 40`,
+      `item replace entity ${cfg.PLAYER} hotbar.1 with minecraft:cobblestone 30`,
+      `item replace entity ${cfg.PLAYER} hotbar.2 with minecraft:iron_pickaxe 1`,
+    ],
+    prepareDelayMs: 1000,
+    expect: (res) => {
+      const inv = res.json && res.json.inventory;
+      const stacks = (inv && Array.isArray(inv.items) ? inv.items : [])
+        .filter((i) => i && i.name === 'cobblestone').map((i) => i.count).sort((a, b) => a - b);
+      const ok = res.status === 200 && res.json && res.json.sorted && res.json.sorted.merges === 1
+        && stacks.length === 2 && stacks[0] === 6 && stacks[1] === 64
+        && sumItem(inv, 'cobblestone') === 70 && sumItem(inv, 'iron_pickaxe') === 1;
+      return verdict(ok, `merges=${res.json && res.json.sorted && res.json.sorted.merges}，圆石叠=${JSON.stringify(stacks)}，镐=${sumItem(inv, 'iron_pickaxe')}`);
+    },
+  });
+  add({
+    route: 'POST /sort', case: 'sort_noop_single_full_stack', method: 'POST', path: '/sort', body: {},
+    input: 'clear; item replace hotbar.0 cobblestone 64 → POST /sort（无可合并）',
+    prepare: [
+      `clear ${cfg.PLAYER}`,
+      `item replace entity ${cfg.PLAYER} hotbar.0 with minecraft:cobblestone 64`,
+    ],
+    prepareDelayMs: 600,
+    expect: (res) => verdict(
+      res.status === 200 && res.json && res.json.sorted && res.json.sorted.merges === 0
+        && sumItem(res.json.inventory, 'cobblestone') === 64,
+      `merges=${res.json && res.json.sorted && res.json.sorted.merges}，圆石=${sumItem(res.json && res.json.inventory, 'cobblestone')}`
+    ),
+  });
+  add({
+    route: 'POST /sort', case: 'sort_method_not_allowed', method: 'GET', path: '/sort',
+    input: 'GET /sort（方法白名单）',
+    expect: (res) => verdict(
+      res.status === 405 && res.json && res.json.error === 'method_not_allowed',
+      `405 method_not_allowed，allowed=${JSON.stringify(res.json && res.json.allowed)}`
+    ),
+  });
+
   // ---------------------------------------------------------------- POST /follow
   add({
     route: 'POST /follow', case: 'follow_invalid_player', method: 'POST', path: '/follow',
@@ -235,14 +279,22 @@ function cases() {
   // ---------------------------------------------------------------- 跨路由状态
   add({
     route: 'POST /move', case: 'dead_409', method: 'POST', path: '/move',
-    body: { x: 10, y: 111, z: 5, range: 1, timeout_ms: 3000, request_id: 'tk-dead' },
+    body: { x: 10, y: 111, z: 5, range: 1, timeout_ms: 1200, request_id: 'tk-dead' },
     input: '控制台 kill → 死亡窗口内 POST /move（409 dead）',
     prepare: [`kill ${cfg.PLAYER}`],
-    prepareDelayMs: 120,
-    expect: (res) => verdict(
-      res.status === 409 && res.json && res.json.error === 'dead',
-      `409 dead：${JSON.stringify(res.json)}`
-    ),
+    prepareDelayMs: 0,
+    expect: async (res, ctx) => {
+      // 死亡窗口很短（mineflayer 自动重生）；若首拍已重生则重试 kill+立即 /move，最多 3 次。
+      let got = res;
+      for (let i = 0; i < 3 && !(got.status === 409 && got.json && got.json.error === 'dead'); i += 1) {
+        await consoleCmd(`kill ${cfg.PLAYER}`);
+        got = await ctx.request('POST', '/move', { x: 10, y: 111, z: 5, range: 1, timeout_ms: 1200, request_id: `tk-dead-${i + 2}` });
+      }
+      return verdict(
+        got.status === 409 && got.json && got.json.error === 'dead',
+        `409 dead：${JSON.stringify(got.json)}`
+      );
+    },
   });
   add({
     route: 'GET /status', case: 'dead_state_recorded', method: 'GET', path: '/status',
@@ -284,10 +336,19 @@ function cases() {
     input: '等复活并回起点; 脚下附近放岩浆 → POST /flee（反向移动；最后执行）',
     waitBefore: waitAliveAndGoHome,
     prepare: ['setblock -1 111 5 lava replace'],
-    expect: (res) => verdict(
-      res.status === 200 && res.json && res.json.fled === true && Boolean(res.json.target),
-      `fled=${res.json && res.json.fled}，threat=${JSON.stringify(res.json && res.json.threat)}，result=${res.json && res.json.result}`
-    ),
+    prepareDelayMs: 1200,
+    expect: async (res, ctx) => {
+      // 测试服偶发 tick 积压时 setblock 生效会滞后；无威胁时 /flee 是只读无操作，可重试等生效。
+      let got = res;
+      for (let i = 0; i < 8 && !(got.status === 200 && got.json && got.json.fled === true); i += 1) {
+        await sleep(500);
+        got = await ctx.request('POST', '/flee', { timeout_ms: 5000, request_id: 'tk-flee-1' });
+      }
+      return verdict(
+        got.status === 200 && got.json && got.json.fled === true && Boolean(got.json.target),
+        `fled=${got.json && got.json.fled}，threat=${JSON.stringify(got.json && got.json.threat)}，result=${got.json && got.json.result}`
+      );
+    },
   });
 
   // ---------------------------------------------------------------- 硬等待（仅正式验收）

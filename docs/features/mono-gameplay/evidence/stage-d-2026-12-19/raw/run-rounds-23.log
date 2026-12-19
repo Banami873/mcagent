@@ -1,0 +1,24 @@
+[2026-12-19T12:16:58.178Z] START rounds 2 .. 3 env: {"node":"v22.23.4","sidecar_out":"E:/tmp/hy4-stageD/rounds-detail.jsonl"}
+[2026-12-19T12:16:58.183Z] ===== round 2 =====
+[2026-12-19T12:17:01.015Z] REC 2 login ok=true
+[2026-12-19T12:17:01.646Z] REC 2 chat ok=true
+[2026-12-19T12:17:04.763Z] REC 2 move ok=true
+[2026-12-19T12:17:20.686Z] REC 2 move_stop ok=true
+[2026-12-19T12:17:23.203Z] REC 2 reconnect ok=true
+[2026-12-19T12:17:28.193Z] REC 2 g01_detour ok=false
+[2026-12-19T12:18:00.563Z] REC 2 g01_closed_target ok=false
+[2026-12-19T12:18:31.742Z] REC 2 g08_stuck ok=false
+[2026-12-19T12:19:36.793Z] REC 2 quit_60s ok=true
+[2026-12-19T12:19:37.333Z] REC 2 sidecar_release ok=true
+[2026-12-19T12:19:37.334Z] ===== round 3 =====
+[2026-12-19T12:19:40.734Z] REC 3 login ok=true
+[2026-12-19T12:19:41.369Z] REC 3 chat ok=true
+[2026-12-19T12:19:44.422Z] REC 3 move ok=true
+[2026-12-19T12:20:00.338Z] REC 3 move_stop ok=true
+[2026-12-19T12:20:02.753Z] REC 3 reconnect ok=true
+[2026-12-19T12:20:07.594Z] REC 3 g01_detour ok=false
+[2026-12-19T12:20:39.927Z] REC 3 g01_closed_target ok=false
+[2026-12-19T12:21:11.135Z] REC 3 g08_stuck ok=false
+[2026-12-19T12:22:16.181Z] REC 3 quit_60s ok=true
+[2026-12-19T12:22:16.724Z] REC 3 sidecar_release ok=true
+[2026-12-19T12:22:16.725Z] ALL ROUNDS DONE
