@@ -1,6 +1,10 @@
 # MC Agent：Harness 中 DeepSeek 的工作说明
 
-**2026-12-19 · A 版开发只读限制已解除。** 服主授权 Harness 中的 DS 修改 `astrbot-plugin/` 和 `fabric-mod/` 内 A 版业务代码、配套协议与测试，允许在隔离环境构建、运行测试和修复。进入两个子仓库也须遵守本文件。授权不包括修改验收标准、提交、推送、同步或正式部署。由需求与验收助手独立复核，只有服主能批准正式启用。
+**2026-12-19 · A 版开发只读限制已解除。** 服主授权 Harness 中的 DS 修改 `astrbot-plugin/` 和 `fabric-mod/` 内 A 版业务代码、配套协议与测试，允许在隔离环境构建、运行测试和修复。进入两个子仓库也须遵守本文件。
+
+**2026-12-19 追加（ADR 0001）：** 授权范围同时包括根仓库组件 `mcagent-body/`（Node 22 sidecar，只监听 `127.0.0.1:8765`，白名单 HTTP 接口，不提供通用命令或任意路径）。它是根仓库子目录，不是新仓库。执行层按 ADR 0001 采用 mineflayer 生态；控制面（审批、隐私、身份、对话、预算、知识、任务、桥接）与 Fabric 模组职责不变。
+
+授权不包括修改验收标准、提交、推送、同步或正式部署。由需求与验收助手独立复核，只有服主能批准正式启用。
 
 ## 开始前
 
@@ -30,7 +34,7 @@
 | G02c、G02d | `astrbot_plugin_unified_id/api.py` 公开的 `to_uid`、`to_raw`；现有 `IdentityService` 与 `tests/test_identity.py` | QQ 标识转换不等于多角色绑定。保留旧关联，补一对多、冲突和在线选择；最近登录只供离线署名。昵称不授权。|
 | M01–M03 | `ApprovalManager`、`ApprovalChannel`、`QQPrivateApprovalChannel`、原命令策略和 Fabric `CommandGuard`、`CommandRunner` | 当前待批记录在内存中。MC 与 QQ 共用一份决定，验证并发、超时和重启。`command.exec` 受检不证明真人直输受检。不能另建独立审批或另开 RCON。|
 | G03、U03 | MineAstr `knowledge.py` 的 `KnowledgeCoordinator.recipes`、快照和来源规则；Xc-Star `utils/wiki/main.py` 的查询和清洗 | 优先核对许可、版本、数据及现有 AstrBot 检索接口。AGPL 代码未获许可处理决定前不复制。不得重建共享知识库，不照搬两次模型调用。NeoForge 模组不装入 Fabric。|
-| G01、G04–G08、G12 | 本地隔离候选 `.workbuddy/mono-a/mcc/plugins/mcc-remote-bridge/RemoteBridge.cs` 的 `/status`、`/inventory`、`/chat`、`/nav`、`/use`、`/slot`、`/respawn` | 先验证 26.3 登录、真实发言、移动和停止。现有路由不能证明能中止导航、完整整理背包、游泳或截图。禁止开放 `/host`、`/command` 给模型，不能把 HTTP 桥当成已实现的 MCP。|
+| G01、G04–G08、G12 | 根仓库 `mcagent-body/`（`@wp2508/mineflayer@4.42.10` + `mineflayer-pathfinder@2.4.5`，MIT，以包内 LICENSE 复核为准）；MCC 桥接 1.0.4 仅作降级通道 | 先验证 26.3 登录、真实发言、移动、停止、重连、主动退出（ADR 0001 Gate 0）。停止能力来自 `pathfinder.setGoal(null)`；未实机验证前不得宣告可用。禁止开放 `/command`、`/host` 或任意路径，不能把 HTTP 接口当成已实现的 MCP。L1 插件逐项冒烟后才启用。|
 
 ## 实施与交付
 
@@ -44,11 +48,11 @@
 
 **不改动，不另开补丁；按“未验证/阻塞/不支持”记录，等服主另行安排：**
 
-- **停止寻路**：MCC 桥接 1.0.4 没有取消导航接口，`/move off` 是关闭 Terrain/Movements 特性，不是叫停。已定选 A：记不支持、回头补；不修改 `RemoteBridge.cs`，不加 `/stop`，不向角色开放 `/host`、`/command`。G08/U06 的“叫停后 1 秒内不再发起原任务动作”按未通过记录。
+- **停止寻路（2026-12-19 按 ADR 0001 修订）**：MCC 桥接 1.0.4 没有取消导航接口，`/move off` 是关闭 Terrain/Movements 特性，不是叫停；`RemoteBridge.cs` 仍不修改、不加 `/stop`。MCC 桥接自此**冻结、只读保留、不再维护**，仅作降级通道。执行层按 ADR 0001 改用 mineflayer 生态，停止能力在根仓库 `mcagent-body/` 的 `/stop`（`pathfinder.setGoal(null)`）上验证。G08/U06 的“叫停后 1 秒内不再发起原任务动作”在 MCC 通道上记不支持；新底盘未取得实机证据前仍按未通过记录。
 - **玩家紧急自救免审批**（非服主/非 mono 急速下坠且血量低于一半时 `/gamemode` 免审批）：仅记录在 dev-log（`a97925c`），暂不实施。
 - **命令分区单一来源**（`policy.sync`，插件侧为唯一来源）：仅设计定案，暂不实施。
 - **已回滚的抢跑实现**：`character.py`、`mc_character_*` 原生 LLM 工具、`/respawn` 白名单与 `a57e4d4`/`8664de8` 已回滚（`b76cfd1`、`5c73ce9`），不恢复。玩家技能按 Phase 6 的 `skills.py` + `tasks.py` + `player_mcp.py` 与 G08 事件重做，不回到“HTTP 直挂 LLM 工具”的做法。
-- **真实视觉、装备、游泳、受限 MCP**：桥接无截屏路由（无真实图像源）、无穿戴/整理接口，游泳与 MCP 发现/调用/拒绝试验未做。按阻塞/未验证记录，不用近似渲染、系统广播或“HTTP 存在”代替；不改桥接寻找替代源。
+- **真实视觉、装备、游泳、受限 MCP**：桥接无截屏路由（无真实图像源）、无穿戴/整理接口，游泳与 MCP 发现/调用/拒绝试验未做。按阻塞/未验证记录，不用近似渲染、系统广播或“HTTP 存在”代替；不改桥接寻找替代源。按 ADR 0001，这些能力改在 `mcagent-body/` 上逐项实机认定（截图是否算“真实截图/当次观察”单独认定），认定通过前仍记阻塞；MCP 按 ADR 0001 暂缓，`player_mcp.py` 保持条件项。
 
 **注意事项：**
 

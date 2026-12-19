@@ -372,3 +372,16 @@
   - 这一轮只收口审批与旧管理员入口；`main.py` 的 `on_llm_request` 召回策略、`identity.resolve/map_user` 旧兼容接口、`small_ai` 的 T1 模型分支、身份映射（JSON overlay）与 SQLite 的分工仍待后续切片，未冒充全部完成。
   - 实机审批（QQ 验证码、MC `/mc approve|reject`、真人直输并发各 10 轮、断线不重发）与 G11 未跑；不改桥接、不接群的约定不变。
 - **回退**：插件回退 `6c72a84`、`fe5315f`（`git revert`）。注意 v6 数据库不能被旧代码（v5）打开（会报 `unsupported state schema version 6`）：回退前备份并恢复/移除 `mono-a.sqlite3`，或仅删测试库重建；`mapping_overlay.json` 无改动。
+
+## 验收文档按 ADR 0001 同步（2026-12-19 19:05）
+
+服主授权（本轮对话）按 ADR 0001 §8 同步验收文档，只改口径，不动验收次数与判定标准。三仓代码均无改动；本记录随根仓库提交。
+
+- **改动范围**：
+  - `AGENT.md`：授权范围加入根仓库 `mcagent-body/`；复用表 G01/G04–G08/G12 行上游改为 mineflayer 锁定版本（MCC 仅降级）；“停止寻路”条改为“MCC 桥接冻结、只读保留、不再维护，停止能力在 `mcagent-body` 验证”，MCC 通道上的停止仍记不支持，新底盘未取证据前仍记未通过；“真实视觉/装备/游泳/受限 MCP”条注明改在 `mcagent-body` 逐项实机认定，MCP 暂缓。
+  - `PLAN.md`：Source Documents 的“ADR：暂无”改为指向 ADR 0001；Overview 授权范围加入 `mcagent-body/`；Phase 2 依赖改为 mineflayer sidecar（MCC 降级）、交付加入 Gate 0 冒烟项、风险处理加入 26.3 掉线即失败与“不自行改桥接/不盲升级”。
+  - `ARCHITECTURE.md`：`player_client.py` 描述改为“后端由配置项选择，主为 `mcagent-body`，MCC 降级”；§3 客户端条目改写（根仓库子目录组件、非新仓库、不复制上游、`node_modules` 不入库）；`player_mcp.py` 注明按 ADR 0001 暂缓。
+  - `SPEC.md` §4.1：MCC 桥接行加“冻结为降级通道”；新增 mineflayer 生态行（锁定版本、MIT 待包内 LICENSE 复核、26.3 补丁与切回官方条件、L1 插件逐项冒烟）；表后加“执行层主选”段，重申验收标准与次数不变、旧 MCC 证据只作历史。
+  - `UPSTREAM-RESEARCH.md` §5：`player_client.py` 处置由“删除/替换为 MCP 工具代理”改为“替换后端，不删”，MCP 暂缓。
+- **未做**：未改 PRD（范围本就未把执行层写死）；未动任何代码、测试与协议；`AGENT.md` 中 MCC 运行限制、`ops.json` OP、运行配置等既有注意事项原样保留。
+- **回退**：本记录对应提交 `git revert` 即可，无代码影响。

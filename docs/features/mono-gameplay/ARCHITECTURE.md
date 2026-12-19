@@ -80,8 +80,8 @@ flowchart LR
 | 新 | `autonomy.py` | 使用已有生命周期和事件。由玩家活动、危险、任务、预算决定是否提出目标。安静且无变化时不轮询模型。委托和自主目标进入同一个任务执行器 | G05、G09、G12 |
 | 新 | `tasks.py` | 唯一玩家任务状态机。保管任务号、来源、动作范围、停止信号和结果；先检查能力与授权再执行。允许同时查进度与叫停，拒绝第二个改变世界的任务。动作不确定时暂停写入并回查 | G01、G08、G10–G12 |
 | 新 | `skills.py` | 声明受限技能、版本、参数、所需权限和可用条件。只能调用已批准的运行版本，候选版本只在隔离环境可用。按任务执行移动、跟随、避险、进食、自身背包和交互。不得直接调用管理 RPC | G01、G04–G08、G10 |
-| 新 | `player_client.py` | 本机唯一客户端适配器。将受限动作转换为已实测的 MCC 能力，回报位移、物品、动作结果和连接状态。区分主动退出与意外断线。不得让上层传任意 HTTP 路径或原始命令 | G01–G08、U06 |
-| 条件 | `player_mcp.py` | 核对 AstrBot 当前 MCP 注册及调用方向后，仅将受限技能接到同一 `tasks.py`。优先复用已有适配，不新增常驻服务。未完成实际 MCP 工具发现、调用和拒绝试验时该项未通过 | G10、G12、U06 |
+| 新 | `player_client.py` | 本机唯一受限客户端适配器。将受限动作转换为已实测的执行后端能力，回报位移、物品、动作结果和连接状态。按 ADR 0001，后端为根仓库 `mcagent-body/` 的 mineflayer sidecar，MCC 桥接仅作降级通道；后端由配置项选择。区分主动退出与意外断线。不得让上层传任意 HTTP 路径或原始命令 | G01–G08、U06 |
+| 条件 | `player_mcp.py` | 按 ADR 0001 暂缓，不作阶段 2 或阶段 6 的依赖。需要时再核对 AstrBot 当前 MCP 注册及调用方向，仅将受限技能接到同一 `tasks.py`，优先以少量高层工具封装 `mcagent-body`，不引入第二套控制面。未完成实际 MCP 工具发现、调用和拒绝试验时该项未通过 | G10、G12、U06 |
 | 条件 | `vision.py` | 仅对经验证、经授权的当前角色画面做按需采集，返回时间、角色、视角和证据引用。没有真实图像源则报告阻塞；不可把其他人的画面、近似渲染或旧截图当作当次观察 | G03、U06 |
 
 ### 复用位置和不能假设的能力
@@ -89,7 +89,7 @@ flowchart LR
 - QQ 标识转换：本机 `astrbot_plugin_unified_id/api.py` 的 `to_uid`、`to_raw`。只有 OpenID 时不能猜数字 QQ 号，也不能把转换成功当作 MC 所有权证明。
 - 对话：先验证 `astrbot_plugin_private_companion/companion_v2/conversation/participation.py`、`astrbot_plugin_livingmemory/core/external_api.py` 和 Railgun `core/platform.py` 的 `MinecraftPlatform.publish`、`deliver`。只保留一个 `minecraft` 平台和一个 `/mc` 命令归属；上游不能过滤受众时不送私人数据。
 - 知识：先对照 MineAstr `knowledge.py` 的 `KnowledgeCoordinator.recipes` 和 Xc-Star `utils/wiki/main.py`。两者的 AGPL 义务未确认前不复制。上游提交和版本限制见 SPEC 第 4.1 节。不得用上游的 NeoForge 或旧 Fabric 配套模组替换本项目模组。
-- 客户端：候选源文件在 `.workbuddy/mono-a/mcc/plugins/mcc-remote-bridge/RemoteBridge.cs`。只把它当隔离依赖；不提交该目录，不直接修改安装副本。运行限制解除前不得重试或绕过。已有 `/nav` 不能证明能停止，`/inventory` 不能证明能整理，HTTP 不等于 MCP。此阶段不授权另开客户端仓库。
+- 客户端（2026-12-19 按 ADR 0001 修订）：执行后端为根仓库子目录组件 `mcagent-body/`（Node 22 sidecar，只监听 `127.0.0.1:8765`，版本化白名单 HTTP，无通用命令、无任意路径），依赖 `@wp2508/mineflayer@4.42.10` 与 `mineflayer-pathfinder@2.4.5`（MIT，复核包内 LICENSE）。它是根仓库组件，不是另开客户端仓库，也不复制上游仓库代码；提交 `package.json`、`package-lock.json` 与许可清单，`node_modules` 不入库。MCC 候选源文件 `.workbuddy/mono-a/mcc/plugins/mcc-remote-bridge/RemoteBridge.cs` 冻结为降级通道，只读保留、不修改、不提交。已有 `/nav` 不能证明能停止，`/inventory` 不能证明能整理，HTTP 不等于 MCP。
 
 ## 4. Fabric：`fabric-mod/src/main/java/com/mcagent/`
 
