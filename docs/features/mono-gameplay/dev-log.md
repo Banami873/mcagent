@@ -132,3 +132,20 @@
 - `.workbuddy/mono-a` 已清空并移除（`.workbuddy/memory` 保留）；`E:/tmp` 下本项目临时目录（pytest 临时目录等）已清理。
 - 路径引用更新：`tools/mcc/plugins/plugins.lock.toml` 的 `source` 指向 `E:/mcagent/tools/mcc-plugin-src/mcc-remote-bridge`。
 - 迁移后验证：从新路径启动测试服（`Done`，WS 监听 `127.0.0.1:18765`）；MCC 重开（新控制台窗口，PID 27892）桥接 `127.0.0.1:8765/health` 正常、`/connect 127.0.0.1:25575` 成功（`Mono_official` Playing）；`./build.sh test build` 通过；AstrBot（13:07 重启加载新插件）已于 13:08:42 连上正式链路（其配置仍为正式服，未改动）。
+
+## 服主口令验证（2026-12-19 13:38，服主要求）
+
+- 背景：把 `Banami873` 视为服主，防止离线服同名冒用。先评估 EasyAuth（支持 26.3/Fabric，MIT），但它要求**全体**离线玩家注册/登录，无法只保护指定账号，服主否决；AdminLock/OfflinePass 仅 Forge 1.20.1，无可复用项。服主明确：**不输口令只失去本插件的服主权限，不冻结账号、不影响正常游玩**。
+- 实现（fabric-mod，提交 `9e748b2`）：
+  - `config/mcagent.json` 新增 `owner_auth`：`enabled`、`password_hash`（PBKDF2-HMAC-SHA256，120000 次迭代、16 字节盐，格式 `pbkdf2-sha256$iter$salt$hash`，不存明文）、`max_failed_attempts`（默认 5）。`config/mcagent.example.json` 已更新。
+  - 新增 `mc/OwnerAuth.java`：口令哈希/校验（常量时间比较）、按 UUID 的会话验证状态、失败计数；进服清除旧会话并提示服主输入口令，离线清除；口令修改后所有在线会话失效。
+  - `PlayerCommandGate`：未验证服主不再享有 `owner_exempt`，按 op 状态归为 `admin`（受分级表约束）或 `player`（原生权限）；`/mc`、`/mcagent` 私有命令由 `PrivateCommands` 自行校验，不经分级表、不写原文审计。
+  - `PrivateCommands`：新增 `/mc login <口令>`（仅名单内服主；失败达上限后本次在线锁定，重进服重置）；`/mc approve|reject` 与 `approval.prompt` 仅对已验证的在线服主生效；新增控制台命令 `/mcagent ownerpass <口令>`（仅非玩家来源且权限等级 4；写入哈希、持久化 `mcagent.json`、清空在线会话），玩家执行被拒绝。
+  - 审计只记 `private.owner.login`（ok/reason）与 `owner.password_set`，不写口令；未启用 `owner_auth` 时保持原行为（名单内服主直接豁免）。
+- 测试：新增 `OwnerAuthTest` 8 项、`PlayerCommandGateTest` 增 4 项；`./build.sh test build` → **Java 55 tests 全过**（原 43 保留）。
+- 实机（隔离测试服，临时配置 `owners=["Banami873","Mono_official"]`、`mono_players=[]`、临时口令，测完已恢复原配置并重启，MCC 重连正常）：
+  - 未验证：进服提示；错误口令 → `口令不正确（已失败 1 次）`、审计 `private.owner.login ok=false`；`/kick Banami873`（op）→ 按 admin 走 T2 审批并被取消；`/time set day` → admin T1 放行；`/mc approve ...` → 拒绝（只有通过口令验证的服主可审批）。
+  - 正确口令后：`/mc login` 成功；`/kick Banami873` 按 owner 豁免直接由原版执行（`No player was found`，无审批记录）；`/mc approve ...` 通过服主检查（测试服未接插件链路，提示服务端链路未连接）。
+  - 5 次错误后正确口令被锁定（提示重进服）；重进服后正确口令成功；玩家在游戏内执行 `/mcagent ownerpass ...` → 未知命令（权限要求拒绝）。
+  - 审计与服务端日志中检索口令明文（含错误口令）均 0 处。
+- 未验证/正式部署：正式服尚未启用；需服主在正式服控制台执行 `/mcagent ownerpass <口令>`（写入正式服配置并自动启用），之后 `Banami873` 进服输入 `/mc login <口令>` 才恢复本插件服主权限。正式服尚未实测真人 `Banami873`。
