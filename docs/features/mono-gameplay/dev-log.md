@@ -335,3 +335,19 @@
 - **会话状态语义**：`ConversationService.ingest` 对记忆钩子返回值区分 `remembered` / `skipped`（返回 `False`）/ `unavailable`（`HookUnavailable`）/ `error`；参与钩子异常同上，转发不中断。
 - **验证**：`astrbot-plugin` `pytest -p no:cacheprovider` **186 passed**（174 + `test_hooks.py` 12）；`py_compile main.py mcagent/*.py` 通过。覆盖插件精确发现与启用过滤、人格解析与回退、转发群与 MC 会话来源、公开经历格式化、写入参数与 metadata、插件缺失/未就绪/人格缺失、写入失败降级、去重后不重复写入、陪伴未启用/无 API 各分支。
 - **未验证 / 注意**：运行配置 `features.conversation` 与 `features.privacy` 仍为 `false`，钩子尚未在运行中的 AstrBot 生效；开启后会向真实 LivingMemory 数据写入公开公屏记忆，且需先具备 `mono-a.sqlite3` 隐私库（否则按 fail-closed 只放行公开条目、私密召回关闭）。实机 G02a/G02b 未跑；参与回复当前没有发送到游戏（需等阶段 6 真实玩家发言技能），未把 `chat.send` 广播冒充 mono 发言。LivingMemory 与 mcagent 的 `on_llm_request` 实际顺序仍待运行时确认。
+
+## 阶段 2 首步重测：登录、发言、移动（2026-12-19 17:06–17:09，新模组 + 测试服重启后）
+
+环境：MCC 桥接 `127.0.0.1:8765`（16:52:25 已重连测试服，`Playing`、health 20）；测试服 25575/18765 为新模组 jar 实例；AstrBot 已重载（链路 `mc-isolated-test`，已协商 `player.message@1`）。按 AGENT.md 约定，未修改桥接。
+
+- **登录/重连 3/3 通过**：每次 `POST /disconnect`（HTTP 200，约 0.04s 进入 `Disconnected`），再 `POST /connect {"server":"127.0.0.1:25575"}`（HTTP 200 `CommandExecuted`），三次均在 2.20–2.52 秒回到 `Playing`（health 20）。`/status` 玩家列表始终只有 `Mono_official`；服务端日志每次成对记录 `logged in` / `joined the game` 与 `lost connection` / `left the game`，无残留或重复角色。主动退出后 60 秒不自动重连的结论沿用 16:14 的记录（本次未再等满 60 秒）。
+- **发言 3/3 通过**：通过 `/chat` 发出 `[phase2-1706] real player chat 1/3`、`2/3`、`3/3`，均 HTTP 200（0.04/0.22/0.21s）；`/chatlog` 为 `kind=Chat, sender=Mono_official, text=<Mono_official> ...`，服务端日志为 `[Not Secure] <Mono_official> ...`，是玩家身份发言而非系统广播。三条时间 17:06:25–17:06:27。**真人目视确认仍待服主在游戏内确认。**
+- **移动（本次实测 4 次有位移成功）**：
+  - 目标 `(-49,72,21,range=2)`：0.62s，`(-48.5,71,25.15) → (-48.5,72,23.61)`（位移约 1.84 格）；
+  - 目标 `(-49,72,20,range=1)`：0.52s，`(-48.5,72,23.47) → (-48.5,72,21.67)`（1.80 格）；
+  - 目标 `(-49,72,23,range=1)`：0.42s，`z 21.67 → 22.26`（0.59 格）；
+  - 目标 `(-48,72,21,range=1)`：0.30s，`z 22.26 → 21.67`（0.59 格）。
+  - 失败/不计样例：`(-49,72,26,range=2)` 0.45s `No path to the goal was found.`；`(-49,72,25,range=1)` 同样 0.45s `No path`；`(-49,72,22,range=1)` 与 `(-49,72,21,range=2)` 当时已在范围内，HTTP 200 但 0 位移，不计为移动通过。近处部分目标快速失败，原因仍是地形破碎/寻路不可达，记为失败样例。
+  - 结束时位置 `(-48.5,72,21.64)`、`Playing`、health 20、on_ground=true。
+- **停止（未通过，阻塞）**：当前桥接仍无取消寻路入口，实测 `POST /stop`、`POST /nav/cancel`、`POST /move/stop` 均 404 `unknown path`。只读核对 `RemoteBridge.cs`：`/nav` 调用 `Movement.NavigateAsync(goal, token)`，`token` 是插件生命周期 `_lifecycleCts.Token`，没有请求级取消源，路由表中也无停止动作；README 的 HTTP API 同样未列停止。此前 15:55 在途实测已证明 MCC `/move off` 是关闭 Terrain/Movements 特性、不会中止在途导航。按 `AGENT.md`“停止寻路不改桥接，记不支持”的约定，本次未修改桥接、未发 `/host`。**U06 首步“停止”该项仍为未通过，阶段 2 首步整体不能判通过。**
+- **结论**：登录/重连（3/3）、真实玩家发言（3/3）、移动（4 次有位移）通过；停止仍受限于桥接无取消接口；真实视觉无图像源、装备/游泳/受限 MCP 仍未验证。待服主决定是否放开“不改桥接”约定以补最小取消路由，否则阶段 2 首步按“停止不支持”止步。
