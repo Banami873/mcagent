@@ -44,6 +44,11 @@
 - Python：`cd astrbot-plugin && .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider --basetemp=E:/tmp/mcagent-pytest-<时间戳>-<pid>` → 115 passed（原 69 项保留未改，新增 46 项）。
 - Java：`cd fabric-mod && ./build.sh test build` → BUILD SUCCESSFUL；33 tests，0 failures（原 30 项保留未改，新增 3 项）。
 
-## 回退方法
+## 提交与部署（服主授权后）
 
-两个子仓库均未提交。可对改动文件 `git diff`/`git checkout -- <已跟踪文件>` 并删除新增未跟踪文件回退；`.workbuddy/` 未纳入改动；未触及正式配置或运行目录。
+- 服主确认：由 DS 负责提交与部署，以后可随时细粒度提交。
+- astrbot-plugin：`eca1c96` 协议 → `5f5532a` 配置 → `14412a2` state → `799397f` identity → `78c37dd` bridge → `a651a7d` privacy → `199bf55` budget → `8e56f0c` knowledge → `d3dda43` query → `3ccfe1b` task → `3f257d8` approval/channels → `b26619e` ingress → `700e45c` main，共 13 个提交。post-commit 钩子逐个同步到 `E:/Githubs/AstrBot/data/plugins/astrbot_plugin_mcagent`，最终 `--dry-run` 更新 0 未变 54 移除 0。
+- fabric-mod：`6012d83` config → `d13ae40` mc 识别 → `38db4ea` protocol，共 3 个提交。
+- 根仓库：`13cf4fd` 输入文档 → `de92106` dev-log → `78b29a8` 忽略 `.workbuddy/`。`.workbuddy/` 未入库，提交为本地提交，未推送。
+- 部署：备份旧版插件（b357866）到 `E:/tmp/mcagent-backup`；于 12:07 重启 AstrBot（新进程 21040/20476）。12:09 插件加载成功，自动补全新配置默认键并创建 `plugin_data/astrbot_plugin_mcagent/mono-a.sqlite3`；首次 WS 握手超时，12:10:09 重连成功。AstrBot 运行日志见 `E:/Githubs/AstrBot/data/logs/`。
+- 回退：插件可从 `E:/tmp/mcagent-backup` 恢复旧文件后重启 AstrBot；仓库改动用 `git revert <提交>` 或 `git reset --hard <提交>`（仅本地）。
