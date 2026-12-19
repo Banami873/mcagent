@@ -231,3 +231,32 @@
   - `character.py`：`is_dead()` 以 `self.health <= 0` 判定；`format_character_status` 对死亡追加“已死亡、不会自动复活、请调用 mc_character_respawn”；`go/follow` 在角色死亡时拒绝并提示先复活；跟随途中角色死亡则任务 `failed` 并通知；新增技能 `character.respawn@1`。
   - `main.py` 新增工具 `mc_character_respawn`；`context.py` 注入“死亡后先调用 mc_character_respawn”的事实。
 - 待生效：AstrBot 尚未启动，启动后即加载新工具。
+
+## 回滚抢跑的 L1 与 Phase 2 首步实测（2026-12-19 15:51）
+
+服主决定：回滚抢跑 Phase 6 的 L1 实现，继续本轮测试，再按架构进入下一阶段。
+
+- **回滚**（astrbot-plugin `b76cfd1`、`5c73ce9`，均已由提交钩子同步 AstrBot 插件目录）：
+  - `b76cfd1` Revert `a57e4d4`（死亡复活 `/respawn` 白名单与 `mc_character_respawn`、死亡拒移动）；
+  - `5c73ce9` Revert `8664de8`（删除 `mcagent/character.py`、`tests/test_character.py`，移除 `mc_character_*` 工具与 `TaskManager.fail`、`EMBODIMENT_LINES`）；
+  - 保留 `7966c67`：`mcagent/player_client.py` 仅作受限客户端适配器基础（只连回环 http，只暴露 health/status/inventory/chat/nav，不含 `/respawn`、`/command`、`/host`），未挂任何 LLM 工具。
+  - 回归：Python **139 passed**（157 − `test_character` 18；`pytest -p no:cacheprovider` 11.74s）。Java 未改。
+  - 未做：AstrBot 运行进程（15:29 启动）仍加载着回滚前的旧代码，需重载插件后才能确认 `mc_character_*` 工具消失。
+- **Phase 2 首步实测（隔离测试服，2026-12-19 15:52–15:56，直接经 MCC 桥接 `127.0.0.1:8765`）**：
+  - 初始：`connected=true`、`Playing`、health 20 / food 20、位置 `(-50.30, 74, -0.92)`；在线 `Banami873`(Creative)、`Mono_official`(Survival)。Mono_official 在测试服 `ops.json` 为 level 4，**不是** Phase 6 要求的无 OP 角色。
+  - 真人可见发言（1/3 次）：`POST /chat` `[phase2] Mono_official chat check 1` → 200；`/chatlog` 出现 `kind=Chat, sender=Mono_official, text=<Mono_official> ...`；测试服日志 `[Not Secure] <Mono_official> [phase2] ...`（玩家发言，非系统广播）。真人目视确认待服主；未满 3 次。
+  - 移动（3/3 成功，另有 3 次 `No path` 失败）：
+    - nav1 `(-50,74,10,range=1)` 7.27s → `(-49.51,73,10.23)`；
+    - nav2 `(-49,73,22,range=2)` 5.43s → `(-49.5,74,21.09)`；
+    - nav3 `(-49,73,34,range=2)` 0.88s 失败 `No path to the goal was found.`；`(-40,74,21)`、`(-55,74,21)` 同样 0.8s `No path`（地形破碎，快速失败）；
+    - nav3c `(-50,74,10,range=2)` 5.83s → `(-49.5,73,10.7)`。
+  - **停止（不通过）**：`POST /stop` → 404 `unknown path /stop`；桥接/MCC 无停止寻路入口。
+    - 在途实测：从 `z≈10.7` 发起 `/nav` 到 `z=21`（总耗时 8.75s），1s 时发 MCC `/move off`，返回 `Disabling Terrain and Movements.`——它实际关闭 Terrain/Movements 特性（之后 `/move get` 返回 `FailNeedTerrain`，再次 `/nav` 12.97s 失败 `Navigation failed after exhausting replans.`），并**没有**中止在途寻路：1s 位置 z=12.7，2.5s 位置 z=14.59，最终仍到达 `(-48.49,72,21.63)`。不能把 `/move off` 当叫停。
+    - 最小适配方向（待服主批准后再做）：在桥接副本加请求级取消路由（`/stop` 或 `/nav/cancel`），保存当前导航的 CancellationTokenSource 并在取消时 Cancel/CancelAsync；需先核对 UMPK Movement 的取消语义。未验证项：G08 的“叫停后 1 秒内不再发起原任务动作”仍不满足。
+    - 事故与后果：测试期间经 `/host` 发过 `/stop`（MCC 报 `SentToServer`；测试服未停，日志无 stop 记录；Mono 当时为 op 本应能执行，原因未核实）；随后 `/reload` 后 MCC 桥接 8765 停止监听（MCC 进程 PID 12560、15:22 启动，仍存活；测试服日志无 Mono 退出记录）。**需在 MCC 窗口重新加载插件或重启 MCC，恢复 8765 并重新启用 Terrain/Movements。** 在此之前不再经 `/host` 发任意输入。
+  - **真实视觉（阻塞）**：桥接 1.0.4 无截屏路由，`/ws` 只有状态/聊天/死亡/重生/模式/会话事件；无真实图像源，按 U06 记阻塞，不用近似渲染代替。
+  - **装备（不可用）**：仅有 `/slot`（切换快捷栏选中）与 `/inventory`（槽位摘要），无装备穿戴/整理路由。
+  - **受限 MCP（未验证）**：尚未接入任何 MCC MCP 工具发现/调用/拒绝试验；HTTP 路由存在不等于 MCP。
+  - **未测**：登录/重连各 3 次、主动退出后 60 秒不重连（`/disconnect` 后观察）、背包槽位 `/slot` 1–9、游泳（需水域场景）。
+  - **监听地址**：桥接 `settings.toml`：`Port=8765`、`BindHost=127.0.0.1`、`AllowNonLoopback=false`、`AuthToken` 为空（仅本机回环）；netstat 确认绑定 `127.0.0.1:8765`。
+- **Phase 2 首步结论**：未通过（停止能力缺失；重连/主动退出/3 次复测未完成；真实视觉阻塞；MCP/游泳/装备证据不全）。按 PLAN 风险处理列明缺失动作与最小适配，不进入完整 L1 实机。
