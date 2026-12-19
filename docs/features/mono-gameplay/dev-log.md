@@ -177,3 +177,10 @@
   - 测试：`test_config.py` 重叠用例改为允许；新增 `tests/test_ingress.py` 5 项；Python **126 passed**。
 - 运行配置：`adapters.llm = ["default", "default_1905738266"]`、`adapters.ops = ["default_1905738266"]`。AstrBot 14:19 重启，日志确认新配置与 3 条管理身份，14:19:15 连上 `k1-minekuai` 链路。
 - 待实测：QQ 私聊 mono 恢复回复、mono 调 `mc_status` 等工具、危险命令审批（验证码私聊与回复）、小 AI 审查。
+
+## 运行链路临时切到隔离测试服（2026-12-19 14:25，服主确认选 A）
+
+- 背景：mono 在 QQ 问答中把 `mc_status` 返回的正式服（`k1-minekuai` / `k1.minekuai.com:20465` / 26.3）当作自己连上的服务器；本地测试服 `127.0.0.1:25575` 的模组 WS 在 `127.0.0.1:18765`，插件未连它；插件也尚未接入 MCC（`player_client.py` 未实现，`features.embodiment=false`）。
+- 改动（仅运行配置 `E:/Githubs/AstrBot/data/config/astrbot_plugin_mcagent_config.json`，不改代码）：`link` 由 `k1.minekuai.com:20466` 改为 `127.0.0.1:18765 /mcagent`、`token=isolated-test-token`；原正式服配置备份在同目录 `astrbot_plugin_mcagent_config.json.prod-link.bak`。
+- 本地 `load_config` 校验通过（client / 127.0.0.1 / 18765 / /mcagent，token 匹配，owner_name/adapters 不变）。由服主在 AstrBot 侧重载插件生效；生效后 `mc_status` 应返回 `node_id=mc-isolated-test`。
+- 已知：单链路一次只连一边；测试完恢复正式服配置（备份文件或改回 host/port/token）并重载。
