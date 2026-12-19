@@ -40,7 +40,7 @@ python -c "import secrets;print(secrets.token_hex(32))"
 | `link.path` | `/mcagent` |
 | `link.token` | 上面生成的 64 位 hex |
 | `link.tls.enabled` | `false` |
-| `security.allowed_ips` | 先留空；稳定后可填 Minekuai 出口 IP |
+| `security.allowed_ips` | **留空**（反代模式下插件看到的来源 IP 是 127.0.0.1，填了只会拦住 Caddy；来源限制放到云防火墙/Caddy 做） |
 | `security.unsafe_allow_plaintext_remote` | `false` |
 | `adapters.llm` / `adapters.ops` | 按云服务器上 AstrBot 的实例 ID 填（如 `default` / `QQ_NapCat`） |
 
@@ -58,7 +58,10 @@ bot.example.com {
 }
 ```
 
-安全组只放行 **443**。模组连 `wss://bot.example.com/mcagent`。
+安全组只放行 **443**（可限制来源为 Minekuai 出口 IP）。模组连 `wss://bot.example.com/mcagent`。
+
+> 注意：方案 A 下插件 socket 的对端永远是 `127.0.0.1`（Caddy），所以插件的 `security.allowed_ips`、
+> 按 IP 的认证失败冷却在 A 下不能区分真实客户端；要按来源 IP 限制请在云安全组或 Caddy 层做。
 
 ### 方案 B：插件原生 TLS，不用反代
 
