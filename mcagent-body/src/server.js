@@ -90,6 +90,35 @@ function createHandler(session) {
       await readJson(req);
       return session.quit();
     },
+    'GET /inventory': async () => session.inventory(),
+    'POST /sort': async (req) => {
+      await readJson(req);
+      return session.sortInventory();
+    },
+    'POST /equip': async (req) => {
+      const body = await readJson(req);
+      return session.equip(body.item, body.destination);
+    },
+    'POST /toss': async (req) => {
+      const body = await readJson(req);
+      return session.toss(body.item, body.count);
+    },
+    'POST /eat': async (req) => {
+      const body = await readJson(req);
+      return session.eat(body.item);
+    },
+    'POST /interact': async (req) => {
+      const body = await readJson(req);
+      return session.interact(body.x, body.y, body.z);
+    },
+    'POST /follow': async (req) => {
+      const body = await readJson(req);
+      return session.follow(body.player, body);
+    },
+    'POST /flee': async (req) => {
+      const body = await readJson(req);
+      return session.flee(body);
+    },
   };
 
   const allowedMethods = new Map();
@@ -137,10 +166,16 @@ function createHandler(session) {
         send(res, err.status, { error: err.code });
         return;
       }
-      const status = err && err.code === 'not_connected' ? 409
+      const BAD_REQUEST = new Set([
+        'invalid_target', 'empty_text', 'text_too_long', 'invalid_item', 'invalid_destination',
+        'invalid_count', 'not_food', 'food_full', 'not_interactable', 'out_of_range', 'invalid_player',
+      ]);
+      const NOT_FOUND = new Set(['item_not_found', 'no_food', 'block_missing', 'player_not_found']);
+      const status = err && (err.code === 'not_connected' || err.code === 'dead') ? 409
         : err && err.code === 'busy' ? 409
-          : err && (err.code === 'invalid_target' || err.code === 'empty_text' || err.code === 'text_too_long') ? 400
-            : 500;
+          : err && NOT_FOUND.has(err.code) ? 404
+            : err && BAD_REQUEST.has(err.code) ? 400
+              : 500;
       send(res, status, { error: err && err.code ? err.code : 'internal_error', detail: err ? err.message : null });
     }
   };

@@ -162,11 +162,13 @@ test('到达由 pathfinder 的 goal_reached 事件判定，不按坐标轮询', 
   // 坐标仍在范围外、也没有到达事件：不得提前判到达
   await new Promise((resolve) => setTimeout(resolve, 150));
   assert.equal(settled, false);
+  // 到达事件到达时角色需真的在请求坐标 range 内才结算（1.2 格不判到达见下一测试）
+  bots[0].entity.position = { x: 50.2, y: 64, z: 50 };
   bots[0].emit('goal_reached');
   const result = await p;
   assert.equal(result.result, 'arrived');
   assert.equal(result.request_id, 'far');
-  assert.ok(result.distance > 1);
+  assert.ok(result.distance <= 1);
   assert.equal(bots[0].listenerCount('goal_reached'), 0);
 });
 
@@ -411,4 +413,114 @@ test('手动退出清除待执行的重连定时器，到点也不新建连接',
   assert.equal(status.manual_exit, true);
   assert.equal(status.connected, false);
   t.mock.timers.reset();
+});
+
+test('到达后按真实距离核对：1.2 格不判到达，收紧半径后到 1 格内才 arrived', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.entity.position = { x: 10.3, y: 111, z: 5.5 };
+  const p = session.move({ x: 11.5, y: 111, z: 5.5, range: 1, request_id: 'g1' });
+  await new Promise((r) => setTimeout(r, 10));
+  bot.emit('goal_reached');
+  await new Promise((r) => setTimeout(r, 10));
+  // 第一次 goal_reached 不结算，改发更小半径的新目标
+  assert.equal(bot.pathfinder.setGoalCalls.length, 2);
+  assert.equal(bot.pathfinder.setGoalCalls[1].rangeSq, 0.25);
+  bot.entity.position = { x: 11.5, y: 111, z: 5.5 };
+  bot.emit('goal_reached');
+  const res = await p;
+  assert.equal(res.result, 'arrived');
+  assert.ok(res.distance <= 1);
+});
+
+test('封闭终点：path_update noPath 立即收口为 no_path 且不再挖方块', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.entity.position = { x: 10.0, y: 111, z: 5.5 };
+  const p = session.move({ x: 20.5, y: 111, z: 5.5, range: 1, timeout_ms: 5000 });
+  await new Promise((r) => setTimeout(r, 10));
+  bot.emit('path_update', { status: 'noPath', path: [] });
+  const res = await p;
+  assert.equal(res.result, 'no_path');
+  assert.ok(res.elapsed_ms < 1000);
+  assert.equal(session.motion, null);
+});
+
+test('卡住检测：5 秒窗口无位移重设目标最多 2 次，仍不通返回 stuck 并停止', async () => {
+  const session = createSession({
+    createBot: () => fakeBotFactory(),
+    autoReconnect: false,
+    stuckCheckMs: 10,
+    stuckWindowMs: 25,
+    maxReplans: 2,
+    refineStep: 0.5,
+  });
+  const bot = session.createBot();
+  // 手动驱动同一个替身：替换 createBot 后再 start
+  let started = null;
+  session.createBot = () => { started = fakeBotFactory(); return started; };
+  session.start();
+  started.emit('spawn');
+  const p = session.move({ x: 100, y: 64, z: 100, range: 1, timeout_ms: 5000 });
+  const res = await p;
+  assert.equal(res.result, 'stuck');
+  assert.equal(res.replans, 2);
+  const goalsSet = started.pathfinder.setGoalCalls.filter((g) => g !== null);
+  assert.equal(goalsSet.length, 3);
+  assert.equal(started.pathfinder.setGoalCalls.at(-1), null);
+  assert.ok(res.elapsed_ms < 1000);
+  assert.equal(started.pathfinder.stopCalls, 1);
+});
+
+test('死亡：进行中的移动以 died 收口，status 记录死亡；重生后记录位置并可再移动', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  const p = session.move({ x: 100, y: 64, z: 100, request_id: 'm-death' });
+  await new Promise((r) => setTimeout(r, 10));
+  bot.health = 0;
+  bot.entity.position = { x: 3, y: 70, z: 4 };
+  bot.emit('death');
+  const res = await p;
+  assert.equal(res.result, 'died');
+  const st = session.status();
+  assert.equal(st.dead, true);
+  assert.equal(st.death_count, 1);
+  assert.equal(st.last_death.x, 3);
+  await assert.rejects(() => session.move({ x: 1, y: 64, z: 1 }), (err) => err.code === 'dead');
+  bot.health = 20;
+  bot.entity.position = { x: -48.5, y: 86, z: -8.5 };
+  bot.emit('spawn');
+  const after = session.status();
+  assert.equal(after.dead, false);
+  assert.equal(after.last_respawn.x, -48.5);
+  const again = session.move({ x: 1, y: 64, z: 1, request_id: 'm2' });
+  bot.emit('path_update', { status: 'noPath', path: [] });
+  const res2 = await again;
+  assert.equal(res2.result, 'no_path');
+});
+
+test('封闭终点只发 timeout(空路径)：重试 1 次后仍为空则 no_path，不等到超时', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.entity.position = { x: 18.0, y: 111, z: 5.5 };
+  const p = session.move({ x: 20.5, y: 111, z: 5.5, range: 1, timeout_ms: 8000 });
+  await new Promise((r) => setTimeout(r, 10));
+  bot.emit('path_update', { status: 'timeout', path: [] });
+  await new Promise((r) => setTimeout(r, 20));
+  const nonNullGoals = bot.pathfinder.setGoalCalls.filter((g) => g !== null);
+  assert.equal(nonNullGoals.length, 2, '首次 timeout 应重试一次');
+  bot.emit('path_update', { status: 'timeout', path: [] });
+  const res = await p;
+  assert.equal(res.result, 'no_path');
+  assert.equal(res.reason, 'path_timeout');
+  assert.ok(res.distance > 1);
+  assert.ok(res.elapsed_ms < 1000);
 });

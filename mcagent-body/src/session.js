@@ -6,12 +6,36 @@
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
 
+// 到达精度的最小容差：GoalNear 按整数方块中心判定，未必满足“距请求坐标 ≤ range”。
+const REFINE_STEP = 0.5;
+const MAX_REFINEMENTS = 3;
+const STUCK_CHECK_MS = 250;
+const STUCK_WINDOW_MS = 5000;
+const STUCK_MIN_PROGRESS = 0.4;
+const MAX_REPLANS = 2;
+
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
 }
 
 function round(v, digits = 2) {
   return typeof v === 'number' ? Number(v.toFixed(digits)) : null;
+}
+
+const HAZARD_BLOCKS = new Set([
+  'lava', 'fire', 'soul_fire', 'cactus', 'magma_block', 'campfire', 'soul_campfire',
+  'powder_snow', 'sweet_berry_bush', 'wither_rose',
+]);
+
+// 与 mineflayer inventory 插件一致：这些物品在饱食度满时仍可食用。
+const ALWAYS_CONSUMABLES = new Set(['potion', 'milk_bucket', 'enchanted_golden_apple', 'golden_apple']);
+
+function motionResult(reason) {
+  if (reason === 'stop') return 'stopped';
+  if (reason === 'died') return 'died';
+  if (reason === 'hazard') return 'hazard';
+  if (reason === 'quit') return 'disconnected';
+  return 'disconnected';
 }
 
 class Session {
@@ -26,6 +50,14 @@ class Session {
       autoReconnect: options.autoReconnect !== false,
       maxReconnectAttempts: options.maxReconnectAttempts ?? 5,
     };
+    this.tuning = {
+      refineStep: options.refineStep ?? REFINE_STEP,
+      maxRefinements: options.maxRefinements ?? MAX_REFINEMENTS,
+      stuckCheckMs: options.stuckCheckMs ?? STUCK_CHECK_MS,
+      stuckWindowMs: options.stuckWindowMs ?? STUCK_WINDOW_MS,
+      stuckMinProgress: options.stuckMinProgress ?? STUCK_MIN_PROGRESS,
+      maxReplans: options.maxReplans ?? MAX_REPLANS,
+    };
     this.createBot = options.createBot; // 注入用：测试时传替身
     this.log = options.log || (() => {});
 
@@ -39,6 +71,17 @@ class Session {
     this.motion = null; // 当前唯一的移动请求
     this.lastRequestId = null;
     this.chatCount = 0;
+    // G08：死亡状态与记录（mineflayer 默认自动重生；重生只清 dead，不恢复旧任务）
+    this.dead = false;
+    this.deathCount = 0;
+    this.lastDeath = null;
+    this.lastRespawn = null;
+    // G05：非 LLM 危险监测（每 200ms 检查行进方向前方 1.2 格是否有岩浆/火/仙人掌等）
+    this.hazardCheckMs = options.hazardCheckMs ?? 200;
+    this.hazardGuardEnabled = options.hazardGuard !== false;
+    this.hazardTimer = null;
+    this.lastGuard = null;
+    this.lastFollow = null;
   }
 
   start() {
@@ -74,10 +117,49 @@ class Session {
     bot.loadPlugin(pathfinder);
 
     bot.once('spawn', () => {
+      this._applyMovements(bot);
       this.state = 'connected';
       this.connectedAt = Date.now();
       this.reconnectAttempt = 0;
+      this._startHazardGuard(bot);
       this.log(`spawn as ${this.config.username} on ${this.config.host}:${this.config.port}`);
+    });
+
+    bot.on('spawn', () => {
+      // mineflayer 每次重生都会再发 spawn；首次连接由下面的 once('spawn') 处理
+      if (!this.dead) return;
+      this.dead = false;
+      const p = bot.entity && bot.entity.position;
+      this.lastRespawn = {
+        ts: Date.now(),
+        x: p ? round(p.x) : null,
+        y: p ? round(p.y) : null,
+        z: p ? round(p.z) : null,
+      };
+      this.log(`respawned at ${this.lastRespawn.x},${this.lastRespawn.y},${this.lastRespawn.z}`);
+    });
+
+    bot.on('death', () => {
+      this.dead = true;
+      this.deathCount += 1;
+      const p = bot.entity && bot.entity.position;
+      this.lastDeath = {
+        ts: Date.now(),
+        x: p ? round(p.x) : null,
+        y: p ? round(p.y) : null,
+        z: p ? round(p.z) : null,
+      };
+      this.log(`died at ${this.lastDeath.x},${this.lastDeath.y},${this.lastDeath.z}`);
+      // 死亡立即停止原任务（G08：停止原任务、记录死亡并通知）
+      this._cancelMotion('died');
+      if (bot.pathfinder) {
+        try {
+          bot.pathfinder.stop();
+          bot.pathfinder.setGoal(null);
+        } catch (err) {
+          this.log(`death stop failed: ${err.message}`);
+        }
+      }
     });
 
     bot.on('end', (reason) => {
@@ -94,8 +176,83 @@ class Session {
     });
   }
 
+  _applyMovements(bot) {
+    // L1/G06：不挖方块、不搭桥或柱、不自由飞行；可开门留给 G12。
+    const { Movements } = require('mineflayer-pathfinder');
+    try {
+      const movements = new Movements(bot);
+      movements.canDig = false;
+      movements.allow1by1towers = false;
+      movements.scaffoldingBlocks = [];
+      movements.allowFreeMotion = false;
+      if (bot.pathfinder && typeof bot.pathfinder.setMovements === 'function') {
+        bot.pathfinder.setMovements(movements);
+      }
+      this.movementsApplied = true;
+    } catch (err) {
+      this.movementsApplied = false;
+      this.log(`movements setup failed: ${err.message}`);
+    }
+  }
+
+  _startHazardGuard(bot) {
+    this._stopHazardGuard();
+    if (!this.hazardGuardEnabled) return;
+    this.hazardTimer = setInterval(() => {
+      if (this.state !== 'connected' || !this.bot || !this.motion) return;
+      const p = bot.entity && bot.entity.position;
+      const v = bot.entity && bot.entity.velocity;
+      if (!p || !v) return;
+      const speed = Math.sqrt(v.x * v.x + v.z * v.z);
+      if (speed < 0.05) return;
+      // 行进方向前方 1.2 格的脚/头两格是否危险方块
+      const ahead = { x: p.x + (v.x / speed) * 1.2, z: p.z + (v.z / speed) * 1.2 };
+      const bx = Math.floor(ahead.x);
+      const by = Math.floor(p.y);
+      const bz = Math.floor(ahead.z);
+      let hazard = null;
+      const { Vec3 } = require('vec3');
+      for (const dy of [0, 1]) {
+        // prismarine-world 的 blockAt 需要 Vec3（内部调用 pos.floored()），传普通对象会崩溃。
+        const block = typeof bot.blockAt === 'function' ? bot.blockAt(new Vec3(bx, by + dy, bz)) : null;
+        if (block && HAZARD_BLOCKS.has(block.name)) {
+          hazard = { name: block.name, x: bx, y: by + dy, z: bz };
+          break;
+        }
+      }
+      if (!hazard) return;
+      // 1 秒内停止向危险前进：立即停 pathfinder 并以 hazard 收口当前移动，不依赖任何模型
+      const hadMotion = Boolean(this.motion);
+      this._cancelMotion('hazard');
+      try {
+        bot.pathfinder.stop();
+        bot.pathfinder.setGoal(null);
+      } catch (err) {
+        this.log(`hazard stop failed: ${err.message}`);
+      }
+      this.lastGuard = { ts: Date.now(), hazard, stopped_motion: hadMotion };
+      this.log(`hazard guard stopped motion: ${hazard.name} at ${hazard.x},${hazard.y},${hazard.z}`);
+    }, this.hazardCheckMs);
+    if (typeof this.hazardTimer.unref === 'function') this.hazardTimer.unref();
+  }
+
+  _stopHazardGuard() {
+    if (this.hazardTimer) clearInterval(this.hazardTimer);
+    this.hazardTimer = null;
+  }
+
+  _clearFollow() {
+    const f = this._follow;
+    if (!f) return;
+    clearTimeout(f.timer);
+    clearInterval(f.poll);
+    this._follow = null;
+  }
+
   _onEnd(reason) {
+    this._stopHazardGuard();
     this._cancelMotion('disconnected');
+    this._clearFollow();
     this.bot = null;
     if (this.manualExit) {
       // 手动退出后 socket 关闭仍会触发 end；保持 quit 状态，区别于意外断线
@@ -149,6 +306,10 @@ class Session {
       username: this.config.username,
       server: `${this.config.host}:${this.config.port}`,
       self,
+      dead: this.dead,
+      death_count: this.deathCount,
+      last_death: this.lastDeath,
+      last_respawn: this.lastRespawn,
       players: bot && typeof bot.players === 'object' && bot.players
         ? Object.keys(bot.players)
         : [],
@@ -156,14 +317,214 @@ class Session {
       manual_exit: this.manualExit,
       reconnect_attempt: this.reconnectAttempt,
       connected_at: this.connectedAt,
-      motion: this.motion ? {
-        request_id: this.motion.requestId,
-        target: this.motion.target,
-        started_at: this.motion.startedAt,
-      } : null,
+      motion: this._motionView(bot),
       last_request_id: this.lastRequestId,
       chat_count: this.chatCount,
+      last_guard: this.lastGuard,
+      last_follow: this.lastFollow,
     };
+  }
+
+  _motionView(bot) {
+    const motion = this.motion;
+    if (!motion) return null;
+    if (motion.type === 'follow') {
+      const target = bot && bot.players && bot.players[motion.player];
+      const entity = target && target.entity;
+      const p = bot && bot.entity && bot.entity.position;
+      let dist = null;
+      if (p && entity && entity.position) {
+        const dx = p.x - entity.position.x;
+        const dz = p.z - entity.position.z;
+        dist = Math.sqrt(dx * dx + dz * dz);
+      }
+      return {
+        type: 'follow',
+        request_id: motion.requestId,
+        player: motion.player,
+        range: motion.range,
+        distance: dist === null ? null : round(dist),
+        within: dist !== null && dist <= motion.range,
+        started_at: motion.startedAt,
+      };
+    }
+    return {
+      type: 'move',
+      request_id: motion.requestId,
+      target: motion.target,
+      started_at: motion.startedAt,
+    };
+  }
+
+  // ------------------------------------------------------------------ L1 inventory / equip / toss / eat / interact
+  _itemView(it) {
+    if (!it) return null;
+    return {
+      slot: it.slot,
+      name: it.name,
+      count: it.count,
+      metadata: it.metadata ?? null,
+      display_name: it.displayName || it.name,
+    };
+  }
+
+  inventory() {
+    const bot = this._requireBot();
+    const raw = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+    const slots = bot.inventory && Array.isArray(bot.inventory.slots) ? bot.inventory.slots : [];
+    const equipment = {
+      head: this._itemView(slots[5]),
+      torso: this._itemView(slots[6]),
+      legs: this._itemView(slots[7]),
+      feet: this._itemView(slots[8]),
+      offhand: this._itemView(slots[45]),
+    };
+    return {
+      items: raw.map((it) => this._itemView(it)),
+      total_count: raw.reduce((sum, it) => sum + (Number(it.count) || 0), 0),
+      held_slot: typeof bot.quickBarSlot === 'number' ? bot.quickBarSlot : null,
+      held_item: this._itemView(bot.heldItem),
+      equipment,
+      food: num(bot.food),
+      health: num(bot.health),
+    };
+  }
+
+  // 背包整理（G04）：只做同物品、同 metadata 的散叠合并；点击序列全在脚本内确定执行。
+  async sortInventory() {
+    const bot = this._requireBot();
+    const inv = bot.inventory || {};
+    const raw = typeof inv.items === 'function' ? inv.items() : [];
+    // 主背包 9–35 + 快捷栏 36–44；不动合成格/护甲/副手槽。
+    const stacks = new Map();
+    for (const it of raw) {
+      if (!it || !Number.isInteger(it.slot) || it.slot < 9 || it.slot > 44) continue;
+      stacks.set(it.slot, { slot: it.slot, name: it.name, metadata: it.metadata ?? 0, count: Number(it.count) || 0 });
+    }
+    const maxStackOf = (name) => {
+      const def = bot.registry && bot.registry.itemsByName ? bot.registry.itemsByName[name] : null;
+      const n = def && Number.isFinite(def.stackSize) ? def.stackSize : 64;
+      return n > 0 ? n : 64;
+    };
+    const groups = new Map();
+    for (const st of stacks.values()) {
+      if (st.count <= 0) continue;
+      const key = `${st.name}\u0000${st.metadata}`;
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(st);
+    }
+    let merges = 0;
+    let clicks = 0;
+    for (const group of groups.values()) {
+      const max = maxStackOf(group[0].name);
+      if (max <= 1 || group.length < 2) continue;
+      group.sort((a, b) => a.slot - b.slot);
+      // 只合并散叠（非满叠）；满叠不动，最后最多剩一叠散叠。
+      for (let guard = 0; guard < 64; guard += 1) {
+        const partial = group.filter((s) => s.count > 0 && s.count < max);
+        if (partial.length < 2) break;
+        const target = partial[0];
+        const source = partial[1];
+        const s = source.count;
+        const t = target.count;
+        const room = max - t;
+        const moved = Math.min(s, room);
+        await bot.clickWindow(source.slot, 0, 0); // 左键拾起源叠
+        await bot.clickWindow(target.slot, 0, 0); // 左键放到目标叠（服务端自动合并到上限）
+        clicks += 2;
+        if (moved < s) {
+          await bot.clickWindow(source.slot, 0, 0); // 目标已满，余量放回原槽
+          clicks += 1;
+        }
+        target.count = t + moved;
+        source.count = s - moved;
+        merges += 1;
+      }
+    }
+    return { sorted: { merges, clicks }, inventory: this.inventory() };
+  }
+
+  async equip(itemName, destination) {
+    const bot = this._requireBot();
+    const name = String(itemName == null ? '' : itemName).trim();
+    const dest = String(destination == null ? 'hand' : destination).trim().toLowerCase();
+    const allowed = ['hand', 'head', 'torso', 'legs', 'feet', 'offhand'];
+    if (!name) throw Object.assign(new Error('invalid_item'), { code: 'invalid_item' });
+    if (!allowed.includes(dest)) throw Object.assign(new Error('invalid_destination'), { code: 'invalid_destination' });
+    const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+    const item = items.find((it) => it.name === name);
+    if (!item) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
+    await bot.equip(item, dest);
+    return { equipped: { name, destination: dest }, inventory: this.inventory() };
+  }
+
+  async toss(itemName, count) {
+    const bot = this._requireBot();
+    const name = String(itemName == null ? '' : itemName).trim();
+    if (!name) throw Object.assign(new Error('invalid_item'), { code: 'invalid_item' });
+    const n = Number(count);
+    if (!Number.isInteger(n) || n < 1) throw Object.assign(new Error('invalid_count'), { code: 'invalid_count' });
+    const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+    const item = items.find((it) => it.name === name);
+    if (!item) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
+    if (n > item.count) throw Object.assign(new Error('invalid_count'), { code: 'invalid_count' });
+    // mineflayer 的 toss(itemType, ...) 需要数值 itemType（registry id），即 Item.type。
+    // 旧代码传 item.id（字符串名/非 id），会触发 "Invalid itemType" 断言并返回 500。
+    const itemType = item.type ?? item.id;
+    await bot.toss(itemType, item.metadata ?? null, n);
+    return { tossed: { name, count: n }, inventory: this.inventory() };
+  }
+
+  async eat(itemName) {
+    const bot = this._requireBot();
+    const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+    const foodsByName = bot.registry && bot.registry.foodsByName ? bot.registry.foodsByName : null;
+    const isFood = (item) => (foodsByName ? Boolean(foodsByName[item.name]) : false);
+    let item;
+    if (itemName) {
+      const name = String(itemName).trim();
+      item = items.find((it) => it.name === name);
+      if (!item) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
+      if (!isFood(item)) throw Object.assign(new Error('not_food'), { code: 'not_food' });
+    } else {
+      item = items.find((it) => isFood(it));
+      if (!item) throw Object.assign(new Error('no_food'), { code: 'no_food' });
+    }
+    // mineflayer 在 food===20 时对普通食物抛 "Food is full"（无 code → 500）。
+    // 前置转成带 code 的业务错误，让 server 映射为 400，避免内部错误外泄。
+    const gameMode = bot.game && bot.game.gameMode;
+    if (gameMode !== 'creative' && !ALWAYS_CONSUMABLES.has(item.name) && num(bot.food) === 20) {
+      throw Object.assign(new Error('food_full'), { code: 'food_full' });
+    }
+    const before = num(bot.food);
+    await bot.equip(item, 'hand');
+    await bot.consume();
+    return { ate: { name: item.name, count: 1 }, food_before: before, food_after: num(bot.food) };
+  }
+
+  async interact(x, y, z) {
+    const bot = this._requireBot();
+    const nx = num(x);
+    const ny = num(y);
+    const nz = num(z);
+    if (nx === null || ny === null || nz === null) {
+      throw Object.assign(new Error('invalid_target'), { code: 'invalid_target' });
+    }
+    const { Vec3 } = require('vec3');
+    const pos = new Vec3(Math.floor(nx), Math.floor(ny), Math.floor(nz));
+    const block = typeof bot.blockAt === 'function' ? bot.blockAt(pos) : null;
+    if (!block) throw Object.assign(new Error('block_missing'), { code: 'block_missing' });
+    const name = String(block.name || '');
+    // L1 G07：只操作门/活板门/栅栏门/按钮/拉杆，不碰未知机关。
+    if (!/(?:^|_)(?:door|trapdoor|fence_gate|button|lever)$/.test(name)) {
+      throw Object.assign(new Error('not_interactable'), { code: 'not_interactable' });
+    }
+    const p = bot.entity && bot.entity.position;
+    if (p && Math.sqrt((p.x - pos.x) ** 2 + (p.y - pos.y) ** 2 + (p.z - pos.z) ** 2) > 5) {
+      throw Object.assign(new Error('out_of_range'), { code: 'out_of_range' });
+    }
+    await bot.activateBlock(block);
+    return { interacted: { name, x: pos.x, y: pos.y, z: pos.z } };
   }
 
   chat(text, requestId) {
@@ -187,6 +548,11 @@ class Session {
 
   async move(opts = {}) {
     const bot = this._requireBot();
+    if (this.dead) {
+      const err = new Error('dead');
+      err.code = 'dead';
+      throw err;
+    }
     const x = num(opts.x);
     const y = num(opts.y);
     const z = num(opts.z);
@@ -213,25 +579,44 @@ class Session {
       startedAt: Date.now(),
     };
     this.motion = motion;
+    if (typeof bot.on !== 'function') return Promise.reject(new Error('bot.on is required'));
 
-    // 到达由上游 pathfinder 的 goal_reached 事件判定（GoalNear 自带 range 检查）；
-    // 这里只负责请求号、超时与叫停。
+    const tuning = this.tuning;
+    const trueDistance = () => {
+      const p = bot.entity && bot.entity.position;
+      if (!p) return null;
+      const dx = p.x - x;
+      const dy = p.y - y;
+      const dz = p.z - z;
+      return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    };
+
+    // 到达判定：先按上游 GoalNear(range)，命中后再按“距请求坐标实际距离 ≤ range”核对；
+    // 不满足时逐步收紧半径（最少 0.5 格），最多 maxRefinements 次。超时/叫停/断线/死亡显式收口。
     return await new Promise((resolve, reject) => {
       let timer = null;
+      let stuckTimer = null;
       let settled = false;
-      const distanceNow = () => {
-        const p = bot.entity && bot.entity.position;
-        if (!p) return null;
-        const dx = p.x - x;
-        const dy = p.y - y;
-        const dz = p.z - z;
-        return round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+      let radius = range;
+      let refinements = 0;
+      let replans = 0;
+      let unstuckCount = 0;
+      let pathTimeouts = 0;
+      const stuck = { anchor: null, since: 0 };
+
+      const clearTimers = () => {
+        clearTimeout(timer);
+        if (stuckTimer) clearInterval(stuckTimer);
+        stuckTimer = null;
+        if (typeof bot.removeListener === 'function') {
+          bot.removeListener('goal_reached', onGoalReached);
+          bot.removeListener('path_update', onPathUpdate);
+        }
       };
       const finish = (result, extra = {}) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
-        if (typeof bot.removeListener === 'function') bot.removeListener('goal_reached', onGoalReached);
+        clearTimers();
         if (this.motion === motion) this.motion = null;
         resolve({
           request_id: requestId,
@@ -241,27 +626,241 @@ class Session {
           ...extra,
         });
       };
-      const onGoalReached = () => finish('arrived', { distance: distanceNow() });
-      motion.cancel = (reason) => finish(reason === 'stop' ? 'stopped' : 'disconnected');
+      const resetStuck = () => {
+        const p = bot.entity && bot.entity.position;
+        stuck.anchor = p ? { x: p.x, y: p.y, z: p.z } : null;
+        stuck.since = Date.now();
+      };
+
+      const onGoalReached = () => {
+        const dist = trueDistance();
+        if (dist !== null && dist <= range + 1e-6) {
+          finish('arrived', { distance: round(dist) });
+          return;
+        }
+        if (refinements < tuning.maxRefinements && radius > 0) {
+          refinements += 1;
+          radius = Math.max(0, radius - tuning.refineStep);
+          resetStuck();
+          try {
+            bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
+          } catch (err) {
+            finish('no_path', { distance: dist === null ? null : round(dist), reason: `refine_failed:${err.message}` });
+          }
+          return;
+        }
+        finish('arrived', { distance: dist === null ? null : round(dist), within_range: false });
+      };
+
+      const onPathUpdate = (results) => {
+        if (!results) return;
+        const emptyPath = !Array.isArray(results.path) || results.path.length === 0;
+        if (results.status === 'noPath') {
+          const dist = trueDistance();
+          if (dist !== null && dist <= range + 1e-6) {
+            finish('arrived', { distance: round(dist) });
+            return;
+          }
+          finish('no_path', { distance: dist === null ? null : round(dist) });
+          return;
+        }
+        // 封闭空间里 A* 实测只发 status:"timeout" 且 path 为空（不发 noPath）；
+        // 重试 1 次仍为空即判为不可达，避免白等超时。
+        if (results.status === 'timeout' && emptyPath) {
+          const dist = trueDistance();
+          if (dist !== null && dist <= range + 1e-6) {
+            finish('arrived', { distance: round(dist) });
+            return;
+          }
+          if (pathTimeouts < 1) {
+            pathTimeouts += 1;
+            resetStuck();
+            // 不在 path_update 回调栈内直接改 pathfinder 状态，下一拍再重设目标
+            setTimeout(() => {
+              if (settled) return;
+              try {
+                bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
+              } catch (err) {
+                finish('no_path', { distance: dist === null ? null : round(dist), reason: `retry_failed:${err.message}` });
+              }
+            }, 0);
+            return;
+          }
+          finish('no_path', { distance: dist === null ? null : round(dist), reason: 'path_timeout' });
+        }
+      };
+
+      motion.cancel = (reason) => finish(motionResult(reason));
 
       bot.on('goal_reached', onGoalReached);
+      if (typeof bot.on === 'function') bot.on('path_update', onPathUpdate);
       timer = setTimeout(() => {
-        const distance = distanceNow();
-        finish('timeout', { distance });
+        const distance = trueDistance();
+        finish('timeout', { distance: distance === null ? null : round(distance), replans });
         this.stop();
       }, timeoutMs);
+
+      // G08：无位移卡住 → 每 5 秒窗口检查位移，不足阈值则重设同一目标（最多 maxReplans 次），
+      // 仍不通则提前返回 stuck 并停止，由上层暂停并说明（≤30 秒）。
+      resetStuck();
+      stuckTimer = setInterval(() => {
+        if (settled) return;
+        const p = bot.entity && bot.entity.position;
+        if (!p || !stuck.anchor) return;
+        const elapsed = Date.now() - stuck.since;
+        if (elapsed < tuning.stuckWindowMs) return;
+        const moved = Math.sqrt(
+          (p.x - stuck.anchor.x) ** 2 + (p.y - stuck.anchor.y) ** 2 + (p.z - stuck.anchor.z) ** 2
+        );
+        if (moved >= tuning.stuckMinProgress) {
+          resetStuck();
+          return;
+        }
+        if (replans < tuning.maxReplans) {
+          replans += 1;
+          unstuckCount += 1;
+          resetStuck();
+          try {
+            bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
+          } catch (err) {
+            finish('stuck', { distance: round(trueDistance() ?? 0), replans, reason: `replan_failed:${err.message}` });
+          }
+          return;
+        }
+        const dist = trueDistance();
+        finish('stuck', {
+          distance: dist === null ? null : round(dist),
+          replans,
+          replans_attempted: unstuckCount,
+        });
+        this.stop();
+      }, tuning.stuckCheckMs);
+      if (typeof stuckTimer.unref === 'function') stuckTimer.unref();
+
       try {
         bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, range));
       } catch (err) {
         settled = true;
-        clearTimeout(timer);
-        if (typeof bot.removeListener === 'function') bot.removeListener('goal_reached', onGoalReached);
+        clearTimers();
         if (this.motion === motion) this.motion = null;
         const e = new Error(`pathfinder_failed:${err.message}`);
         e.code = 'pathfinder_failed';
         reject(e);
       }
     });
+  }
+
+  _clearFollowTimers() {
+    const f = this._follow;
+    if (!f) return;
+    clearTimeout(f.timer);
+    clearInterval(f.poll);
+    this._follow = null;
+  }
+
+  follow(playerName, opts = {}) {
+    const bot = this._requireBot();
+    if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    const name = String(playerName == null ? '' : playerName).trim();
+    if (!name) throw Object.assign(new Error('invalid_player'), { code: 'invalid_player' });
+    if (this.motion) throw Object.assign(new Error('busy'), { code: 'busy' });
+    const target = bot.players && bot.players[name];
+    const entity = target && target.entity;
+    if (!entity) throw Object.assign(new Error('player_not_found'), { code: 'player_not_found' });
+    const range = num(opts.range) ?? 2;
+    const timeoutMs = num(opts.timeout_ms) ?? 60000;
+    const requestId = opts.request_id || null;
+    this.lastRequestId = requestId;
+    const { goals } = require('mineflayer-pathfinder');
+    const motion = { type: 'follow', requestId, player: name, range, startedAt: Date.now() };
+    this.motion = motion;
+    motion.cancel = (reason) => {
+      if (this.motion === motion) this.motion = null;
+      this._finishFollow(reason);
+    };
+    const finish = (reason) => {
+      this._finishFollow(reason);
+    };
+    const timer = setTimeout(() => {
+      if (this.motion === motion) {
+        this._cancelMotion('timeout');
+      }
+    }, timeoutMs);
+    if (typeof timer.unref === 'function') timer.unref();
+    const poll = setInterval(() => {
+      if (this.motion !== motion) return;
+      const now = bot.players && bot.players[name];
+      if (!now || !now.entity) finish('player_left');
+    }, 300);
+    if (typeof poll.unref === 'function') poll.unref();
+    this._follow = { timer, poll, player: name };
+    try {
+      bot.pathfinder.setGoal(new goals.GoalFollow(entity, range), true);
+    } catch (err) {
+      this._clearFollowTimers();
+      this.motion = null;
+      throw err;
+    }
+    return { following: true, player: name, range, request_id: requestId, timeout_ms: timeoutMs };
+  }
+
+  _finishFollow(reason) {
+    const cur = this._follow;
+    if (!cur) return;
+    this._clearFollowTimers();
+    const motion = this.motion;
+    const player = cur.player || null;
+    if (motion && motion.type === 'follow') this.motion = null;
+    if (this.bot && this.bot.pathfinder) {
+      try {
+        this.bot.pathfinder.stop();
+        this.bot.pathfinder.setGoal(null);
+      } catch (err) {
+        this.log(`follow stop failed: ${err.message}`);
+      }
+    }
+    const normalized = reason === 'stop' ? 'stopped' : (reason || 'stopped');
+    this.lastFollow = { ts: Date.now(), player, reason: normalized };
+  }
+
+  async flee(opts = {}) {
+    const bot = this._requireBot();
+    if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    if (this.motion) throw Object.assign(new Error('busy'), { code: 'busy' });
+    const p = bot.entity && bot.entity.position;
+    if (!p) throw Object.assign(new Error('not_connected'), { code: 'not_connected' });
+    const hazards = typeof bot.findBlocks === 'function'
+      ? bot.findBlocks({ point: p, matching: (block) => HAZARD_BLOCKS.has(block.name), maxDistance: 6, count: 1 })
+      : [];
+    if (!hazards || hazards.length === 0) return { fled: false, reason: 'no_threat' };
+    const h = hazards[0];
+    let dx = p.x - h.x;
+    let dz = p.z - h.z;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 0.01) {
+      dx = 1;
+      dz = 0;
+    } else {
+      dx /= len;
+      dz /= len;
+    }
+    const target = { x: round(p.x + dx * 6), y: round(p.y), z: round(p.z + dz * 6) };
+    const res = await this.move({
+      x: target.x,
+      y: target.y,
+      z: target.z,
+      range: 1,
+      timeout_ms: num(opts.timeout_ms) ?? 5000,
+      request_id: opts.request_id || 'flee',
+    });
+    return {
+      fled: true,
+      threat: { x: h.x, y: h.y, z: h.z },
+      target,
+      result: res.result,
+      distance: res.distance ?? null,
+      elapsed_ms: res.elapsed_ms,
+    };
   }
 
   _cancelMotion(reason) {
@@ -292,7 +891,9 @@ class Session {
   quit() {
     this.manualExit = true;
     clearTimeout(this.reconnectTimer);
+    this._stopHazardGuard();
     this._cancelMotion('quit');
+    this._clearFollow();
     const bot = this.bot;
     if (bot) {
       try {
