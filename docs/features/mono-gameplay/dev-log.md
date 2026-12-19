@@ -202,3 +202,22 @@
 
 - **命令分区可配置（选方案 B：单一来源）**：分区表以插件侧为唯一来源（运行配置 `command_table_path` 指向的 JSON，结构沿用 `protocol/command-policy.json`：T0–T3、`ai_review`、`constraints`、`deny_if_contains`、`default=deny`）。新增协议 `policy.sync`（能力 `policy.sync@1`，协议文档三副本与 fixtures 同步）：插件在链路连接/重载后推送当前表；模组校验（格式、未知等级、长度与约束）通过后原子替换策略并写回 `config/mcagent/command-policy.json` 作离线回退，校验失败保留旧表并按 fail-closed；模组未宣告该能力时不推送，沿用本地表。以后改分区分级只需改插件表并重载插件，正式服模组远程同步，不用手工拷文件。
 - **玩家紧急自救免审批（服主口径：“当玩家急速下坠、血量低于一半时免审批”）**：适用非服主、非 mono 的玩家与 op；仅当命令规范化后为 `/gamemode …` 且目标只有自己，并且模组读到玩家正在急速下坠（如 `onGround=false` 且竖直速度低于阈值）且当前血量低于上限一半时，`PlayerCommandGate` 直接放行并写审计，不生成审批；其余情况仍按分级表（T2 需服主验证码）。速度、血量阈值及判定细节实现时定为可配置项并写入示例配置。关联：F3+F4 依赖 op，收回 op 后该捷径对非 op 不可用，需靠模组端放行服务端 `/gamemode` 或另设入口。
+
+## 主线推进 A：MCC 接入插件 + L1 最小闭环（2026-12-19 15:05）
+
+服主选 A（MCC 接入 + L1 最小闭环）。目标：QQ 里的 mono 能感知并操控测试服里的 MCC 角色，说一句“过来 / 跟着我 / 报告状态 / 说句话 / 停下”就能产生真实动作，且不改动世界方块、不暴露通用命令接口。
+
+- **配置与桥接客户端**（astrbot-plugin `7966c67`，已同步 AstrBot 插件目录）：
+  - `mcagent/player_client.py`：`MccBridgeClient` 只连本机回环 `http://127.0.0.1:8765`（`normalize_base_url` 拒绝非回环、https、带路径/凭证），只暴露 `health / status / inventory / chat / nav`，**不提供 `/command`、`/host`、`/dig`、`/use`、`/attack`**；连接阶段失败记为不可达（`PlayerClientUnavailable`），连上后响应超时记为 `PlayerClientTimeout`（写结果可能未知）。
+  - `mcagent/config.py` 新增 `player_client` 段（`base_url`、`timeout_seconds=5`、`nav_timeout_seconds=65`、`max_move_distance=256`、`follow_interval_seconds=2`、`follow_distance=3`、`follow_timeout_seconds=120`）；`features.embodiment=true` 时必须配置回环 `base_url`，否则配置加载失败（fail-closed）；`_conf_schema.json` 同步。
+- **L1 角色服务**（astrbot-plugin `8664de8`）：
+  - 新增 `mcagent/character.py`：`SKILLS` 显式版本（`character.look@1`、`character.say@1`、`character.go@1`、`character.follow@1`、`character.stop@1`），任务记录写入 `skill_version`。
+  - 只读：`status_text`（是否在线、坐标、维度、血量、饥饿、模式、Tab 在线列表、当前任务）、`inventory_text`（选中槽位、非空槽位）；`say` 清洗控制字符并限长 `limits.chat_max_length`，审计 `character.say`。
+  - `go`：目标可为在线玩家名（经模组链路 `player.get` 取坐标，仅内部用于寻路，不输出给聊天）或坐标；距离超过 `max_move_distance` 直接拒绝；任务号 `char-go-<8hex>`（可显式传，幂等）；`TaskManager` 提交→开始→记 `intent`→记录前位置与目标→后台 `POST /nav`→重读 `/status` 核对：距目标 ≤ range+1 判完成并发 `[MC Agent] 角色任务 … 完成` 通知回原会话；桥接报错（如 `No path…`）判 `failed` 并通知；寻路超时**不重发**，核对未到则 `mark_unknown`（`unknown_result`）并通知；审计 started/completed/failed/unknown。
+  - `follow`：循环读取角色与目标位置（轮询间隔 2 秒），距目标 > 3 格就重新 `nav` 到其附近 range=2；目标离线/角色断线判 `failed` 并通知；到达最长 120 秒正常结束（`completed`）并通知；一次只能一个角色任务（`TaskManager.active_task` 互斥，重复提交已被拒绝）。
+  - `stop`：把任务置 `stopped` 并取消后台循环，不再发起新动作；明确告知“MCC 桥接不支持取消已开始的寻路，角色可能走完当前这一段（已知限制）”。**G08 的“叫停后 1 秒内不再发起原任务动作”仍不满足**，需要后续改桥接插件加请求级取消/`/stop`（此前待服主批准 B）。
+  - `mcagent/tasks.py` 新增 `TaskManager.fail()`（pending/running/paused → failed；`unknown_result` 不能直接 fail）。
+- **插件接入与会话上下文**：`main.py` 在 `features.embodiment` 且状态库可用时初始化 `CharacterService`（`lookup_player` 走模组 `player.get`，`notify` 走 `_notify_origin`）；新增 LLM 工具 `mc_character_status`、`mc_character_inventory`、`mc_character_say`、`mc_character_go`、`mc_character_follow`、`mc_character_stop`（LLM 适配器上已识别用户可用，受 `features.tools` + `features.embodiment` 检查）；`context.py` 在启用时注入角色事实：可用工具、移动为后台任务并会通知、一次一个任务、叫停对在途寻路的限制。
+- **运行配置**（本机，不入仓库）：`features.embodiment=true`、`player_client.base_url="http://127.0.0.1:8765"`（备份 `astrbot_plugin_mcagent_config.json.before-embodiment.bak`）；`link` 仍指向隔离测试服 `127.0.0.1:18765`（正式服原值仍在 `.prod-link.bak`）。已用 `load_config` 本地校验通过。AstrBot 与测试服目前均未在运行（服主此前停掉后台任务）。
+- **测试**：Python **153 passed**（新增 27：`test_player_client.py` 6、`test_character.py` 13、`test_context.py` 1 计 5 项、`test_tasks.py` 1）。
+- **待实机验证**（需启动隔离测试服 + MCC 连回 `127.0.0.1:25575` + 启动/重载 AstrBot）：① 报告状态/背包；② 公屏说话玩家可见；③ “过来” 走到发话者附近并回执；④ “跟着我”跟随 32 格、叫停与超时；⑤ 当前测试服地形破碎有 `No path` 记录的已知风险。真实视觉、游泳、停止寻路仍按已知缺口记录。
