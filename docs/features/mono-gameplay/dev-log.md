@@ -317,3 +317,10 @@
 - **预期与实际**：预期群绑定/游戏绑定同一 QQ 落到同一 key、冲突不泄露他号、`unified_id` 缺失时退回原始 ID；实际单测按此断言通过。实机未执行：AstrBot 运行进程未重载（提交钩子已同步插件目录）；测试服仍运行旧模组 jar 未替换/重启，无 `player.message` 协商，因此运行中游戏内 `/mc bind` 只生效不回执；运行配置 `bridge.ops_group_id` 仍为空，群内 `/mc bind` 按 fail-closed 不生效。
 - **未解决 / 待办**：实机 G02c（各 3 次群内/游戏内绑定、冲突、重启、解绑后隐私不继承）与 G02d（在线选角、离线署名、全离线/未知/双在线）尚未执行；实机前需设置 `bridge.ops_group_id`、重载插件、替换测试服模组 jar 并重启测试服；unified_id 未配置数字 QQ 别名时按原始数字 ID 落默认适配器（仅数字 ID 平台可用）；`private_companion` 与 LivingMemory 真实钩子仍未接入。
 - **回退**：`astrbot-plugin` 回退 `513dcae`、`fabric-mod` 回退 `905a47d` 并重建/恢复旧 jar、根仓库回退本记录提交。无运行时状态迁移；`mapping_overlay.json` 新增 `unified_keys` 字段为向后兼容读取。
+
+## 隔离测试服换模组（2026-12-19 16:47）
+
+- 服主已重载 AstrBot 插件（16:45:12 加载新代码，链路重连 `mc-isolated-test`）；`bridge.ops_group_id` 仍为空，群内 `/mc bind` 按约定暂不接。
+- 旧模组 jar 备份至 `tools/testserver-backup/mcagent-0.1.0.jar.old-1637`；测试服 `mods/mcagent-0.1.0.jar` 替换为 `fabric-mod` `905a47d` 构建产物（sha256 `4a142256…`）。旧测试服进程 31468 停止后由 DS 以原命令行重启（新进程，16:47:25 Done），服务端日志确认加载 `mcagent 0.1.0`、WS 监听 `127.0.0.1:18765`，插件重新连接协商到 `player.message@1`。
+- MCC 客户端在测试服重启后显示 `Disconnected / ConnectionLost`；`client.toml` 的 `[Connection.Reconnect]` 未启用自动重连，需人工在 MCC 窗口 `/connect 127.0.0.1:25575` 恢复。
+- 未做：游戏内 `identity.bind` 实机验收（待 MCC 重连）；群内绑定（服主暂不接群）。
