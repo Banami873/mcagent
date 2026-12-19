@@ -6,6 +6,13 @@ const { createSession } = require('../src/session');
 
 function fakeBotFactory(options = {}) {
   const listeners = new Map();
+  const add = (event, fn, once = false) => {
+    const wrapped = once ? (arg) => { remove(event, wrapped); fn(arg); } : fn;
+    listeners.set(event, [...(listeners.get(event) || []), wrapped]);
+  };
+  const remove = (event, fn) => {
+    listeners.set(event, (listeners.get(event) || []).filter((f) => f !== fn));
+  };
   const bot = {
     entity: { position: { x: 0, y: 64, z: 0 }, onGround: true },
     health: 20,
@@ -14,14 +21,20 @@ function fakeBotFactory(options = {}) {
     players: { Mono_official: {} },
     pathfinder: {
       goal: null,
+      setGoalCalls: [],
       stopCalls: 0,
       setGoal(goal) {
         this.goal = goal;
+        this.setGoalCalls.push(goal);
       },
       stop() {
         this.stopCalls += 1;
         this.goal = null;
       },
+    },
+    clearControlCalls: 0,
+    clearControlStates() {
+      bot.clearControlCalls += 1;
     },
     loadPlugin() {},
     chat(text) {
@@ -33,13 +46,19 @@ function fakeBotFactory(options = {}) {
     },
     quitCalls: 0,
     once(event, fn) {
-      listeners.set(event, [...(listeners.get(event) || []), fn]);
+      add(event, fn, true);
     },
     on(event, fn) {
-      listeners.set(event, [...(listeners.get(event) || []), fn]);
+      add(event, fn, false);
+    },
+    removeListener(event, fn) {
+      remove(event, fn);
     },
     emit(event, arg) {
-      for (const fn of listeners.get(event) || []) fn(arg);
+      for (const fn of [...(listeners.get(event) || [])]) fn(arg);
+    },
+    listenerCount(event) {
+      return (listeners.get(event) || []).length;
     },
     ...options,
   };
@@ -69,6 +88,21 @@ test('spawn 后状态为 connected 并带坐标', () => {
   assert.equal(status.self.gamemode, 'survival');
 });
 
+test('默认以锁定的 26.3 连接，不走自动探测的 version:false', () => {
+  const seen = [];
+  const session = createSession({
+    createBot: (opts) => {
+      seen.push(opts);
+      return fakeBotFactory();
+    },
+    autoReconnect: false,
+  });
+  session.start();
+  assert.equal(seen[0].version, '26.3');
+  assert.equal(seen[0].port, 25575);
+  assert.equal(seen[0].auth, 'offline');
+});
+
 test('/stop 取消在途移动并返回 stopped', async () => {
   const { session, bots } = makeSession();
   session.start();
@@ -85,6 +119,12 @@ test('/stop 取消在途移动并返回 stopped', async () => {
   assert.equal(result.request_id, 'm1');
   assert.ok(result.elapsed_ms < 2000, `叫停应在 1 秒量级生效，实际 ${result.elapsed_ms}ms`);
   assert.equal(bots[0].pathfinder.goal, null);
+  // 停止走 pathfinder 自己的 fullStop 路径：stop() 置标记，setGoal(null) 触发
+  // resetPath→fullStop（清控制状态并归零速度）；不再额外直接调 clearControlStates
+  assert.equal(bots[0].pathfinder.stopCalls, 1);
+  assert.equal(bots[0].pathfinder.setGoalCalls.at(-1), null);
+  assert.equal(bots[0].clearControlCalls, 0);
+  assert.equal(bots[0].listenerCount('goal_reached'), 0);
 });
 
 test('/stop 幂等：无在途任务时不报错', () => {
@@ -110,14 +150,47 @@ test('移动途中再发移动返回 busy，不打断原任务', async () => {
   assert.equal(result.result, 'stopped');
 });
 
-test('到达范围内返回 arrived', async () => {
+test('到达由 pathfinder 的 goal_reached 事件判定，不按坐标轮询', async () => {
   const { session, bots } = makeSession();
   session.start();
   bots[0].emit('spawn');
-  const p = session.move({ x: 0.4, y: 64, z: 0.4, range: 1, request_id: 'near' });
+  let settled = false;
+  const p = session.move({ x: 50, y: 64, z: 50, range: 1, request_id: 'far' }).then((r) => {
+    settled = true;
+    return r;
+  });
+  // 坐标仍在范围外、也没有到达事件：不得提前判到达
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  assert.equal(settled, false);
+  bots[0].emit('goal_reached');
   const result = await p;
   assert.equal(result.result, 'arrived');
-  assert.ok(result.distance <= 1);
+  assert.equal(result.request_id, 'far');
+  assert.ok(result.distance > 1);
+  assert.equal(bots[0].listenerCount('goal_reached'), 0);
+});
+
+test('在途移动遇到异常断线立即返回 disconnected', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  bots[0].emit('spawn');
+  const p = session.move({ x: 50, y: 64, z: 50, request_id: 'd1' });
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  bots[0].emit('end', 'socketClosed');
+  const result = await p;
+  assert.equal(result.result, 'disconnected');
+  assert.equal(session.status().state, 'disconnected');
+});
+
+test('timeout_ms 到期返回 timeout 并清空目标', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  bots[0].emit('spawn');
+  const result = await session.move({ x: 50, y: 64, z: 50, timeout_ms: 60, request_id: 't1' });
+  assert.equal(result.result, 'timeout');
+  assert.equal(result.request_id, 't1');
+  assert.equal(bots[0].pathfinder.goal, null);
+  assert.equal(session.status().motion, null);
 });
 
 test('未连接时 chat/move 返回 not_connected', async () => {
@@ -128,13 +201,38 @@ test('未连接时 chat/move 返回 not_connected', async () => {
 });
 
 test('手动退出后不重连', () => {
-  const { session } = makeSession();
+  const { session, bots } = makeSession();
   session.start();
   session.quit();
   const status = session.status();
   assert.equal(status.manual_exit, true);
   assert.equal(status.connected, false);
   assert.equal(status.state, 'quit');
+});
+
+test('手动退出后 socket 的 end 事件不把状态改回 disconnected', () => {
+  let created = 0;
+  const bots = [];
+  const session = createSession({
+    createBot: () => {
+      created += 1;
+      const bot = fakeBotFactory();
+      bots.push(bot);
+      return bot;
+    },
+    autoReconnect: true,
+  });
+  session.start();
+  bots[0].emit('spawn');
+  session.quit();
+  // 真实 mineflayer 的 bot.quit() 会异步触发 end
+  bots[0].emit('end', 'disconnect.quitting');
+  const status = session.status();
+  assert.equal(status.state, 'quit');
+  assert.equal(status.manual_exit, true);
+  assert.equal(status.disconnect_reason, 'manual_exit');
+  assert.equal(status.reconnect_attempt, 0);
+  assert.equal(created, 1);
 });
 
 test('chat 记录次数并校验长度', () => {
@@ -145,4 +243,172 @@ test('chat 记录次数并校验长度', () => {
   assert.equal(bots[0].chats[0], 'hello');
   assert.equal(session.status().chat_count, 1);
   assert.throws(() => session.chat('x'.repeat(300)), /text_too_long/);
+});
+
+function makeReconnectSession() {
+  const bots = [];
+  const session = createSession({
+    createBot: () => {
+      const bot = fakeBotFactory();
+      bots.push(bot);
+      return bot;
+    },
+    autoReconnect: true,
+  });
+  return { session, bots };
+}
+
+test('异常断线后按 1/2/4/8/16 秒退避重连，最多 5 次尝试', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+  assert.equal(bots.length, 1);
+
+  // 异常断线（非手动退出）：进入 disconnected 并安排重连
+  bots[0].emit('end', 'socketClosed');
+  let status = session.status();
+  assert.equal(status.state, 'disconnected');
+  assert.equal(status.connected, false);
+  assert.equal(status.disconnect_reason, 'end:socketClosed');
+  assert.equal(status.reconnect_attempt, 1);
+  assert.equal(bots.length, 1, '断线当下不得同步新建连接');
+
+  // 依次验证 1s、2s、4s、8s、16s 五档退避：差 1ms 不重连，到点才新建
+  const delays = [1000, 2000, 4000, 8000, 16000];
+  for (let i = 0; i < delays.length; i += 1) {
+    const before = bots.length;
+    t.mock.timers.tick(delays[i] - 1);
+    assert.equal(bots.length, before, `第 ${i + 1} 次重连不应早于 ${delays[i]}ms`);
+    t.mock.timers.tick(1);
+    assert.equal(bots.length, before + 1, `第 ${i + 1} 次应在 ${delays[i]}ms 重连`);
+    status = session.status();
+    assert.equal(status.state, 'connecting');
+    assert.equal(status.reconnect_attempt, i + 1);
+    // 重连后的连接再次异常断开，进入下一档退避
+    bots.at(-1).emit('end', 'still_down');
+  }
+
+  // 第 5 次尝试也失败：达到上限，不再新建连接也不再累计
+  status = session.status();
+  assert.equal(status.state, 'disconnected');
+  assert.equal(status.reconnect_attempt, 5);
+  assert.equal(bots.length, 6, '首次 + 5 次重连 = 6 次 createBot');
+  t.mock.timers.tick(10 * 60 * 1000);
+  assert.equal(bots.length, 6, '达到 5 次上限后即使等待更久也不得继续重连');
+  assert.equal(session.status().state, 'disconnected');
+  assert.equal(session.status().reconnect_attempt, 5);
+  t.mock.timers.reset();
+});
+
+test('spawn 后重连计数归零，再次断线从 1 秒重新退避', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+
+  bots[0].emit('end', 'a');
+  t.mock.timers.tick(1000);
+  assert.equal(bots.length, 2);
+  bots[1].emit('end', 'b');
+  t.mock.timers.tick(2000);
+  assert.equal(bots.length, 3);
+  assert.equal(session.status().reconnect_attempt, 2);
+
+  // 重连成功后 spawn：尝试计数归零
+  bots[2].emit('spawn');
+  assert.equal(session.status().state, 'connected');
+  assert.equal(session.status().reconnect_attempt, 0);
+
+  // 再次异常断线：重新从 1000ms 起算，而不是接着 4000ms
+  bots[2].emit('end', 'c');
+  assert.equal(session.status().state, 'disconnected');
+  assert.equal(session.status().reconnect_attempt, 1);
+  t.mock.timers.tick(999);
+  assert.equal(bots.length, 3);
+  t.mock.timers.tick(1);
+  assert.equal(bots.length, 4);
+  assert.equal(session.status().state, 'connecting');
+  t.mock.timers.reset();
+});
+
+test("收到 'kicked' 记录原因，随后 'end' 进入 disconnected 并安排重连", (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+
+  bots[0].emit('kicked', 'banned: 重复登录');
+  assert.equal(session.status().disconnect_reason, 'kicked:banned: 重复登录');
+  assert.equal(session.status().state, 'connected', "kicked 本身只记录原因，断线与重连由 end 触发");
+
+  bots[0].emit('end', 'kicked');
+  const status = session.status();
+  assert.equal(status.state, 'disconnected');
+  assert.equal(status.disconnect_reason, 'kicked:banned: 重复登录', 'end 不得覆盖已记录的 kicked 原因');
+  assert.equal(status.reconnect_attempt, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(bots.length, 2, 'kicked 后的异常断线应安排重连');
+
+  // 重连后的 bot 收到结构化 kicked 原因：序列化记录；随后 error/end 保留先到者
+  bots[1].emit('spawn');
+  bots[1].emit('kicked', { text: '你已被服务器踢出' });
+  assert.equal(session.status().disconnect_reason, 'kicked:{"text":"你已被服务器踢出"}');
+  bots[1].emit('end', 'kicked');
+  assert.equal(session.status().state, 'disconnected');
+  assert.equal(session.status().disconnect_reason, 'kicked:{"text":"你已被服务器踢出"}');
+  assert.equal(session.status().reconnect_attempt, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(bots.length, 3);
+  t.mock.timers.reset();
+});
+
+test('error 事件记录原因，后续 end 保留该原因并安排重连', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+  bots[0].emit('error', new Error('ECONNRESET'));
+  assert.equal(session.status().disconnect_reason, 'error:ECONNRESET');
+  bots[0].emit('end', 'socketClosed');
+  assert.equal(session.status().state, 'disconnected');
+  assert.equal(session.status().disconnect_reason, 'error:ECONNRESET');
+  assert.equal(session.status().reconnect_attempt, 1);
+  t.mock.timers.tick(1000);
+  assert.equal(bots.length, 2);
+  assert.equal(session.status().state, 'connecting');
+  assert.equal(session.status().disconnect_reason, null, '新建连接时清空上一次的断线原因');
+  t.mock.timers.reset();
+});
+
+test('手动退出清除待执行的重连定时器，到点也不新建连接', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+
+  // 异常断线先安排了 1000ms 重连；在到点前手动退出
+  bots[0].emit('end', 'socketClosed');
+  assert.equal(session.status().reconnect_attempt, 1);
+  session.quit();
+  assert.equal(session.status().state, 'quit');
+  assert.equal(session.status().manual_exit, true);
+
+  // 到点（及超过 60 秒）不得新建连接
+  t.mock.timers.tick(60 * 1000);
+  assert.equal(bots.length, 1, '手动退出后到重连延迟也不得新建连接');
+  let status = session.status();
+  assert.equal(status.state, 'quit');
+  assert.equal(status.manual_exit, true);
+  assert.equal(status.disconnect_reason, 'manual_exit');
+
+  // 旧 socket 再补一个 end，仍保持 quit 且不安排重连
+  bots[0].emit('end', 'disconnect.quitting');
+  t.mock.timers.tick(60 * 1000);
+  assert.equal(bots.length, 1);
+  status = session.status();
+  assert.equal(status.state, 'quit');
+  assert.equal(status.manual_exit, true);
+  assert.equal(status.connected, false);
+  t.mock.timers.reset();
 });

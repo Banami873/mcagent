@@ -408,3 +408,48 @@
   - `player_client.py` 尚未切后端，`tasks.py` 停止信号尚未直连 `/stop`（Stage C）。
 - **环境现状（未改动）**：MCC `Mcc.Cli.exe`（PID 50928）仍在跑，桥接 8765 有响应但 `Disconnected`；隔离测试服未启动（25575/18765 无监听）；AstrBot 6185 在监听。
 - **回退**：删除 `mcagent-body/` 或 `git revert` 本提交；不影响两端插件与模组。
+
+## Gate 0 冒烟通过与 Stage C 接入（2026-12-19 19:31–19:57）
+
+验收号：U06、G01、G08 的执行层支撑（ADR 0001 §4.1 Gate 0 冒烟 + Stage C 适配）。**Gate 0 已按 3 轮逐项通过；这是工程冒烟，不等于 U06/G01/G08 的正式验收证据**（阶段 2 首步仍待按 SPEC 第 3/4 节整理逐轮记录）。插件提交 `0856b62`；模组无改动；根仓库以本记录提交为准。模型调用 0 次（全程脚本与手测，无 LLM）。
+
+- **自审（规范结构 / 舍近求远 / 重复造轮子）**：
+  - 结构：`mcagent-body/` 是根仓库子目录组件（无独立 `.git`），`package.json`、`package-lock.json`、`.npmrc`、`.gitignore`、`src/server.js`、`src/session.js`、`test/`、`THIRD-PARTY.md`、`README.md` 与 ADR §3 一致；`node_modules` 由组件 `.gitignore` 排除、隔离工具目录由根 `.gitignore` 排除；MIT 与包内 LICENSE 核对写在 `THIRD-PARTY.md`。根 `README.md` 补了 `mcagent-body/` 条目（原先只列两个子仓库）。
+  - 重复造轮子 1（到达判定）：`session.move` 原用 100ms 轮询重算坐标距离判断到达，重复了 `mineflayer-pathfinder` 的 `GoalNear.isEnd` 与 `goal_reached` 事件。改为直接监听 `goal_reached`，超时/断线/叫停改为显式回调收口；删掉轮询定时器与重复距离计算。单测改为断言“范围外 + 无事件不判到达、收到事件才 `arrived`、断线/超时即时返回”。
+  - 重复造轮子 2（停止路径，自审误判后由实机纠正）：`session.stop` 原叠加 `pathfinder.stop()` + `setGoal(null)` + `bot.clearControlStates()` 三处。自审先删成只留 `setGoal(null)`，Gate 0 实测叫停后 1 秒内仍有 **0.33 格**（1 tick）惯性位移。查上游源码：`setGoal(null)` 只走 `resetPath`（清路径 + `clearControlStates`，**不归零速度**）；`stop()` 置 `stopPathing` 标记后由 `setGoal(null)` 触发 `resetPath → stop() → fullStop()` 才归零水平速度并回中。最终保留 `stop()` + `setGoal(null)`，只删多余的 `clearControlStates()`；实测叫停后位移 0.000 格。结论：并非“少调一次上游”都是简化，要看上游语义。
+  - 复用（Stage C）：`player_client.py` 抽出 `_LoopbackClient`（回环校验、HTTP 传输、超时/不可达/错误语义），`MccBridgeClient` 与新增 `McagentBodyClient` 只各自声明白名单路由，避免为新后端复制一份传输层；`MccBridgeClient` 公开方法集合与请求形状不变。
+  - 发现并修正 3（实机暴露）：`version: false`（自动探测）连 26.3 直接失败（服务端无登录记录，客户端 `end:socketClosed` 反复重连）；显式锁 `26.3`（fork `testedVersions` 末位）后登录正常。默认改为 `26.3`（`MC_VERSION` 可覆盖），补单测。
+  - 发现并修正 4（实机暴露）：`POST /quit` 后 `bot.quit()` 异步触发 `end`，`_onEnd` 把 `state` 从 `quit` 改回 `disconnected`（`manual_exit` 仍为 true、确实未重连，但状态区分不干净）。`_onEnd` 在 `manualExit` 时保持 `quit`，补单测。
+- **复用清单（AGENT 格式，Stage C 增量）**：
+  - 验收号｜U06、G01、G08 的后端选择与停止信号（ADR 0001 §2.3、§3）。
+  - 仓库与版本｜`astrbot-plugin` `0856b62`；`mcagent-body`（根仓库，本记录提交）；依赖版本不变（`@wp2508/mineflayer@4.42.10`、`mineflayer-pathfinder@2.4.5`，MIT）。
+  - 文件及符号｜`mcagent/player_client.py`（`_LoopbackClient`、`McagentBodyClient.health/status/chat/move/stop`、`create_player_client`、`connection_state`、`self_position`）、`mcagent/config.py`（`PlayerClientConfig.backend` 默认 `mcagent-body`，校验只允许 `mcagent-body|mcc`）、`_conf_schema.json`（`player_client.backend` 选项）、`mcagent/tasks.py`（`TaskManager(stop_hook=...)`，`stop()` 落库后直连信号）。
+  - 现有测试｜新增/扩展 `tests/test_player_client.py`（后端默认与校验、工厂选择、白名单与请求体、sidecar 错误码、`connection_state` 区分 `manual_exit`/断线、sidecar 扁平 `self` 坐标）与 `tests/test_tasks.py`（`stop_hook` 只在状态转为 stopped 时调用一次、pending 也触发、终态不触发、hook 失败保留 stopped 并提示回查）。
+  - 许可证和保留声明｜无新增第三方依赖，无新复制代码。
+  - 方式｜直接调用已有模块就地扩展 + 最小新写（sidecar 白名单客户端仅 4 个方法）。
+  - 不能直接用的证据｜MCC 桥接冻结且无 `/stop`；`mcagent-body` 目前只实现 Phase 2 最小集，故 `McagentBodyClient` 不声明 `inventory`/`nav`/`quit`（不把未实现能力写成可用）。
+  - 最小改动｜`main.py` 未接线（现有代码尚未调用 `player_client`，接线属阶段 6 `tasks.py`/`skills.py`）；不改验收文档、不改模组、不碰 `RemoteBridge.cs`。
+- **Gate 0 冒烟（实机，隔离测试服 26.3 + `mcagent-body` 0.1.0 + `@wp2508/mineflayer@4.42.10`）**：
+  - 环境与准备（测试准备，不是被测动作）：停 `Mcc.Cli.exe`（PID 50928，原桥接 `Disconnected`，8765 释放）；用 Java 25 在 `E:/mcagent/tools/testserver` 起隔离服（25575，离线，mods 为 `fabric-api-0.169.0+26.3` + `mcagent-0.1.0.jar`，WS 18765），控制台 `difficulty peaceful`、`time set day`；用 `/fill` 在 y=110 铺石头平台（x -10..160、z -6..16，共 3933 块，测试场地）并把 `Mono_official` 放到 `(-4.5,111,5.5)`；逐轮由脚本起停 sidecar（`node src/server.js`，只监听 `127.0.0.1:8765`）；断线重连用服务端控制台 `kick Mono_official gate0-r{n}`。期间只登录这一个角色（控制台 `list` 每轮均 `There are 1 of a max of 8 players online: Mono_official`）。
+  - 逐轮结果（3 轮，脚本驱动，证据 `docs/features/mono-gameplay/evidence/gate0-2026-12-19/gate0-evidence.jsonl`、服务端日志 `gate0-server.log`）：
+
+| 验收项 | 轮次 | 输入 | 实际 | 耗时 | 结论 |
+|---|---|---|---|---|---|
+| 连接 | 1 / 2 / 3 | 冷启动 sidecar，默认 `127.0.0.1:25575`、`Mono_official`、`offline`、26.3 | spawn 成功，坐标 `(-4.5,111,5.5)` / `(74.5,111,5.5)` / `(18.5,111,5.5)`，服务端 `logged in`+`joined the game`，`list` 仅 1 个 mono | 1.64s / 1.83s / 1.65s | 3/3 通过 |
+| 发言 | 1 / 2 / 3 | `POST /chat` `[gate0-r{n}] … real player chat` | HTTP 200 `accepted:true`；服务端日志 `[Not Secure] <Mono_official> [gate0-r{n}] …` | 单次 <0.6s | 3/3 通过 |
+| 移动 10 秒 → `/stop` | 1 / 2 / 3 | `POST /move` 目标距起点 70 格（range 2，timeout 60s），10s 后 `POST /stop` | 10s 内已走 55.51 / 55.79 / 55.51 格；`/stop` 返回 `stopped:true, had_motion:true`，`/move` 返回 `result:"stopped"`；叫停后 +0.1/0.25/0.5/0.75/1.0/1.5/2.0s 位置与叫停时位移 0.000 格，`motion:null`；再等待无后续位移 | `/move` 10.011s / 10.008s / 10.012s；`/stop` 响应 6ms / 5ms / 4ms | 3/3 通过 |
+| 断线重连 | 1 / 2 / 3 | 控制台 `kick Mono_official gate0-r{n}` | `status` 见 `state:disconnected`、`reason:kicked:…`、`reconnect_attempt:1`；约 1.2–1.5s 后 `connected:true`（新 `connected_at`）、`reconnect_attempt:0`，位置保持 | 踢出后 0.13s 见断开；重连 1.17s / 1.51s / 1.25s；合计 1.32s / 1.66s / 1.40s | 3/3 通过 |
+| 持续行走 / 空闲（回应 #4189） | 轮 1 / 轮 2 | 轮 1：重连后 `POST /move` 25 格不叫停直到到达；轮 2：空闲 30s 每 3s 取样 | 轮 1：`arrived`，4.19s，全程 `connected`，无掉线/踢出；轮 2：10 次取样均 `connected`；另 3 轮各连续行走约 10s 未掉线 | 4.19s / 30s | 通过 |
+| 手动退出 60 秒不重连 | 1 / 2 / 3 | `POST /quit {}` 后 65s 每 5s 查 `/status` | `quit:true, manual_exit:true`；13 次取样均 `state:"quit"`、`connected:false`、`manual_exit:true`，新建连接 0 次；服务端 `lost connection: Disconnected` 后无再登录 | 65.16s / 65.18s / 65.14s | 3/3 通过 |
+
+  - 失败样例（保留并已修）：第 1 次场地（开阔地形）行走 10s 走到崖边下坠 24 格，叫停后垂直位移 1.97 格——属地形下坠不是任务位移，换平地平台重测；随后数轮因目标只距 45 格（实测 sprint 速度约 5.5 格/s）10s 内已到达（`had_motion:false`）判失败，改距 70 格后再测；仅 `setGoal(null)` 版本残留 0.33 格惯性（见自审 2）判失败，恢复 `stop()+setGoal(null)` 后 0.000。
+- **Stage C 端到端小检（真实 sidecar，非替身）**：`load_config`（`backend: mcagent-body`、`base_url: http://127.0.0.1:8765`、`features.embodiment: true`）→ `create_player_client` 得 `McagentBodyClient` → 真实 sidecar → 隔离服：`health` 正常；`status` `connection_state=connected`、`self_position=(74.5,111.0,5.5)`；`chat` `accepted:true`（服务端 `[19:56:15] [Not Secure] <Mono_official> [stagec-e2e] player_client -> sidecar -> MC`）；并发 `move` 2s 后 `stop` → `stopped:true, had_motion:true`，HTTP 往返 19.9ms，`move` 返回 `stopped`，`motion` 清空，1s 内位移 0.0，状态仍 `connected`。记录：`docs/features/mono-gameplay/evidence/gate0-2026-12-19/stagec-e2e.json`。
+- **回归**：Python `py_compile main.py mcagent/*.py` 通过；`pytest -q -p no:cacheprovider --basetemp=E:/tmp/mcagent-pytest-<ts> tests` → **206 passed / 0 failed / 0 skipped**；`cd mcagent-body && npm test` → **28 passed / 0 failed**（含子代理补的重连退避 1/2/4/8/16s、上限 5 次、spawn 归零、kicked/error 原因、手动退出清定时器、真实 `Session` 未连接 `/stop` 幂等）；`fabric-mod ./build.sh test` → 55 tests（Gradle up-to-date，模组未改）；协议副本 `git diff --no-index` 退出码 0。
+- **未验证 / 待办**：
+  - 阶段 2 首步正式验收记录（U06/G01/G08 按 SPEC 第 3/4 节逐轮、含绕障/封闭终点/卡住改路/死亡等）尚未在 G 系列格式下重取；STATUS 本次仅 Gate 0 冒烟与 Stage C 适配通过。
+  - 真实视觉/游泳/背包槽位/装备/受限 MCP 仍未验证（L1 插件未安装、未启用）；`player_client` 尚未在 `main.py` 接线（阶段 6）；`player_mcp.py` 按 ADR 暂缓。
+  - `AstrBot` 进程未重载：`0856b62` 已由 post-commit 同步到 `E:/Githubs/AstrBot/data/plugins/astrbot_plugin_mcagent`，但运行中的进程仍用旧代码；重载前核对 `owner_name`/配置（沿用 17:40 记录）。测试服 `mono-a.sqlite3` 若被运行中的插件打开过可能仍是 v6，回退插件前按 17:40 记录处理。
+  - `POST /quit` 目前超出 ADR Phase 2 最小集（Gate 0 专用，仅回环、无参数），是否保留待服主定；不暴露给插件客户端。
+  - 控制台/架设说明：`E:/tmp/gate0-*.js`、`E:/tmp/stagec-e2e.py` 为本次临时驱动（不入库）；平台与难度改动只存在于隔离测试服存档。
+- **环境现状**：`Mcc.Cli.exe` 已停（原 PID 50928）；隔离测试服已控制台 `stop` 正常退出，8765 / 25575 / 18765 / 25576 均无监听；sidecar 已停；AstrBot 6185 仍在监听（PID 45248，未重载）；真实 MC 客户端 `java.exe`（PID 50936）未触碰。恢复隔离测试：Java 25 在 `E:/mcagent/tools/testserver` 跑 `fabric-server-launch.jar nogui`，需要控制台时用临时驱动或手工输入；恢复 MCC 降级通道：启动 `Mcc.Cli.exe` 并 `/connect 127.0.0.1:25575`（会占回 8765，先停 sidecar）。
+- **回退**：插件 `git revert 0856b62`（`player_client.py` 回到仅 MCC；`config.py`/schema 去掉 `backend`，默认 MCC 写法用 `backend: "mcc"`）；根仓库 `git revert` 本记录提交（`mcagent-body` 回到 `97bd663` 的 18 项单测版本，Gate 0 证据随本提交一并回退）。

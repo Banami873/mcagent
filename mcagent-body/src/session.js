@@ -4,7 +4,6 @@
 // 只被 src/server.js 调用；不暴露给模型，也不接受任意命令或路径。
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
-const ARRIVAL_POLL_MS = 100;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
 
 function num(v) {
@@ -22,7 +21,8 @@ class Session {
       port: options.port ?? 25575,
       username: options.username || 'Mono_official',
       auth: options.auth || 'offline',
-      version: options.version || false,
+      // 26.3 是 ADR 0001 锁定的目标协议；自动探测（false）实测会直接断线，见 dev-log
+      version: options.version || '26.3',
       autoReconnect: options.autoReconnect !== false,
       maxReconnectAttempts: options.maxReconnectAttempts ?? 5,
     };
@@ -95,11 +95,17 @@ class Session {
   }
 
   _onEnd(reason) {
-    this.state = 'disconnected';
-    this.disconnectReason = this.disconnectReason || `end:${reason}`;
     this._cancelMotion('disconnected');
     this.bot = null;
-    if (!this.manualExit) this._scheduleReconnect();
+    if (this.manualExit) {
+      // 手动退出后 socket 关闭仍会触发 end；保持 quit 状态，区别于意外断线
+      this.state = 'quit';
+      this.disconnectReason = this.disconnectReason || 'manual_exit';
+      return;
+    }
+    this.state = 'disconnected';
+    this.disconnectReason = this.disconnectReason || `end:${reason}`;
+    this._scheduleReconnect();
   }
 
   _scheduleReconnect() {
@@ -201,73 +207,68 @@ class Session {
     this.lastRequestId = requestId;
 
     const { goals } = require('mineflayer-pathfinder');
-    const goal = new goals.GoalNear(x, y, z, range);
-    this.motion = {
+    const motion = {
       requestId,
       target: { x, y, z, range },
       startedAt: Date.now(),
-      cancelled: false,
     };
+    this.motion = motion;
 
-    try {
-      bot.pathfinder.setGoal(goal);
-    } catch (err) {
-      this.motion = null;
-      const e = new Error(`pathfinder_failed:${err.message}`);
-      e.code = 'pathfinder_failed';
-      throw e;
-    }
-
-    return await this._waitForMotion(timeoutMs);
-  }
-
-  _waitForMotion(timeoutMs) {
-    const motion = this.motion;
-    return new Promise((resolve) => {
-      const startedAt = Date.now();
+    // 到达由上游 pathfinder 的 goal_reached 事件判定（GoalNear 自带 range 检查）；
+    // 这里只负责请求号、超时与叫停。
+    return await new Promise((resolve, reject) => {
+      let timer = null;
+      let settled = false;
+      const distanceNow = () => {
+        const p = bot.entity && bot.entity.position;
+        if (!p) return null;
+        const dx = p.x - x;
+        const dy = p.y - y;
+        const dz = p.z - z;
+        return round(Math.sqrt(dx * dx + dy * dy + dz * dz));
+      };
       const finish = (result, extra = {}) => {
-        clearInterval(timer);
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        if (typeof bot.removeListener === 'function') bot.removeListener('goal_reached', onGoalReached);
         if (this.motion === motion) this.motion = null;
         resolve({
-          request_id: motion.requestId,
+          request_id: requestId,
           result,
           target: motion.target,
-          elapsed_ms: Date.now() - startedAt,
+          elapsed_ms: Date.now() - motion.startedAt,
           ...extra,
         });
       };
+      const onGoalReached = () => finish('arrived', { distance: distanceNow() });
+      motion.cancel = (reason) => finish(reason === 'stop' ? 'stopped' : 'disconnected');
 
-      const timer = setInterval(() => {
-        if (motion.cancelled) {
-          finish('stopped');
-          return;
-        }
-        const bot = this.bot;
-        if (!bot || !bot.entity) {
-          finish('disconnected');
-          return;
-        }
-        const p = bot.entity.position;
-        const dx = p.x - motion.target.x;
-        const dy = p.y - motion.target.y;
-        const dz = p.z - motion.target.z;
-        const distance = Math.sqrt(dx * dx + dy * dy + dz * dz);
-        if (distance <= motion.target.range) {
-          finish('arrived', { distance: round(distance) });
-          return;
-        }
-        if (Date.now() - startedAt >= timeoutMs) {
-          this.stop();
-          finish('timeout', { distance: round(distance) });
-        }
-      }, ARRIVAL_POLL_MS);
+      bot.on('goal_reached', onGoalReached);
+      timer = setTimeout(() => {
+        const distance = distanceNow();
+        finish('timeout', { distance });
+        this.stop();
+      }, timeoutMs);
+      try {
+        bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, range));
+      } catch (err) {
+        settled = true;
+        clearTimeout(timer);
+        if (typeof bot.removeListener === 'function') bot.removeListener('goal_reached', onGoalReached);
+        if (this.motion === motion) this.motion = null;
+        const e = new Error(`pathfinder_failed:${err.message}`);
+        e.code = 'pathfinder_failed';
+        reject(e);
+      }
     });
   }
 
   _cancelMotion(reason) {
-    if (!this.motion) return false;
-    this.motion.cancelled = true;
-    this.motion.cancelReason = reason;
+    const motion = this.motion;
+    if (!motion) return false;
+    this.motion = null;
+    if (typeof motion.cancel === 'function') motion.cancel(reason);
     return true;
   }
 
@@ -276,21 +277,13 @@ class Session {
     const bot = this.bot;
     if (bot && bot.pathfinder) {
       try {
+        // pathfinder.stop() 只置停止标记；随后的 setGoal(null) 走 resetPath →
+        // stop() → fullStop()：清目标/路径、clearControlStates、归零水平速度并回中。
+        // 只调 setGoal(null) 不会进 fullStop，实测叫停后残留 1 tick（约 0.33 格）惯性位移。
         bot.pathfinder.stop();
-      } catch (err) {
-        this.log(`pathfinder.stop failed: ${err.message}`);
-      }
-      try {
         bot.pathfinder.setGoal(null);
       } catch (err) {
-        this.log(`setGoal(null) failed: ${err.message}`);
-      }
-    }
-    if (bot && typeof bot.clearControlStates === 'function') {
-      try {
-        bot.clearControlStates();
-      } catch (err) {
-        this.log(`clearControlStates failed: ${err.message}`);
+        this.log(`pathfinder stop failed: ${err.message}`);
       }
     }
     return { stopped: true, had_motion: had, request_id: this.lastRequestId };

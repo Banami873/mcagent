@@ -4,6 +4,7 @@
 
 - [`astrbot-plugin/`](astrbot-plugin/) — AstrBot 插件（Python）：LLM、工具、规则/小 AI 审查、审批、QQ 互通、知识。
 - [`fabric-mod/`](fabric-mod/) — Fabric 服务端模组（Java 25）：数据、命令守卫、假人执行器、注册表导出。
+- [`mcagent-body/`](mcagent-body/) — 根仓库组件（Node 22 sidecar，只监听 `127.0.0.1`）：mono 的游戏角色执行层，mineflayer 后端（ADR 0001；不是独立仓库）。
 - [`docs/`](docs/) — 需求文档、跨机设计、里程碑计划、进度记录。
 
 ## 当前状态（2026-12-19 更新）

@@ -1,0 +1,16 @@
+{
+  "note": "Stage C 端到端小检：插件 player_client（load_config -> create_player_client -> McagentBodyClient）直连真实 mcagent-body sidecar（127.0.0.1:8765）与隔离测试服（127.0.0.1:25575）。2026-12-19 19:56 实测。",
+  "client_class": "McagentBodyClient",
+  "backend": "mcagent-body",
+  "health": {"ok": true, "version": "0.1.0", "state": "connected"},
+  "state": "connected",
+  "start_pos": [74.5, 111.0, 5.5],
+  "chat": {"accepted": true, "request_id": "stagec-chat", "length": 43, "server_log": "[19:56:15] [Not Secure] <Mono_official> [stagec-e2e] player_client -> sidecar -> MC"},
+  "stop": {"stopped": true, "had_motion": true, "request_id": "stagec-stop"},
+  "stop_latency_ms": 19.9,
+  "move_result": {"request_id": "stagec-move", "result": "stopped", "target": {"x": 62.5, "y": 111, "z": 5.5, "range": 1}, "elapsed_ms": 2018},
+  "max_disp_1s": 0.0,
+  "state_after": "connected",
+  "motion_after": null,
+  "pass": true
+}

@@ -164,6 +164,7 @@ function main() {
     port: Number(process.env.MC_PORT || 25575),
     username: process.env.MC_USERNAME || 'Mono_official',
     auth: process.env.MC_AUTH || 'offline',
+    version: process.env.MC_VERSION || '26.3',
     autoReconnect: process.env.MC_RECONNECT !== 'false',
     createBot,
     log: (msg) => console.log(`[body] ${msg}`),

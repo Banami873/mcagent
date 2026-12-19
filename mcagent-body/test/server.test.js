@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { createServer } = require('../src/server');
+const { createSession } = require('../src/session');
 
 function fakeSession(overrides = {}) {
   const calls = [];
@@ -210,5 +211,54 @@ test('未连接时返回 409 而不是 500', async () => {
     });
     assert.equal(res.status, 409);
     assert.equal((await res.json()).error, 'not_connected');
+  });
+});
+
+test('未连接时 POST /stop 用真实 Session 也返回 200 且幂等', async () => {
+  const session = createSession({
+    createBot: () => ({
+      loadPlugin() {},
+      on() {},
+      once() {},
+      quit() {},
+    }),
+    autoReconnect: false,
+  });
+  session.start();
+  assert.equal(session.status().state, 'connecting');
+  assert.equal(session.status().connected, false);
+
+  await withServer(session, async (base) => {
+    for (const requestId of ['s1', 's1', undefined]) {
+      const res = await fetch(`${base}/stop`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(requestId === undefined ? {} : { request_id: requestId }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.stopped, true);
+      assert.equal(body.had_motion, false);
+      assert.equal(body.request_id, requestId ?? null);
+      assert.equal(session.status().state, 'connecting', '/stop 不得改变未连接状态');
+    }
+
+    // 手动退出（quit）后仍未连接，重复 /stop 依然 200 且幂等
+    session.quit();
+    assert.equal(session.status().state, 'quit');
+    for (let i = 0; i < 2; i += 1) {
+      const res = await fetch(`${base}/stop`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ request_id: 'after-quit' }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.stopped, true);
+      assert.equal(body.had_motion, false);
+      assert.equal(body.request_id, 'after-quit');
+      assert.equal(session.status().state, 'quit');
+      assert.equal(session.status().manual_exit, true);
+    }
   });
 });
