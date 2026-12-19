@@ -101,6 +101,49 @@ bot.example.com {
 `ws://<云服务器公网IP或域名>:18765/mcagent`。注意：本协议只有 Bearer token，没有应用层加密，
 公网明文 ws 会把 token 与命令内容暴露给链路上的抓包者；仅建议测试服或配合 IP 白名单短期使用。
 
+## 1.5 AstrBot 在本地 Windows（没有公网 IP）
+
+面板服上的模组要主动连出来，所以本地 Windows 的插件必须有一个公网可达的 `wss://` 入口。
+面板服不能装软件，隧道客户端装在你的 Windows 上即可：
+
+### 方式 1（最省事，免费、不用域名）：Cloudflare Tunnel 临时隧道
+
+1. 在 Windows 下载 `cloudflared.exe`（Cloudflare 官方 GitHub releases），运行：
+   ```powershell
+   cloudflared.exe tunnel --url http://127.0.0.1:18765
+   ```
+   终端会打印一个 `https://xxxx.trycloudflare.com` 地址。
+2. 插件配置保持默认即可：
+   `link.host=127.0.0.1`、`link.port=18765`、`link.path=/mcagent`、`link.token=<64位>`、
+   `link.tls.enabled=false`、`security.unsafe_allow_plaintext_remote=false`、
+   `security.allowed_ips` 留空。
+3. 面板服模组 `config/mcagent.json`：
+   ```json
+   {
+     "link": {
+       "url": "wss://xxxx.trycloudflare.com/mcagent",
+       "token": "<同一个 token>"
+     },
+     "node": { "node_id": "k1-minekuai", "server_name": "k1.minekuai.com:20466" }
+   }
+   ```
+   注意：`trycloudflare.com` 地址**每次重启 cloudflared 都会变**，变了要同步改模组配置；
+   要固定地址就用 Cloudflare 命名隧道（需要自己的域名）或下面的 frp。
+4. 电脑要一直开机、不休眠；本地只需放行 cloudflared 出站，不需要路由器端口映射。
+
+### 方式 2（稳定、需一台公网 VPS + 域名）：frp 转发
+
+- VPS 上跑 `frps`（开放 7000 与 18765）；Windows 上跑 `frpc`，把 `127.0.0.1:18765` 转发到 VPS 的 18765。
+- 插件开启原生 TLS（`link.host=127.0.0.1`、`link.tls.enabled=true`、`cert_file`/`key_file` 用 VPS 域名证书），
+  frp 只做 TCP 透传；模组连 `wss://bot.example.com:18765/mcagent`（自签证书时配 `ca_cert_path`）。
+
+### 方式 3：家里有公网 IPv4
+
+- 路由器把外网 18765 端口映射到 Windows 的 18765，配 DDNS + 证书；插件同样开原生 TLS（或明文 ws + 显式开关）。
+  多数家宽是 CGNAT，没有真公网 IP，先确认路由器 WAN 口拿到的是公网地址。
+
+> 长期 24 小时在线更推荐把 AstrBot 迁到云服务器（回到方案 A/B）；本地 Windows 方案依赖电脑常开与隧道稳定。
+
 ## 2. Minekuai 服务器（模组侧，`k1.minekuai.com:20466`）
 
 1. 面板里选 Fabric 26.3、Java 25；把以下两个 jar 放进 `mods/`：
