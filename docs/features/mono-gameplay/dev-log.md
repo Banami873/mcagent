@@ -324,3 +324,14 @@
 - 旧模组 jar 备份至 `tools/testserver-backup/mcagent-0.1.0.jar.old-1637`；测试服 `mods/mcagent-0.1.0.jar` 替换为 `fabric-mod` `905a47d` 构建产物（sha256 `4a142256…`）。旧测试服进程 31468 停止后由 DS 以原命令行重启（新进程，16:47:25 Done），服务端日志确认加载 `mcagent 0.1.0`、WS 监听 `127.0.0.1:18765`，插件重新连接协商到 `player.message@1`。
 - MCC 客户端在测试服重启后显示 `Disconnected / ConnectionLost`；`client.toml` 的 `[Connection.Reconnect]` 未启用自动重连，需人工在 MCC 窗口 `/connect 127.0.0.1:25575` 恢复。
 - 未做：游戏内 `identity.bind` 实机验收（待 MCC 重连）；群内绑定（服主暂不接群）。
+
+## 阶段 3：conversation 真实钩子适配器（2026-12-19 17:00）
+
+验收号：G02、G02a、G02b、G10（代码与单测；实机未验证）。
+
+- **改动位置**：`astrbot-plugin/mcagent/hooks.py`（新）、`mcagent/conversation.py`、`main.py`、`tests/test_hooks.py`（新）；插件提交 `e30a512`。
+- **LivingMemory 记忆钩子（已接实）**：`LivingMemoryMemoryHook` 在事件到达时按插件目录名 `astrbot_plugin_livingmemory` 精确查找已激活实例（不缓存跨重载），用其公开的 `initializer.memory_engine.add_memory` 写入一条公开 MC 公屏经历（`[MC公屏·server] 玩家：正文`，≤512 字，`visibility=public`、`importance=0.35`、metadata 带 `source=mcagent` 与 `event_key/server_id/actor`）。`session_id` 取转发群会话 `ops适配器:GroupMessage:ops_group_id`，未配置时退回 `mcagent:MC:<server>`；`persona_id` 从 AstrBot 配置 `agent.config.persona.persona_id` 读取（当前为 `Mono`，与 LivingMemory 召回的人格过滤一致）。未加载、未就绪、人格解析不到时以 `HookUnavailable` 报 `unavailable`；写入异常报 `error`，公屏转发与审批不受影响。未复制 LivingMemory 代码，只调用其写入方法。
+- **陪伴参与钩子（已接线，暂不可用）**：`CompanionParticipationHook` 按目录名 `astrbot_plugin_private_companion` 查找已激活实例并探测其公开 `extension_api.capabilities`；当前环境该插件未启用，且 7.6.3 的公开扩展 API 没有“把 MC 公屏注入成群聊参与轮次”的入口（群 `companion_whisper` 需要已存在的群目标会话），因此返回 `HookUnavailable`，记为 `unavailable`。未另建人格或第二条发言通道。
+- **会话状态语义**：`ConversationService.ingest` 对记忆钩子返回值区分 `remembered` / `skipped`（返回 `False`）/ `unavailable`（`HookUnavailable`）/ `error`；参与钩子异常同上，转发不中断。
+- **验证**：`astrbot-plugin` `pytest -p no:cacheprovider` **186 passed**（174 + `test_hooks.py` 12）；`py_compile main.py mcagent/*.py` 通过。覆盖插件精确发现与启用过滤、人格解析与回退、转发群与 MC 会话来源、公开经历格式化、写入参数与 metadata、插件缺失/未就绪/人格缺失、写入失败降级、去重后不重复写入、陪伴未启用/无 API 各分支。
+- **未验证 / 注意**：运行配置 `features.conversation` 与 `features.privacy` 仍为 `false`，钩子尚未在运行中的 AstrBot 生效；开启后会向真实 LivingMemory 数据写入公开公屏记忆，且需先具备 `mono-a.sqlite3` 隐私库（否则按 fail-closed 只放行公开条目、私密召回关闭）。实机 G02a/G02b 未跑；参与回复当前没有发送到游戏（需等阶段 6 真实玩家发言技能），未把 `chat.send` 广播冒充 mono 发言。LivingMemory 与 mcagent 的 `on_llm_request` 实际顺序仍待运行时确认。
