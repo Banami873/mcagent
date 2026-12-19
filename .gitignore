@@ -3,3 +3,5 @@ astrbot-plugin/
 fabric-mod/
 .workbuddy-ai/
 .DS_Store
+
+.workbuddy/
