@@ -5,3 +5,4 @@ fabric-mod/
 .DS_Store
 
 .workbuddy/
+/tools/
