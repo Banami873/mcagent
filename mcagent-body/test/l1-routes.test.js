@@ -5,6 +5,8 @@ const assert = require('node:assert');
 const { createSession } = require('../src/session');
 const { createServer } = require('../src/server');
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
 // mineflayer 的 Item 用 type 表示数值 registry id；id 不是 toss 需要的字段。
 // 这里让 id 与 type 不同，确保 toss 回归测试能抓到“错传 id”的旧 bug。
 function item(slot, name, count) {
@@ -279,4 +281,49 @@ test('HTTP /eat 饱食度满时返回 400 food_full', async () => {
   } finally {
     await new Promise((r) => server.close(r));
   }
+});
+
+test('/shield 举盾 hold_ms 后释放并统计格挡时长；非盾牌拒绝', async () => {
+  const bot = fakeBot();
+  bot.heldItem = { name: 'shield', count: 1 };
+  bot.usingHeldItem = false;
+  bot.activateCalls = 0;
+  bot.deactivateCalls = 0;
+  bot.activateItem = (offhand) => { bot.activateCalls += 1; bot.usingHeldItem = true; };
+  bot.deactivateItem = () => { bot.deactivateCalls += 1; bot.usingHeldItem = false; };
+  const session = createSession({ createBot: () => bot, autoReconnect: false });
+  session.start();
+  bot.emit('spawn');
+  const p = session.shield({ hold_ms: 350 });
+  assert.equal(bot.activateCalls, 1);
+  assert.equal(session.status().self.blocking, true);
+  const res = await p;
+  assert.equal(res.shield, 'shield');
+  assert.equal(res.blocking, true);
+  assert.ok(res.observed_ms >= 200, `observed=${res.observed_ms}`);
+  assert.equal(bot.deactivateCalls, 1);
+  assert.equal(session.status().self.blocking, false);
+
+  bot.heldItem = { name: 'iron_sword', count: 1 };
+  await assert.rejects(() => session.shield({ hold_ms: 100 }), (e) => e.code === 'no_shield');
+  bot.heldItem = { name: 'shield', count: 1 };
+  await assert.rejects(() => session.shield({ offhand: 'yes' }), (e) => e.code === 'invalid_option');
+});
+
+test('/shield 期间 stop 立即释放', async () => {
+  const bot = fakeBot();
+  bot.heldItem = { name: 'shield', count: 1 };
+  bot.usingHeldItem = false;
+  bot.activateItem = () => { bot.usingHeldItem = true; };
+  bot.deactivateCalls = 0;
+  bot.deactivateItem = () => { bot.deactivateCalls += 1; bot.usingHeldItem = false; };
+  const session = createSession({ createBot: () => bot, autoReconnect: false });
+  session.start();
+  bot.emit('spawn');
+  const p = session.shield({ hold_ms: 5000 });
+  await wait(100);
+  session.stop();
+  const res = await p;
+  assert.equal(bot.deactivateCalls, 1);
+  assert.equal(res.released, true);
 });

@@ -89,6 +89,10 @@ function createHandler(session) {
       const body = await readJson(req);
       return session.swim(body);
     },
+    'POST /shield': async (req) => {
+      const body = await readJson(req);
+      return session.shield(body);
+    },
     'POST /stop': async (req) => {
       const body = await readJson(req);
       const result = session.stop();
@@ -179,7 +183,7 @@ function createHandler(session) {
         'invalid_count', 'not_food', 'food_full', 'not_interactable', 'out_of_range', 'invalid_player',
         'invalid_option',
       ]);
-      const NOT_FOUND = new Set(['item_not_found', 'no_food', 'block_missing', 'player_not_found']);
+      const NOT_FOUND = new Set(['item_not_found', 'no_food', 'block_missing', 'player_not_found', 'no_shield', 'shield_unsupported']);
       const status = err && (err.code === 'not_connected' || err.code === 'dead') ? 409
         : err && err.code === 'busy' ? 409
           : err && NOT_FOUND.has(err.code) ? 404

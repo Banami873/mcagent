@@ -303,6 +303,7 @@ class Session {
       sneak: control('sneak'),
       sprinting: control('sprint'),
       in_water: typeof bot.entity.isInWater === 'boolean' ? bot.entity.isInWater : null,
+      blocking: Boolean(bot.usingHeldItem || (bot.entity && bot.entity.usingItem)),
       yaw_deg: bot.entity.yaw === undefined ? null : deg(bot.entity.yaw),
       pitch_deg: bot.entity.pitch === undefined ? null : deg(bot.entity.pitch),
     } : null;
@@ -533,6 +534,62 @@ class Session {
     }
     await bot.activateBlock(block);
     return { interacted: { name, x: pos.x, y: pos.y, z: pos.z } };
+  }
+
+  // G07 举盾格挡：按住使用键 hold_ms 毫秒后释放，期间记录服务端同步的格挡状态。
+  async shield(opts = {}) {
+    const bot = this._requireBot();
+    if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    if (opts.offhand !== undefined && typeof opts.offhand !== 'boolean') {
+      throw Object.assign(new Error('invalid_option'), { code: 'invalid_option' });
+    }
+    const offhand = opts.offhand === true;
+    const slots = bot.inventory && Array.isArray(bot.inventory.slots) ? bot.inventory.slots : [];
+    const item = offhand ? slots[45] : bot.heldItem;
+    const name = item && item.name ? String(item.name) : '';
+    if (!(name === 'shield' || name.endsWith('_shield'))) {
+      throw Object.assign(new Error('no_shield'), { code: 'no_shield' });
+    }
+    const holdMs = Math.max(0, Math.min(60000, num(opts.hold_ms) ?? 1000));
+    if (typeof bot.activateItem !== 'function' || typeof bot.deactivateItem !== 'function') {
+      throw Object.assign(new Error('shield_unsupported'), { code: 'shield_unsupported' });
+    }
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      try { bot.deactivateItem(); } catch (err) { /* ignore */ }
+    };
+    const handle = { release };
+    this._shield = handle;
+    const startedAt = Date.now();
+    bot.activateItem(offhand);
+    const isBlocking = () => Boolean(bot.usingHeldItem || (bot.entity && bot.entity.usingItem));
+    return await new Promise((resolve) => {
+      let observedMs = 0;
+      let everBlocking = false;
+      const sample = setInterval(() => {
+        if (isBlocking()) {
+          everBlocking = true;
+          observedMs += 100;
+        }
+      }, 100);
+      const timer = setTimeout(() => {
+        clearInterval(sample);
+        const held = Date.now() - startedAt;
+        release();
+        if (this._shield === handle) this._shield = null;
+        resolve({
+          shield: name,
+          offhand,
+          blocking: everBlocking,
+          hold_ms: held,
+          observed_ms: Math.min(observedMs, held),
+          released: true,
+        });
+      }, holdMs);
+      if (typeof timer.unref === 'function') timer.unref();
+    });
   }
 
   // G06 转向：真实设置角色视线/朝向到指定点，返回实际 yaw/pitch（度）。
@@ -1028,6 +1085,11 @@ class Session {
 
   stop() {
     const had = this._cancelMotion('stop');
+    const shield = this._shield;
+    if (shield) {
+      this._shield = null;
+      shield.release();
+    }
     const bot = this.bot;
     if (bot && typeof bot.setControlState === 'function') {
       try { bot.setControlState('sneak', false); } catch (err) { /* ignore */ }

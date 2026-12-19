@@ -551,3 +551,11 @@
 - 实机探针：`evidence/g06-motion-2026-12-19/`——潜行 5 格 8.6s 到达且 `sneak=true/sprint=false`；游泳穿 6×3 水池 6.1s 到达（0.74 格内），结束后停服停 sidecar、还原场地。
 - 未验证：G06 仅做潜行与游泳专项探针；步行/跑步/跳台阶/转向此前探针通过，跟随/回家未做；非正式验收；AstrBot 未重载。
 - 回退：`git checkout -- mcagent-body/src/session.js mcagent-body/src/server.js mcagent-body/test/l1-motion.test.js` 仅回退 G06 相关（注意内含先前 turn/sneak 未提交改动）；插件侧删除 `swim` 方法/工具/技能/上下文并还原测试。
+
+## G07 交互与举盾（2026-12-19 23:09，工作区未提交）
+
+- 复用清单：门/按钮/拉杆沿用 mineflayer `bot.activateBlock`（上游原语）；举盾用 mineflayer `bot.activateItem/deactivateItem`，脚本计时与状态采样，不引入新依赖，不交给 LLM 微操。新增 `POST /shield`（按主手/副手盾牌，hold_ms 默认/最少 1000ms，返回 blocking/observed_ms/released）、`status.self.blocking`；插件 `shield()` 客户端/技能（`character.shield@1`）/工具 `mc_character_shield`、上下文说明。
+- 测试：node `npm test` **60 passed / 0 failed**（新增 shield 举盾/非盾拒绝/stop 立即释放）；插件 `pytest tests` **244 passed**，`py_compile` 通过。
+- 实机探针：`evidence/g07-interact-2026-12-19/`——木门 `open=true`、石按钮脉冲一次后复位、授权拉杆切换一次、相邻未授权拉杆不变、举盾 blocking 连续约 1.25s（observed_ms=1300）后释放；已停服停 sidecar、还原方块与物品。
+- 未验证/待办：`interact_targets` 正式练习区坐标需服主给出并写入运行配置后重载 AstrBot；正式验收独立复核。
+- 回退：`git checkout -- mcagent-body/src/session.js mcagent-body/src/server.js mcagent-body/test/l1-routes.test.js` 仅回退本项 shield 与状态字段（注意含此前未提交改动）；插件侧删除 shield 方法/工具/技能/上下文并还原测试。
