@@ -1,0 +1,18 @@
+{
+  "name": "mcagent-body",
+  "version": "0.1.0",
+  "private": true,
+  "description": "mcagent 角色执行层 sidecar：只监听回环的白名单 HTTP，后端为 mineflayer",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "@wp2508/mineflayer": "4.42.10",
+    "mineflayer-pathfinder": "2.4.5"
+  }
+}

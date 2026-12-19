@@ -1,0 +1,196 @@
+'use strict';
+
+// mcagent-body：只监听回环的受限 HTTP 入口。
+// 白名单路由固定，未知路径一律 404；不提供 /command、/host 或任意路径。
+
+const http = require('node:http');
+const { createSession } = require('./session');
+
+const VERSION = '0.1.0';
+const MAX_BODY_BYTES = 8 * 1024;
+const STARTED_AT = Date.now();
+
+const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
+class HttpError extends Error {
+  constructor(status, code, message) {
+    super(message || code);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function send(res, status, payload) {
+  const body = JSON.stringify(payload);
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': Buffer.byteLength(body),
+    'cache-control': 'no-store',
+  });
+  res.end(body);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_BODY_BYTES) {
+        reject(new HttpError(413, 'body_too_large'));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      const raw = Buffer.concat(chunks).toString('utf8').trim();
+      if (!raw) {
+        resolve({});
+        return;
+      }
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          reject(new HttpError(400, 'invalid_body'));
+          return;
+        }
+        resolve(parsed);
+      } catch (err) {
+        reject(new HttpError(400, 'invalid_json'));
+      }
+    });
+    req.on('error', () => reject(new HttpError(400, 'request_error')));
+  });
+}
+
+function createHandler(session) {
+  const routes = {
+    'GET /health': async () => ({
+      ok: true,
+      version: VERSION,
+      uptime_ms: Date.now() - STARTED_AT,
+      state: session.state,
+    }),
+    'GET /status': async () => session.status(),
+    'POST /chat': async (req) => {
+      const body = await readJson(req);
+      return session.chat(body.text, body.request_id);
+    },
+    'POST /move': async (req) => {
+      const body = await readJson(req);
+      return session.move(body);
+    },
+    'POST /stop': async (req) => {
+      const body = await readJson(req);
+      const result = session.stop();
+      return { ...result, request_id: body.request_id ?? result.request_id ?? null };
+    },
+    'POST /quit': async (req) => {
+      await readJson(req);
+      return session.quit();
+    },
+  };
+
+  const allowedMethods = new Map();
+  for (const key of Object.keys(routes)) {
+    const [method, path] = key.split(' ');
+    if (!allowedMethods.has(path)) allowedMethods.set(path, new Set());
+    allowedMethods.get(path).add(method);
+  }
+
+  return async function handler(req, res) {
+    const remote = req.socket && req.socket.remoteAddress;
+    if (remote && !LOOPBACK.has(remote)) {
+      send(res, 403, { error: 'loopback_only' });
+      return;
+    }
+
+    let path;
+    try {
+      path = new URL(req.url, 'http://127.0.0.1').pathname;
+    } catch (err) {
+      send(res, 400, { error: 'bad_url' });
+      return;
+    }
+
+    if (!allowedMethods.has(path)) {
+      send(res, 404, { error: 'unknown_path' });
+      return;
+    }
+
+    const key = `${req.method} ${path}`;
+    const route = routes[key];
+    if (!route) {
+      send(res, 405, {
+        error: 'method_not_allowed',
+        allowed: [...allowedMethods.get(path)],
+      });
+      return;
+    }
+
+    try {
+      const payload = await route(req);
+      send(res, 200, payload);
+    } catch (err) {
+      if (err instanceof HttpError) {
+        send(res, err.status, { error: err.code });
+        return;
+      }
+      const status = err && err.code === 'not_connected' ? 409
+        : err && err.code === 'busy' ? 409
+          : err && (err.code === 'invalid_target' || err.code === 'empty_text' || err.code === 'text_too_long') ? 400
+            : 500;
+      send(res, status, { error: err && err.code ? err.code : 'internal_error', detail: err ? err.message : null });
+    }
+  };
+}
+
+function createServer(session) {
+  return http.createServer(createHandler(session));
+}
+
+function main() {
+  const port = Number(process.env.BODY_PORT || 8765);
+  const host = process.env.BODY_HOST || '127.0.0.1';
+  if (host !== '127.0.0.1' && host !== '::1') {
+    console.error(`[body] refuse to bind non-loopback host: ${host}`);
+    process.exit(1);
+  }
+
+  const { createBot } = require('@wp2508/mineflayer');
+  const session = createSession({
+    host: process.env.MC_HOST || '127.0.0.1',
+    port: Number(process.env.MC_PORT || 25575),
+    username: process.env.MC_USERNAME || 'Mono_official',
+    auth: process.env.MC_AUTH || 'offline',
+    autoReconnect: process.env.MC_RECONNECT !== 'false',
+    createBot,
+    log: (msg) => console.log(`[body] ${msg}`),
+  });
+
+  const server = createServer(session);
+  server.listen(port, host, () => {
+    console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);
+  });
+  server.on('error', (err) => {
+    console.error(`[body] listen failed: ${err.message}`);
+    process.exit(1);
+  });
+
+  session.start();
+
+  const shutdown = () => {
+    session.quit();
+    server.close(() => process.exit(0));
+    setTimeout(() => process.exit(0), 1000).unref();
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = { createHandler, createServer, HttpError, VERSION };

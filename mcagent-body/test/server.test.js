@@ -1,0 +1,214 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { createServer } = require('../src/server');
+
+function fakeSession(overrides = {}) {
+  const calls = [];
+  const session = {
+    state: 'connected',
+    calls,
+    status() {
+      return { state: this.state, connected: this.state === 'connected', self: { x: 0, y: 64, z: 0 } };
+    },
+    chat(text, requestId) {
+      calls.push(['chat', text, requestId]);
+      if (!String(text || '').trim()) {
+        const err = new Error('empty_text');
+        err.code = 'empty_text';
+        throw err;
+      }
+      return { accepted: true, request_id: requestId || null };
+    },
+    async move(body) {
+      calls.push(['move', body]);
+      if (typeof body.x !== 'number') {
+        const err = new Error('invalid_target');
+        err.code = 'invalid_target';
+        throw err;
+      }
+      if (this.busy) {
+        const err = new Error('busy');
+        err.code = 'busy';
+        throw err;
+      }
+      return { request_id: body.request_id || null, result: 'arrived', elapsed_ms: 5 };
+    },
+    stop() {
+      calls.push(['stop']);
+      return { stopped: true, had_motion: true };
+    },
+    quit() {
+      calls.push(['quit']);
+      this.state = 'quit';
+      return { quit: true, manual_exit: true };
+    },
+    ...overrides,
+  };
+  return session;
+}
+
+async function withServer(session, fn) {
+  const server = createServer(session);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await fn(base, server);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('GET /health 返回版本与状态', async () => {
+  await withServer(fakeSession(), async (base) => {
+    const res = await fetch(`${base}/health`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.ok, true);
+    assert.equal(body.state, 'connected');
+    assert.ok(body.version);
+  });
+});
+
+test('GET /status 透传会话状态', async () => {
+  await withServer(fakeSession(), async (base) => {
+    const res = await fetch(`${base}/status`);
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.connected, true);
+  });
+});
+
+test('未知路径一律 404，不开放 command/host', async () => {
+  await withServer(fakeSession(), async (base) => {
+    for (const path of ['/command', '/host', '/exec', '/', '/status/../host']) {
+      const res = await fetch(`${base}${path}`, { method: path === '/' ? 'GET' : 'POST' });
+      assert.equal(res.status, 404, `${path} 应为 404`);
+      const body = await res.json();
+      assert.equal(body.error, 'unknown_path');
+    }
+  });
+});
+
+test('方法不匹配返回 405 并列出允许方法', async () => {
+  await withServer(fakeSession(), async (base) => {
+    const res = await fetch(`${base}/health`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 405);
+    const body = await res.json();
+    assert.deepEqual(body.allowed, ['GET']);
+  });
+});
+
+test('POST /chat 空文本拒绝，正常文本带请求号透传', async () => {
+  const session = fakeSession();
+  await withServer(session, async (base) => {
+    const bad = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '   ' }),
+    });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error, 'empty_text');
+
+    const ok = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'hello', request_id: 'r1' }),
+    });
+    assert.equal(ok.status, 200);
+    assert.equal((await ok.json()).accepted, true);
+    assert.deepEqual(session.calls.at(-1), ['chat', 'hello', 'r1']);
+  });
+});
+
+test('POST /move 缺坐标返回 400，忙时返回 409', async () => {
+  const session = fakeSession();
+  await withServer(session, async (base) => {
+    const bad = await fetch(`${base}/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ y: 64, z: 0 }),
+    });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error, 'invalid_target');
+
+    session.busy = true;
+    const busy = await fetch(`${base}/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: 1, y: 64, z: 1 }),
+    });
+    assert.equal(busy.status, 409);
+    assert.equal((await busy.json()).error, 'busy');
+  });
+});
+
+test('POST /stop 幂等，可重复调用', async () => {
+  const session = fakeSession();
+  await withServer(session, async (base) => {
+    for (const requestId of ['s1', 's1', 's2']) {
+      const res = await fetch(`${base}/stop`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ request_id: requestId }),
+      });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.equal(body.stopped, true);
+      assert.equal(body.request_id, requestId);
+    }
+    assert.equal(session.calls.filter((c) => c[0] === 'stop').length, 3);
+  });
+});
+
+test('POST /quit 标记手动退出', async () => {
+  const session = fakeSession();
+  await withServer(session, async (base) => {
+    const res = await fetch(`${base}/quit`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.manual_exit, true);
+    assert.equal(session.state, 'quit');
+  });
+});
+
+test('非法 JSON 与超大请求体被拒', async () => {
+  await withServer(fakeSession(), async (base) => {
+    const bad = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{oops',
+    });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error, 'invalid_json');
+
+    const huge = await fetch(`${base}/chat`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'x'.repeat(9000) }),
+    }).catch(() => null);
+    if (huge) {
+      assert.ok([413, 400].includes(huge.status), `期望 413/400，实际 ${huge.status}`);
+    }
+  });
+});
+
+test('未连接时返回 409 而不是 500', async () => {
+  const session = fakeSession({
+    async move() {
+      const err = new Error('not_connected');
+      err.code = 'not_connected';
+      throw err;
+    },
+  });
+  await withServer(session, async (base) => {
+    const res = await fetch(`${base}/move`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ x: 1, y: 64, z: 1 }),
+    });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'not_connected');
+  });
+});

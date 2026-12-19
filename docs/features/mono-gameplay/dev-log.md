@@ -385,3 +385,26 @@
   - `UPSTREAM-RESEARCH.md` §5：`player_client.py` 处置由“删除/替换为 MCP 工具代理”改为“替换后端，不删”，MCP 暂缓。
 - **未做**：未改 PRD（范围本就未把执行层写死）；未动任何代码、测试与协议；`AGENT.md` 中 MCC 运行限制、`ops.json` OP、运行配置等既有注意事项原样保留。
 - **回退**：本记录对应提交 `git revert` 即可，无代码影响。
+
+## mcagent-body 最小路由与依赖锁定（2026-12-19 19:15）
+
+验收号：U06、G01、G08 的支撑组件（ADR 0001 §4.1 Gate 0 前置）。**只做了代码与替身单测，没有停 MCC、没有起测试服、没有跑 Gate 0**（服主指示装完即停，交接下一会话）。
+
+- **复用清单（AGENT 格式）**：
+  - 验收号｜U06、G01、G08。
+  - 仓库与版本｜根仓库新增 `mcagent-body/`；依赖 `@wp2508/mineflayer@4.42.10`（MIT，`testedVersions` 含 `26.3`）、`mineflayer-pathfinder@2.4.5`（MIT）。
+  - 文件及符号｜`src/server.js`（`createHandler`、`createServer`、白名单路由）、`src/session.js`（`Session.start/status/chat/move/stop/quit`）、`test/server.test.js`、`test/session.test.js`、`THIRD-PARTY.md`、`README.md`、`package.json`、`.npmrc`、`.gitignore`。
+  - 现有测试｜新增 Node 单测 18 项；Python 197、Java 55 未受影响（本轮未改两端代码）。
+  - 许可证和保留声明｜MIT；不复制上游源码，`node_modules` 不入库，见 `THIRD-PARTY.md`。
+  - 方式｜直接依赖 + 自写薄胶水（HTTP 白名单、状态快照、请求号、停止幂等）。
+  - 不能直接用的证据｜MCC 桥接 1.0.4 无取消导航路由（17:06 实测 404），故停止能力改用 `pathfinder.setGoal(null)`；上游 MCP server 的原子工具会绕过 `tasks.py`，ADR 0001 §2.4 已定暂缓。
+  - 最小改动｜不碰 `astrbot-plugin/`、`fabric-mod/`、`RemoteBridge.cs`；`player_client.py` 后端切换留到 Stage C。
+- **安装踩坑（重要，交接必看）**：`registry.npmmirror.com` 上 `@wp2508/*` 系列不全，`@wp2508/minecraft-protocol@1.69.9` 与 `@wp2508/prismarine-block@1.23.1` 均 404，`npm install` 会报 `ETARGET`/`E404`，看起来像“版本不存在”，实际是镜像缺包。改用官方源后按 ADR 锁定的 `4.42.10` 一次装成（95 包），无需降级到 `4.42.8`。仓库已带 `.npmrc` 指向官方源。
+- **已实现**：`GET /health`、`GET /status`、`POST /chat`、`POST /move`、`POST /stop`，另加 `POST /quit`（Gate 0 的“手动退出 60 秒不重连”需要显式手动退出入口；仅回环、无参数、不属于通用命令面）。未知路径 404、方法 405、请求体 8 KB 上限、非回环来源 403；`/move` 带 `request_id`、`range`、`timeout_ms`，忙时 409 不打断原任务；`/stop` 取消在途请求且幂等；异常断线按 1/2/4/8/16 秒重试，`/quit` 后不重连。
+- **测试与证据**：`cd mcagent-body && npm test` → **18 passed**（路由白名单、`/command` `/host` 404、方法 405、空文本 400、缺坐标 400、忙 409、`/stop` 三次幂等、`/quit` 标记手动退出、非法 JSON 400、未连接 409、停止后 1 秒量级返回 `stopped`、到达 `arrived`、手动退出不重连）。替身单测不等于实机。
+- **未验证 / 阻塞**：
+  - Gate 0 全部未跑：连接、移动 10 秒、`/stop` 1 秒内无新位移、发言、断线重连、手动退出 60 秒不重连，各 3 次；26.3 持续行走与掉线（`#4189` 的 tick_end/写缓冲）也未测。
+  - 实机风险点：`pathfinder.stop()` 后残留动量是否产生可观测位移；`bot.quit()` 是否被服务端计为正常退出；断线重连后 `spawn` 事件是否稳定触发。
+  - `player_client.py` 尚未切后端，`tasks.py` 停止信号尚未直连 `/stop`（Stage C）。
+- **环境现状（未改动）**：MCC `Mcc.Cli.exe`（PID 50928）仍在跑，桥接 8765 有响应但 `Disconnected`；隔离测试服未启动（25575/18765 无监听）；AstrBot 6185 在监听。
+- **回退**：删除 `mcagent-body/` 或 `git revert` 本提交；不影响两端插件与模组。
