@@ -542,3 +542,12 @@
 - 期间修了 testkit 三处稳定性问题：`server-driver.js` 启动前清空旧 server.log（修“读到旧 Done 提前判就绪致 sidecar 连不上”）；`runner.js` prepare 逐条间隔 120ms；`cases/l1.js` 的 `dead_409` 死窗重试与 `flee_with_threat` 对无威胁 `/flee` 重试（测试服 tick 积压时 setblock 滞后）。
 - 未验证：均为 1 次冒烟，不是正式验收；`/eat` 成功进食路径仍只单测；AstrBot 未重载。
 - 回退：仅 testkit 三个文件的修正可单独还原，不影响业务代码。
+
+## G06 潜行修复与游泳确定性脚本（2026-12-19 23:06，工作区未提交）
+
+- 复用清单：沿用 `mineflayer-pathfinder` 寻路（不换库、不新增依赖）；游泳因上游实测不可用，按原则二改为 sidecar 确定性闭环控制，不交给 LLM。新路由 `POST /swim`、客户端 `swim()`、技能 `swim()`（`character.swim@1`）、工具 `mc_character_swim`、上下文说明同步。
+- 变更：`session.js` 潜行时 `movements.allowSprinting=false` + 清 `sprint`，结束后恢复；新增 `swim()`（forward + 水中 jump，100ms 核对距离，支持 range/timeout/stop，退出释放控制）；`status().motion.type` 区分 `swim`。
+- 测试：node `npm test` **58 passed / 0 failed**（新增 sneak 禁冲刺、swim 到达/超时/叫停/未连接）；插件 `pytest tests` 全通过（新增 swim 路由、payload、技能/错误分支、白名单与上下文断言），`py_compile` 通过。
+- 实机探针：`evidence/g06-motion-2026-12-19/`——潜行 5 格 8.6s 到达且 `sneak=true/sprint=false`；游泳穿 6×3 水池 6.1s 到达（0.74 格内），结束后停服停 sidecar、还原场地。
+- 未验证：G06 仅做潜行与游泳专项探针；步行/跑步/跳台阶/转向此前探针通过，跟随/回家未做；非正式验收；AstrBot 未重载。
+- 回退：`git checkout -- mcagent-body/src/session.js mcagent-body/src/server.js mcagent-body/test/l1-motion.test.js` 仅回退 G06 相关（注意内含先前 turn/sneak 未提交改动）；插件侧删除 `swim` 方法/工具/技能/上下文并还原测试。

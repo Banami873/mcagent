@@ -131,3 +131,113 @@ test('/flee 找最近危险并向反方向逃开；无危险返回 no_threat', a
   assert.equal(res.result, 'arrived');
   assert.equal(res.threat.x, 3);
 });
+
+test('/turn 转向指定点并返回朝向角；非法坐标报 invalid_target', async () => {
+  const { session, bot } = make();
+  const looked = [];
+  bot.lookAt = async (vec, force) => { looked.push([vec, force]); bot.entity.yaw = Math.PI / 2; bot.entity.pitch = 0; };
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  const res = await session.turn({ x: 5, y: 64, z: 0 });
+  assert.equal(looked.length, 1);
+  assert.equal(typeof looked[0][0].floored, 'function');
+  assert.equal(looked[0][1], true);
+  assert.equal(Math.round(res.yaw_deg), 90);
+  assert.equal(res.looked_at.x, 5);
+  await assert.rejects(() => session.turn({ x: 'a', y: 64, z: 0 }), (e) => e.code === 'invalid_target');
+});
+
+test('/move sneak=true 潜行期间保持 sneak 控制并在收口时释放', async () => {
+  const { session, bot } = make();
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  const p = session.move({ x: 5, y: 64, z: 0, range: 1, timeout_ms: 1000, sneak: true, request_id: 'sneak-1' });
+  assert.equal(bot.controls.sneak, true);
+  assert.equal(session.status().self.sneak, true);
+  bot.entity.position = { x: 4.5, y: 64, z: 0 };
+  bot.emit('goal_reached');
+  const res = await p;
+  assert.equal(res.result, 'arrived');
+  assert.equal(bot.controls.sneak, false);
+  assert.equal(session.status().self.sneak, false);
+});
+
+test('/move sneak 非布尔值报 invalid_option', async () => {
+  const { session } = make();
+  await assert.rejects(() => session.move({ x: 1, y: 64, z: 0, sneak: 'yes' }), (e) => e.code === 'invalid_option');
+});
+
+test('status.self 暴露朝向角与在水状态', () => {
+  const { session, bot } = make();
+  bot.entity.yaw = -Math.PI / 2;
+  bot.entity.pitch = 0;
+  bot.entity.isInWater = true;
+  bot.controls = {};
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  const self = session.status().self;
+  assert.equal(Math.round(self.yaw_deg), -90);
+  assert.equal(self.in_water, true);
+});
+
+test('/move sneak=true 时禁用冲刺：movements.allowSprinting=false 且不保留 sprint 控制', async () => {
+  const { session, bot } = make();
+  bot.controls = { sprint: true };
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  bot.pathfinder.movements = { allowSprinting: true };
+  const p = session.move({ x: 5, y: 64, z: 0, range: 1, timeout_ms: 1000, sneak: true, request_id: 'sneak-2' });
+  assert.equal(bot.pathfinder.movements.allowSprinting, false);
+  assert.equal(bot.controls.sprint, false);
+  assert.equal(bot.controls.sneak, true);
+  bot.entity.position = { x: 4.5, y: 64, z: 0 };
+  bot.emit('goal_reached');
+  const res = await p;
+  assert.equal(res.result, 'arrived');
+  assert.equal(bot.pathfinder.movements.allowSprinting, true, '结束后恢复冲刺能力');
+  assert.equal(bot.controls.sneak, false);
+});
+
+test('/swim 按住前进到达后释放控制并返回 arrived', async () => {
+  const { session, bot } = make();
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  bot.lookAt = async () => {};
+  bot.entity.isInWater = true;
+  bot.entity.height = 1.62;
+  const p = session.swim({ x: 6, y: 64, z: 0, range: 1, timeout_ms: 2000, request_id: 'swim-1' });
+  await wait(150);
+  assert.equal(bot.controls.forward, true);
+  assert.equal(bot.controls.jump, true);
+  assert.equal(session.status().motion.type, 'swim');
+  bot.entity.position = { x: 5.5, y: 64, z: 0 };
+  const res = await p;
+  assert.equal(res.result, 'arrived');
+  assert.equal(bot.controls.forward, false);
+  assert.equal(bot.controls.jump, false);
+  assert.equal(session.status().motion, null);
+});
+
+test('/swim 超时返回 timeout、叫停返回 stopped、未连接报 not_connected', async () => {
+  const { session, bot } = make();
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  bot.lookAt = async () => {};
+  const p = session.swim({ x: 100, y: 64, z: 0, range: 1, timeout_ms: 200, request_id: 'swim-to' });
+  const res = await p;
+  assert.equal(res.result, 'timeout');
+  assert.equal(bot.controls.forward, false);
+
+  const p2 = session.swim({ x: 100, y: 64, z: 0, timeout_ms: 5000, request_id: 'swim-stop' });
+  await wait(50);
+  session.stop();
+  const res2 = await p2;
+  assert.equal(res2.result, 'stopped');
+
+  await assert.rejects(() => session.swim({ x: 'a', y: 64, z: 0 }), (e) => e.code === 'invalid_target');
+  const s2 = createSession({ createBot: () => fakeBot(), autoReconnect: false });
+  await assert.rejects(() => s2.swim({ x: 1, y: 64, z: 0 }), (e) => e.code === 'not_connected');
+});

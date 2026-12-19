@@ -73,6 +73,10 @@ function createHandler(session) {
       state: session.state,
     }),
     'GET /status': async () => session.status(),
+    'POST /turn': async (req) => {
+      const body = await readJson(req);
+      return session.turn(body);
+    },
     'POST /chat': async (req) => {
       const body = await readJson(req);
       return session.chat(body.text, body.request_id);
@@ -80,6 +84,10 @@ function createHandler(session) {
     'POST /move': async (req) => {
       const body = await readJson(req);
       return session.move(body);
+    },
+    'POST /swim': async (req) => {
+      const body = await readJson(req);
+      return session.swim(body);
     },
     'POST /stop': async (req) => {
       const body = await readJson(req);
@@ -169,6 +177,7 @@ function createHandler(session) {
       const BAD_REQUEST = new Set([
         'invalid_target', 'empty_text', 'text_too_long', 'invalid_item', 'invalid_destination',
         'invalid_count', 'not_food', 'food_full', 'not_interactable', 'out_of_range', 'invalid_player',
+        'invalid_option',
       ]);
       const NOT_FOUND = new Set(['item_not_found', 'no_food', 'block_missing', 'player_not_found']);
       const status = err && (err.code === 'not_connected' || err.code === 'dead') ? 409

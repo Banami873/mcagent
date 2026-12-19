@@ -289,6 +289,9 @@ class Session {
 
   status() {
     const bot = this.bot;
+    const control = (name) => (bot && typeof bot.getControlState === 'function'
+      ? Boolean(bot.getControlState(name)) : null);
+    const deg = (rad) => round((Number(rad) || 0) * 180 / Math.PI);
     const self = bot && bot.entity ? {
       x: round(bot.entity.position.x),
       y: round(bot.entity.position.y),
@@ -297,6 +300,11 @@ class Session {
       food: num(bot.food),
       gamemode: bot.game && bot.game.gameMode ? bot.game.gameMode : null,
       on_ground: typeof bot.entity.onGround === 'boolean' ? bot.entity.onGround : null,
+      sneak: control('sneak'),
+      sprinting: control('sprint'),
+      in_water: typeof bot.entity.isInWater === 'boolean' ? bot.entity.isInWater : null,
+      yaw_deg: bot.entity.yaw === undefined ? null : deg(bot.entity.yaw),
+      pitch_deg: bot.entity.pitch === undefined ? null : deg(bot.entity.pitch),
     } : null;
 
     return {
@@ -349,7 +357,7 @@ class Session {
       };
     }
     return {
-      type: 'move',
+      type: motion.type || 'move',
       request_id: motion.requestId,
       target: motion.target,
       started_at: motion.startedAt,
@@ -527,6 +535,31 @@ class Session {
     return { interacted: { name, x: pos.x, y: pos.y, z: pos.z } };
   }
 
+  // G06 转向：真实设置角色视线/朝向到指定点，返回实际 yaw/pitch（度）。
+  async turn(opts = {}) {
+    const bot = this._requireBot();
+    if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    const x = num(opts.x);
+    const y = num(opts.y);
+    const z = num(opts.z);
+    if (x === null || y === null || z === null) {
+      throw Object.assign(new Error('invalid_target'), { code: 'invalid_target' });
+    }
+    if (typeof bot.lookAt !== 'function') {
+      throw Object.assign(new Error('look_unsupported'), { code: 'look_unsupported' });
+    }
+    const { Vec3 } = require('vec3');
+    await bot.lookAt(new Vec3(x, y, z), true);
+    const deg = (rad) => round((Number(rad) || 0) * 180 / Math.PI);
+    const p = bot.entity && bot.entity.position;
+    return {
+      looked_at: { x, y, z },
+      yaw_deg: bot.entity && bot.entity.yaw !== undefined ? deg(bot.entity.yaw) : null,
+      pitch_deg: bot.entity && bot.entity.pitch !== undefined ? deg(bot.entity.pitch) : null,
+      position: p ? { x: round(p.x), y: round(p.y), z: round(p.z) } : null,
+    };
+  }
+
   chat(text, requestId) {
     const bot = this._requireBot();
     const value = String(text == null ? '' : text);
@@ -566,6 +599,10 @@ class Session {
       err.code = 'busy';
       throw err;
     }
+    if (opts.sneak !== undefined && typeof opts.sneak !== 'boolean') {
+      throw Object.assign(new Error('invalid_option'), { code: 'invalid_option' });
+    }
+    const sneak = opts.sneak === true;
 
     const range = num(opts.range) ?? 1;
     const timeoutMs = num(opts.timeout_ms) ?? DEFAULT_MOVE_TIMEOUT_MS;
@@ -613,10 +650,22 @@ class Session {
           bot.removeListener('path_update', onPathUpdate);
         }
       };
+      const restoreSprint = () => {
+        if (!sneak) return;
+        if (bot.pathfinder && bot.pathfinder.movements) bot.pathfinder.movements.allowSprinting = true;
+      };
+      const releaseSneak = () => {
+        if (sneak && typeof bot.setControlState === 'function') {
+          try { bot.setControlState('sneak', false); } catch (err) { /* ignore */ }
+          try { bot.setControlState('sprint', false); } catch (err) { /* ignore */ }
+        }
+        restoreSprint();
+      };
       const finish = (result, extra = {}) => {
         if (settled) return;
         settled = true;
         clearTimers();
+        releaseSneak();
         if (this.motion === motion) this.motion = null;
         resolve({
           request_id: requestId,
@@ -632,6 +681,19 @@ class Session {
         stuck.since = Date.now();
       };
 
+      // pathfinder.setGoal 会 resetPath → clearControlStates，因此每次设目标后都要重设潜行。
+      const applyGoal = (r) => {
+        if (sneak && bot.pathfinder && bot.pathfinder.movements) {
+          // pathfinder 会在直线上强制 sprint，潜行时禁用冲刺（实测否则 sneak 与 sprint 同时为 true）。
+          bot.pathfinder.movements.allowSprinting = false;
+        }
+        bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, r));
+        if (sneak && typeof bot.setControlState === 'function') {
+          bot.setControlState('sprint', false);
+          bot.setControlState('sneak', true);
+        }
+      };
+
       const onGoalReached = () => {
         const dist = trueDistance();
         if (dist !== null && dist <= range + 1e-6) {
@@ -643,7 +705,7 @@ class Session {
           radius = Math.max(0, radius - tuning.refineStep);
           resetStuck();
           try {
-            bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
+            applyGoal(radius);
           } catch (err) {
             finish('no_path', { distance: dist === null ? null : round(dist), reason: `refine_failed:${err.message}` });
           }
@@ -679,7 +741,7 @@ class Session {
             setTimeout(() => {
               if (settled) return;
               try {
-                bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
+                applyGoal(radius);
               } catch (err) {
                 finish('no_path', { distance: dist === null ? null : round(dist), reason: `retry_failed:${err.message}` });
               }
@@ -721,7 +783,7 @@ class Session {
           unstuckCount += 1;
           resetStuck();
           try {
-            bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, radius));
+            applyGoal(radius);
           } catch (err) {
             finish('stuck', { distance: round(trueDistance() ?? 0), replans, reason: `replan_failed:${err.message}` });
           }
@@ -738,15 +800,108 @@ class Session {
       if (typeof stuckTimer.unref === 'function') stuckTimer.unref();
 
       try {
-        bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, range));
+        applyGoal(range);
       } catch (err) {
         settled = true;
         clearTimers();
+        releaseSneak();
         if (this.motion === motion) this.motion = null;
         const e = new Error(`pathfinder_failed:${err.message}`);
         e.code = 'pathfinder_failed';
         reject(e);
       }
+    });
+  }
+
+  async swim(opts = {}) {
+    // G06 游泳：上游 pathfinder 在 1 格深水面会走出水池乱跑（实测），改为确定性闭环脚本：
+    // 朝目标水平方向按住 forward + (水中) jump，每 100ms 核对距离；不交给 LLM 微操。
+    const bot = this._requireBot();
+    if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    const x = num(opts.x);
+    const y = num(opts.y);
+    const z = num(opts.z);
+    if (x === null || y === null || z === null) {
+      throw Object.assign(new Error('invalid_target'), { code: 'invalid_target' });
+    }
+    if (this.motion) throw Object.assign(new Error('busy'), { code: 'busy' });
+    const range = num(opts.range) ?? 1;
+    const timeoutMs = num(opts.timeout_ms) ?? 20000;
+    const requestId = opts.request_id || null;
+    this.lastRequestId = requestId;
+    const motion = { type: 'swim', requestId, target: { x, y, z, range }, startedAt: Date.now() };
+    this.motion = motion;
+    const { Vec3 } = require('vec3');
+    const control = (name, value) => {
+      if (typeof bot.setControlState === 'function') {
+        try { bot.setControlState(name, value); } catch (err) { /* ignore */ }
+      }
+    };
+    const release = () => {
+      control('forward', false);
+      control('jump', false);
+      control('sprint', false);
+      control('sneak', false);
+    };
+    const distance = () => {
+      const p = bot.entity && bot.entity.position;
+      if (!p) return null;
+      const dx = p.x - x;
+      const dy = p.y - y;
+      const dz = p.z - z;
+      return Math.sqrt(dx * dx + dy * dy + dz * dz);
+    };
+    if (typeof bot.on !== 'function') return Promise.reject(new Error('bot.on is required'));
+    return await new Promise((resolve) => {
+      let settled = false;
+      let tick = null;
+      let timer = null;
+      const finish = (result, extra = {}) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(tick);
+        clearTimeout(timer);
+        release();
+        if (this.motion === motion) this.motion = null;
+        resolve({
+          request_id: requestId,
+          result,
+          target: motion.target,
+          elapsed_ms: Date.now() - motion.startedAt,
+          ...extra,
+        });
+      };
+      motion.cancel = (reason) => finish(motionResult(reason));
+      timer = setTimeout(() => {
+        const d = distance();
+        finish('timeout', { distance: d === null ? null : round(d) });
+      }, timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      tick = setInterval(() => {
+        if (settled) return;
+        const p = bot.entity && bot.entity.position;
+        if (!p) return;
+        const d = distance();
+        if (d !== null && d <= range + 1e-6) {
+          finish('arrived', { distance: round(d) });
+          return;
+        }
+        const dx = x - p.x;
+        const dz = z - p.z;
+        if (Math.hypot(dx, dz) < 0.05) {
+          finish('arrived', { distance: d === null ? null : round(d), within_range: false });
+          return;
+        }
+        try {
+          const eye = (bot.entity.height || 1.62);
+          if (typeof bot.lookAt === 'function' && Vec3) bot.lookAt(new Vec3(x, p.y + eye, z), true);
+        } catch (err) { /* ignore */ }
+        const inWater = Boolean(bot.entity.isInWater);
+        control('forward', true);
+        control('jump', inWater || p.y < y + 0.5);
+        control('sprint', false);
+        control('sneak', false);
+      }, 100);
     });
   }
 
@@ -874,6 +1029,9 @@ class Session {
   stop() {
     const had = this._cancelMotion('stop');
     const bot = this.bot;
+    if (bot && typeof bot.setControlState === 'function') {
+      try { bot.setControlState('sneak', false); } catch (err) { /* ignore */ }
+    }
     if (bot && bot.pathfinder) {
       try {
         // pathfinder.stop() 只置停止标记；随后的 setGoal(null) 走 resetPath →
