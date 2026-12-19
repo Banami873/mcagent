@@ -559,3 +559,12 @@
 - 实机探针：`evidence/g07-interact-2026-12-19/`——木门 `open=true`、石按钮脉冲一次后复位、授权拉杆切换一次、相邻未授权拉杆不变、举盾 blocking 连续约 1.25s（observed_ms=1300）后释放；已停服停 sidecar、还原方块与物品。
 - 未验证/待办：`interact_targets` 正式练习区坐标需服主给出并写入运行配置后重载 AstrBot；正式验收独立复核。
 - 回退：`git checkout -- mcagent-body/src/session.js mcagent-body/src/server.js mcagent-body/test/l1-routes.test.js` 仅回退本项 shield 与状态字段（注意含此前未提交改动）；插件侧删除 shield 方法/工具/技能/上下文并还原测试。
+
+## G12 综合委托（去登记地点、过授权门、停留、游戏/QQ 各报一次）2026-12-19 23:30，工作区未提交
+
+- 复用清单：寻路/到达仍用 mineflayer-pathfinder（不新增依赖）；实测上游 `canOpenDoors/useOne` 对双格门有卡死（openable 只含栅栏门，且 useOne 后 placing 未复位导致反复 resetPath），故过门改为 sidecar 确定性脚本 `POST /walk_through_door`（只操作白名单坐标门：确认 open→按住前进直线穿过→释放），不修改 node_modules、不塞给 LLM。新增 `places` 配置（name/x/y/z/range/stay_seconds/open_doors，含校验与单测）。
+- 变更：`mcagent-body/src/session.js` 新增 `walkThroughDoor()`（并把潜行用的 movements 引用改为 session 自持，修 `pathfinder.movements` 未暴露导致潜行禁冲刺/开门设置不生效的问题）；`no_path` 收口时调用 `stop()` 防止继续乱走；`server.js` 新增 `POST /walk_through_door`。插件 `player_client.walk_through_door()`、`skills.commission_to_place()`（`character.commission@1`：逐门“到门前→过门”→到点→每 0.5s 核对停留→公屏说一次→返回 notify_qq）、工具 `mc_character_commission_to_place`（成功且非重复时 `_notify_origin` 向原 QQ 会话发一次）、上下文说明同步。
+- 测试：node `npm test` **62 passed / 0 failed**；插件 `pytest tests` **248 passed / 0 failed**，`py_compile` 通过。
+- 实机探针：`evidence/g12-commission-2026-12-19/`——封闭走廊+关闭木门，技能层一次通过：到达 1.5 格内、停留 10.4s、公屏 1 条、门 open=true、重复提交不重复汇报；已停服停 sidecar、走廊还原。
+- 未验证：正式验收需独立 5 次 + 真实 QQ 会话端到端 + 开放场地绕墙组合（首轮探针未含；G01 已单独验绕墙）；过门落点按直线推算，弯路线路待扩展路线点配置；AstrBot 未重载、`interact_targets`/`places` 运行配置未写入。
+- 回退：`git checkout -- mcagent-body/src/session.js mcagent-body/src/server.js mcagent-body/test/l1-motion.test.js`（注意会连带回退本会话此前 G06/G07 未提交改动，需按项摘除）；插件侧移除 walk_through_door/commission 方法、工具、places 解析与对应测试。

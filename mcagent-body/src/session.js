@@ -188,6 +188,8 @@ class Session {
       if (bot.pathfinder && typeof bot.pathfinder.setMovements === 'function') {
         bot.pathfinder.setMovements(movements);
       }
+      // pathfinder 不暴露当前 movements，这里保留引用供潜行/开门按需调整。
+      this.movements = movements;
       this.movementsApplied = true;
     } catch (err) {
       this.movementsApplied = false;
@@ -667,11 +669,13 @@ class Session {
     this.lastRequestId = requestId;
 
     const { goals } = require('mineflayer-pathfinder');
+    const { Vec3 } = require('vec3');
     const motion = {
       requestId,
       target: { x, y, z, range },
       startedAt: Date.now(),
     };
+    const pfMovements = this.movements || (bot.pathfinder && bot.pathfinder.movements) || null;
     this.motion = motion;
     if (typeof bot.on !== 'function') return Promise.reject(new Error('bot.on is required'));
 
@@ -708,8 +712,8 @@ class Session {
         }
       };
       const restoreSprint = () => {
-        if (!sneak) return;
-        if (bot.pathfinder && bot.pathfinder.movements) bot.pathfinder.movements.allowSprinting = true;
+        if (!sneak || !pfMovements) return;
+        pfMovements.allowSprinting = true;
       };
       const releaseSneak = () => {
         if (sneak && typeof bot.setControlState === 'function') {
@@ -724,6 +728,7 @@ class Session {
         clearTimers();
         releaseSneak();
         if (this.motion === motion) this.motion = null;
+        if (process.env.MCAGENT_DEBUG) this.log(`DBG finish result=${result} pos=${JSON.stringify(bot.entity && bot.entity.position)}`);
         resolve({
           request_id: requestId,
           result,
@@ -740,9 +745,9 @@ class Session {
 
       // pathfinder.setGoal 会 resetPath → clearControlStates，因此每次设目标后都要重设潜行。
       const applyGoal = (r) => {
-        if (sneak && bot.pathfinder && bot.pathfinder.movements) {
+        if (sneak && pfMovements) {
           // pathfinder 会在直线上强制 sprint，潜行时禁用冲刺（实测否则 sneak 与 sprint 同时为 true）。
-          bot.pathfinder.movements.allowSprinting = false;
+          pfMovements.allowSprinting = false;
         }
         bot.pathfinder.setGoal(new goals.GoalNear(x, y, z, r));
         if (sneak && typeof bot.setControlState === 'function') {
@@ -753,6 +758,7 @@ class Session {
 
       const onGoalReached = () => {
         const dist = trueDistance();
+        if (process.env.MCAGENT_DEBUG) this.log(`DBG goal_reached dist=${dist} pos=${JSON.stringify(bot.entity && bot.entity.position)}`);
         if (dist !== null && dist <= range + 1e-6) {
           finish('arrived', { distance: round(dist) });
           return;
@@ -773,6 +779,7 @@ class Session {
 
       const onPathUpdate = (results) => {
         if (!results) return;
+        if (process.env.MCAGENT_DEBUG) this.log(`DBG path_update status=${results.status} len=${Array.isArray(results.path) ? results.path.length : 'na'} pos=${JSON.stringify(bot.entity && bot.entity.position)}`);
         const emptyPath = !Array.isArray(results.path) || results.path.length === 0;
         if (results.status === 'noPath') {
           const dist = trueDistance();
@@ -781,6 +788,7 @@ class Session {
             return;
           }
           finish('no_path', { distance: dist === null ? null : round(dist) });
+            this.stop();
           return;
         }
         // 封闭空间里 A* 实测只发 status:"timeout" 且 path 为空（不发 noPath）；
@@ -806,6 +814,7 @@ class Session {
             return;
           }
           finish('no_path', { distance: dist === null ? null : round(dist), reason: 'path_timeout' });
+          this.stop();
         }
       };
 
@@ -920,6 +929,7 @@ class Session {
         clearTimeout(timer);
         release();
         if (this.motion === motion) this.motion = null;
+        if (process.env.MCAGENT_DEBUG) this.log(`DBG finish result=${result} pos=${JSON.stringify(bot.entity && bot.entity.position)}`);
         resolve({
           request_id: requestId,
           result,
@@ -959,6 +969,126 @@ class Session {
         control('sprint', false);
         control('sneak', false);
       }, 100);
+    });
+  }
+
+  async walkThroughDoor(opts = {}) {
+    // G12 过授权门：只操作白名单坐标的一扇门；门开确认后按住前进直线穿过门洞，
+    // 全程确定性脚本（不交给 LLM 微操，也不依赖 pathfinder 的门支持）。
+    const bot = this._requireBot();
+    if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    if (this.motion) throw Object.assign(new Error('busy'), { code: 'busy' });
+    const nx = num(opts.x);
+    const ny = num(opts.y);
+    const nz = num(opts.z);
+    const tx = num(opts.to_x);
+    const ty = num(opts.to_y);
+    const tz = num(opts.to_z);
+    if (nx === null || ny === null || nz === null || tx === null || ty === null || tz === null) {
+      throw Object.assign(new Error('invalid_target'), { code: 'invalid_target' });
+    }
+    const { Vec3 } = require('vec3');
+    const pos = new Vec3(Math.floor(nx), Math.floor(ny), Math.floor(nz));
+    const block = typeof bot.blockAt === 'function' ? bot.blockAt(pos) : null;
+    if (!block) throw Object.assign(new Error('block_missing'), { code: 'block_missing' });
+    const name = String(block.name || '');
+    if (!/(?:door|trapdoor|fence_gate)$/.test(name)) {
+      throw Object.assign(new Error('not_interactable'), { code: 'not_interactable' });
+    }
+    const p0 = bot.entity && bot.entity.position;
+    if (!p0) throw Object.assign(new Error('not_connected'), { code: 'not_connected' });
+    const startDist = Math.sqrt((p0.x - (nx + 0.5)) ** 2 + (p0.y - ny) ** 2 + (p0.z - (nz + 0.5)) ** 2);
+    if (startDist > 4.5) {
+      throw Object.assign(new Error('out_of_range'), { code: 'out_of_range' });
+    }
+    const timeoutMs = Math.min(15000, Math.max(500, num(opts.timeout_ms) ?? 4000));
+    const requestId = opts.request_id || null;
+    this.lastRequestId = requestId;
+    const motion = { type: 'door', requestId, target: { x: Math.floor(nx), y: Math.floor(ny), z: Math.floor(nz) }, startedAt: Date.now() };
+    this.motion = motion;
+    const control = (k, v) => {
+      if (typeof bot.setControlState === 'function') {
+        try { bot.setControlState(k, v); } catch (err) { /* ignore */ }
+      }
+    };
+    const release = () => {
+      control('forward', false);
+      control('sprint', false);
+      control('jump', false);
+    };
+    const doorCenter = { x: nx + 0.5, y: ny, z: nz + 0.5 };
+    const dir = { x: tx - doorCenter.x, z: tz - doorCenter.z };
+    const dirLen = Math.hypot(dir.x, dir.z) || 1;
+    dir.x /= dirLen;
+    dir.z /= dirLen;
+    const isOpen = () => {
+      const b = typeof bot.blockAt === 'function' ? bot.blockAt(pos) : null;
+      if (!b) return false;
+      const props = typeof b.getProperties === 'function' ? b.getProperties() : {};
+      return props.open === true || props.open === 'true';
+    };
+    return await new Promise((resolve) => {
+      let settled = false;
+      let tick = null;
+      let timer = null;
+      let lastUse = 0;
+      let useTries = 0;
+      const finish = (result, extra = {}) => {
+        if (settled) return;
+        settled = true;
+        clearInterval(tick);
+        clearTimeout(timer);
+        release();
+        if (this.motion === motion) this.motion = null;
+        const p = bot.entity && bot.entity.position;
+        resolve({
+          request_id: requestId,
+          result,
+          passed: result === 'passed',
+          door_open: isOpen(),
+          position: p ? { x: round(p.x), y: round(p.y), z: round(p.z) } : null,
+          elapsed_ms: Date.now() - motion.startedAt,
+          ...extra,
+        });
+      };
+      motion.cancel = (reason) => finish(motionResult(reason));
+      timer = setTimeout(() => finish('timeout'), timeoutMs);
+      if (typeof timer.unref === 'function') timer.unref();
+      tick = setInterval(() => {
+        if (settled) return;
+        const p = bot.entity && bot.entity.position;
+        if (!p) return;
+        if (!isOpen()) {
+          // 关着：每 600ms 尝试开一次（最多 3 次）
+          if (useTries >= 3) {
+            finish('door_not_open');
+            return;
+          }
+          if (Date.now() - lastUse > 600) {
+            lastUse = Date.now();
+            useTries += 1;
+            try {
+              Promise.resolve(bot.activateBlock(block)).catch(() => {});
+            } catch (err) { /* ignore */ }
+          }
+          return;
+        }
+        const rel = { x: p.x - doorCenter.x, z: p.z - doorCenter.z };
+        const along = rel.x * dir.x + rel.z * dir.z;
+        if (along >= 1.1) {
+          finish('passed');
+          return;
+        }
+        try {
+          if (typeof bot.lookAt === 'function' && Vec3) {
+            bot.lookAt(new Vec3(tx, p.y + (bot.entity.height || 1.62), tz), true);
+          } else if (typeof bot.look === 'function') {
+            bot.look(Math.atan2(-dir.x, -dir.z), 0, true);
+          }
+        } catch (err) { /* ignore */ }
+        control('forward', true);
+        control('sprint', false);
+      }, 60);
     });
   }
 

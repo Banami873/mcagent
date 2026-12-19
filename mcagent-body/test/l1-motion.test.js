@@ -241,3 +241,51 @@ test('/swim 超时返回 timeout、叫停返回 stopped、未连接报 not_conne
   const s2 = createSession({ createBot: () => fakeBot(), autoReconnect: false });
   await assert.rejects(() => s2.swim({ x: 1, y: 64, z: 0 }), (e) => e.code === 'not_connected');
 });
+
+test('/walk_through_door 开门后直线穿过门洞，仅操作指定门方块', async () => {
+  const { session, bot } = make();
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  bot.lookAt = async () => {};
+  bot.entity.height = 1.62;
+  bot.entity.position = { x: 14.5, y: 64, z: 0.5 };
+  const door = {
+    name: 'oak_door',
+    position: { x: 16, y: 64, z: 0 },
+    _props: { open: false },
+    getProperties() { return this._props; },
+  };
+  bot.blocks['16,64,0'] = door;
+  const activated = [];
+  bot.activateBlock = async (b) => { activated.push(b); b._props.open = true; };
+  const p = session.walkThroughDoor({ x: 16, y: 64, z: 0, to_x: 18, to_y: 64, to_z: 0.5, timeout_ms: 2000 });
+  await wait(500);
+  assert.equal(activated.length, 1, '只按一次门');
+  // 走到门另一侧
+  bot.entity.position = { x: 17.7, y: 64, z: 0.5 };
+  const res = await p;
+  assert.equal(res.result, 'passed');
+  assert.equal(res.passed, true);
+  assert.equal(res.door_open, true);
+  assert.equal(bot.controls.forward, false);
+  assert.equal(session.status().motion, null);
+});
+
+test('/walk_through_door 远处拒绝、非门方块拒绝、门开不了返回 door_not_open', async () => {
+  const { session, bot } = make();
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.entity.position = { x: 0.5, y: 64, z: 0.5 };
+  bot.blocks['16,64,0'] = { name: 'oak_door', position: { x: 16, y: 64, z: 0 }, getProperties: () => ({ open: false }) };
+  bot.blocks['2,64,0'] = { name: 'stone', position: { x: 2, y: 64, z: 0 }, getProperties: () => ({}) };
+  bot.blocks['3,64,0'] = { name: 'oak_door', position: { x: 3, y: 64, z: 0 }, getProperties: () => ({ open: false }) };
+  await assert.rejects(() => session.walkThroughDoor({ x: 16, y: 64, z: 0, to_x: 18, to_y: 64, to_z: 0 }), (e) => e.code === 'out_of_range');
+  await assert.rejects(() => session.walkThroughDoor({ x: 2, y: 64, z: 0, to_x: 4, to_y: 64, to_z: 0 }), (e) => e.code === 'not_interactable');
+  await assert.rejects(() => session.walkThroughDoor({ x: 'a', y: 64, z: 0, to_x: 4, to_y: 64, to_z: 0 }), (e) => e.code === 'invalid_target');
+  bot.entity.position = { x: 2.5, y: 64, z: 0.5 };
+  bot.activateBlock = async () => {};
+  const res = await session.walkThroughDoor({ x: 3, y: 64, z: 0, to_x: 5, to_y: 64, to_z: 0.5, timeout_ms: 2500 });
+  assert.equal(res.result, 'door_not_open');
+  assert.equal(res.passed, false);
+});

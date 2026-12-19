@@ -93,6 +93,10 @@ function createHandler(session) {
       const body = await readJson(req);
       return session.shield(body);
     },
+    'POST /walk_through_door': async (req) => {
+      const body = await readJson(req);
+      return session.walkThroughDoor(body);
+    },
     'POST /stop': async (req) => {
       const body = await readJson(req);
       const result = session.stop();
