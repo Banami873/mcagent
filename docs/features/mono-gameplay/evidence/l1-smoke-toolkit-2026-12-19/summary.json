@@ -1,12 +1,12 @@
 {
-  "started_at": "2026-12-19T13:56:37.295Z",
-  "finished_at": "2026-12-19T13:56:43.592Z",
-  "total_duration_ms": 6297,
+  "started_at": "2026-12-19T14:06:51.051Z",
+  "finished_at": "2026-12-19T14:06:57.994Z",
+  "total_duration_ms": 6943,
   "rounds": 1,
   "full_wait": false,
   "rows": 24,
-  "passed": 21,
-  "failed": 3,
+  "passed": 24,
+  "failed": 0,
   "blocked": 0,
   "unverified": 0,
   "by_route": {
@@ -19,11 +19,11 @@
       "total": 4
     },
     "POST /toss": {
-      "passed": 2,
+      "passed": 3,
       "total": 3
     },
     "POST /eat": {
-      "passed": 1,
+      "passed": 2,
       "total": 2
     },
     "POST /interact": {
@@ -35,7 +35,7 @@
       "total": 3
     },
     "POST /flee": {
-      "passed": 2,
+      "passed": 3,
       "total": 3
     },
     "POST /move": {
@@ -49,5 +49,5 @@
   },
   "mode": "smoke",
   "follower_online": true,
-  "wall_clock_ms": 28888
+  "wall_clock_ms": 28448
 }

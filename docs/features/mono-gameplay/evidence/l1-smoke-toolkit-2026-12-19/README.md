@@ -25,24 +25,28 @@ node testkit/cli.js accept --full-wait   # 3 轮 + 10 分钟在线/60 秒不重�
 
 ## 结果（本次最终记录）
 
-`results.jsonl` 24 行：**21 通过 / 3 失败 / 0 阻塞 / 0 未验证**；`summary.json` 含逐路由汇总。
+`results.jsonl` 24 行：**24 通过 / 0 失败 / 0 阻塞 / 0 未验证**（bug 修复后重跑）；`summary.json` 含逐路由汇总。
 
 | 路由 | 用例 | 结果 |
 |---|---|---|
 | GET /inventory | 空背包、有物品、405 方法白名单 | 3/3 通过 |
 | POST /equip | hand 成功、404 缺物品、400 非法目标、400 空物品 | 4/4 通过 |
-| POST /toss | 成功抛掷、400 数量、404 缺物品 | **成功抛掷失败**（500 `ERR_ASSERTION: Invalid itemType`），错误码 2/2 通过 |
-| POST /eat | 进食、404 无食物 | **进食失败**（500 `Food is full`），404 通过 |
+| POST /toss | 成功抛掷、400 数量、404 缺物品 | 3/3 通过（bug 已修） |
+| POST /eat | 满腹 400 food_full、404 无食物 | 2/2 通过（bug 已修；成功进食由 node 单测覆盖） |
 | POST /interact | 拉杆成功、400 非交互方块、400 缺坐标、404 未加载方块 | 4/4 通过 |
 | POST /follow | 启动+忙 409+叫停、400 空玩家、404 玩家不存在 | 3/3 通过 |
-| POST /flee | 无威胁、404 未知路径 | 2/2 通过；**有岩浆用例失败**（sidecar 崩溃，见下） |
+| POST /flee | 无威胁、404 未知路径、有岩浆逃离 | 3/3 通过（崩溃 bug 已修） |
 | 跨路由 | 未连接 409、死亡 409、死亡状态记录 | 3/3 通过 |
 
-### 3 项失败的性质（均为被测代码缺陷，本任务未修）
+### 首跑发现的 3 个被测代码缺陷（均已修复并复验）
 
-1. `POST /toss` 成功路径 → HTTP 500 `ERR_ASSERTION: Invalid itemType`（`session.toss` 把 `item.id` 传给 mineflayer 的 `bot.toss`）。此前工作区冒烟同样失败，非本次基建引入。
-2. `POST /eat` 成功路径 → HTTP 500 `Food is full`（饱食度满时 `bot.consume` 抛错，未转为用户可读的 4xx）。用例已用控制台把饥饿降到 14，但当前 26.3 测试服的 `data merge entity ... {foodLevel:14}` 未生效，状态仍为 20；错误响应本身是被测代码问题。
-3. `POST /flee` 有危险块 → sidecar 进程崩溃。栈：`prismarine-world/src/worldsync.js:102 pos.floored is not a function`，调用来自 `mcagent-body/src/session.js:212` 的危险监测把普通 `{x,y,z}` 传给 `bot.blockAt`（需要 `Vec3`）。该缺陷随运动状态偶发触发；测试基建已加固为“崩溃后剩余用例记阻塞”，并把需要真实 motion 的用例排到最后，避免一个缺陷掩盖其余路由的验证。
+首跑（21 通过 / 3 失败）暴露 3 个业务缺陷，随后由服主授权修复，本目录为修复后重跑的全绿记录：
+
+1. `POST /toss` 成功路径 → HTTP 500 `ERR_ASSERTION: Invalid itemType`。根因：`session.toss` 把 `item.id` 传给 mineflayer 的 `bot.toss`，而它要求数值 itemType（registry id，即 `Item.type`）。**修复**：改用 `item.type ?? item.id`；新增单测让 mock 的 `id` 与 `type` 不同，确保抓到错传。
+2. `POST /eat` 饱食度满 → HTTP 500 `Food is full`。根因：`bot.consume()` 在 food===20 时抛无 code 的错误，未被映射为 4xx。**修复**：`session.eat` 前置校验（复用 mineflayer 的 ALWAYS_CONSUMABLES 规则），抛 `food_full`，server 映射为 400；单测覆盖满腹金苹果仍可吃。
+3. `POST /flee` 有危险块 → sidecar 崩溃。栈：`prismarine-world/src/worldsync.js:102 pos.floored is not a function`，`session.js` 危险监测把普通 `{x,y,z}` 传给需要 `Vec3` 的 `bot.blockAt`。**修复**：传 `new Vec3(...)`；单测断言 blockAt 参数有 `floored` 方法。
+
+> 26.3 测试服无法可靠降低饥饿（`foodLevel` 与 `food` 组件写法均无效），故冒烟用满腹态验证 `/eat` 的 400 正确行为；成功进食路径（food 14→18）由 `test/l1-routes.test.js` 单测覆盖。用例前置还修正了 `/flee` 无威胁用例的干净石台准备，避免世界固有危险块干扰。
 
 ## 耗时对比
 

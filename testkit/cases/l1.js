@@ -128,13 +128,16 @@ function cases() {
 
   // ---------------------------------------------------------------- POST /eat
   add({
-    route: 'POST /eat', case: 'eat_bread', method: 'POST', path: '/eat',
+    route: 'POST /eat', case: 'eat_food_full', method: 'POST', path: '/eat',
     body: { item: 'bread' },
-    input: '饥饿调至 14; give bread 1 → POST /eat bread',
-    prepare: [`data merge entity ${cfg.PLAYER} {foodLevel:14}`, `clear ${cfg.PLAYER}`, give('bread', 1)],
+    // 26.3 无法可靠降低饥饿（foodLevel/food 组件均无效），故在满腹态验证修复后的正确行为：
+    // 饱食度满时对普通食物返回 400 food_full，而非旧的 500 "Food is full"。
+    // 成功进食（food 14→18）由 node 单测 l1-routes.test.js 覆盖。
+    input: '满腹（food=20）; give bread 1 → POST /eat bread（400 food_full，非 500）',
+    prepare: [`clear ${cfg.PLAYER}`, give('bread', 1)],
     expect: (res) => verdict(
-      res.status === 200 && res.json && res.json.ate && res.json.ate.name === 'bread',
-      `ate=${JSON.stringify(res.json && res.json.ate)}，food ${res.json && res.json.food_before}→${res.json && res.json.food_after}`
+      res.status === 400 && res.json && res.json.error === 'food_full',
+      `400 food_full=${res.status === 400 && res.json && res.json.error === 'food_full'}；detail=${JSON.stringify(res.json && res.json.detail)}`
     ),
   });
   add({
@@ -207,7 +210,13 @@ function cases() {
   add({
     route: 'POST /flee', case: 'flee_no_threat', method: 'POST', path: '/flee',
     body: { timeout_ms: 3000 },
-    input: '周围无危险方块 → POST /flee',
+    input: 'tp 到干净石台（周边 6 格无危险块）→ POST /flee（无威胁）',
+    // 前置隔离：起点下方有世界固有危险块，findBlocks(maxDistance 6) 会命中。
+    // 造一个纯石头平台并把玩家放上去，保证 6 格内无危险块。
+    prepare: [
+      'fill -8 120 1 3 122 10 stone replace',
+      `tp ${cfg.PLAYER} -2 122 5`,
+    ],
     expect: (res) => verdict(
       res.status === 200 && res.json && res.json.fled === false && res.json.reason === 'no_threat',
       `fled=false, reason=${res.json && res.json.reason}`
