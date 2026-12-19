@@ -1,0 +1,53 @@
+{
+  "started_at": "2026-12-19T13:56:37.295Z",
+  "finished_at": "2026-12-19T13:56:43.592Z",
+  "total_duration_ms": 6297,
+  "rounds": 1,
+  "full_wait": false,
+  "rows": 24,
+  "passed": 21,
+  "failed": 3,
+  "blocked": 0,
+  "unverified": 0,
+  "by_route": {
+    "GET /inventory": {
+      "passed": 3,
+      "total": 3
+    },
+    "POST /equip": {
+      "passed": 4,
+      "total": 4
+    },
+    "POST /toss": {
+      "passed": 2,
+      "total": 3
+    },
+    "POST /eat": {
+      "passed": 1,
+      "total": 2
+    },
+    "POST /interact": {
+      "passed": 4,
+      "total": 4
+    },
+    "POST /follow": {
+      "passed": 3,
+      "total": 3
+    },
+    "POST /flee": {
+      "passed": 2,
+      "total": 3
+    },
+    "POST /move": {
+      "passed": 1,
+      "total": 1
+    },
+    "GET /status": {
+      "passed": 1,
+      "total": 1
+    }
+  },
+  "mode": "smoke",
+  "follower_online": true,
+  "wall_clock_ms": 28888
+}
