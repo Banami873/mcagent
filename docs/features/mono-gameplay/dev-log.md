@@ -271,3 +271,13 @@
   - `astrbot_plugin_private_companion` 7.6.3（AGPL-3.0-only）：已安装但不在 `plugin_set`（未启用）；`companion_v2/conversation/participation.py` 负责群旁听与原人格接话决策，不做平台 I/O。AGPL 代码未获许可处理决定前不复制；启用需独立隔离配置。
   - `astrbot_plugin_livingmemory` 2.18.1：已启用。`on_llm_request()` 对每个 LLM 请求按会话（`unified_msg_origin`）做召回与注入；`core/external_api.py` 是默认关闭的 HTTP 外部记忆 API（供 agent 终端使用），不是群聊召回入口。其召回按会话/平台作用域隔离，没有本插件 `consent` 的事项级受众过滤；MC 公屏转发若进入同一 LLM 会话，存在私密召回进入公开受众的风险。按架构 fail-closed：未证明受众过滤前，不把 MC 公屏内容送入带私人召回的模型输入；相关验收不得记为通过。`conversation.py` 仍未实现。
   - 结论：本项交付为核对记录，不改运行配置、不启用上述未启用插件、不复制 AGPL 代码；后续若要接入需服主批准隔离配置。
+
+## Phase 2 首步续测（2026-12-19 16:13–16:20，MCC 重启与插件重载后）
+
+- 环境恢复：MCC 于 16:10:37 重启（新 PID），桥接 `127.0.0.1:8765` 恢复 200；AstrBot 16:11:19 重载 mcagent 插件（回滚后的代码，无 `mc_character_*` 工具），16:11:23 连上测试服链路 `mc-isolated-test`。测试服 `Mono_official` Playing、health 20 / food 20，位置 `(-48.49, 72, 21.59)`。
+- **发言 3/3 通过**：第 2、3 条 `[phase2] Mono_official chat check 2/3` 经 `/chat` 发出，`/chatlog` 为 `kind=Chat, sender=Mono_official`，测试服日志 `[Not Secure] <Mono_official> ...`。三条均在 15:53–16:14 记录；真人目视确认待服主。
+- **登录/重连 3/3 通过**：每次 `POST /disconnect`（state=Disconnected）后 `POST /connect {"server":"127.0.0.1:25575"}`，3 次均在 0.4–0.6 秒内进入 Playing（health 20）；服务端日志 3 次 `logged in`/`joined the game`，无重复角色。
+- **主动退出 60 秒不重连通过**：16:14:51 `/disconnect` 后持续轮询 `connected=false, client_status=Disconnected, self=null`，至 16:16:39 首次 `/connect` 前（约 108 秒）无自动重连，服务端日志无 `joined`。
+- **移动（重连后复测）**：`/nav (-49,73,26,range=2)` 1.14s 成功，位置 `(-48.5, 72, 25.13)`；此前 3 次成功记录（15:53–15:54）仍有效。`/nav` 到 `(-49,73,10)` 在重启后复测仍 13.56s 失败 `Navigation failed after exhausting replans.`（未位移；同段往返此前成功过，原因未定，记失败样例）。
+- **快捷栏槽位**：`/slot` 依次 4→0→8→0 均 200，`/inventory` 的 `held_slot` 同步变化；背包为空（前 9 槽位与其余槽位均 null），无法验证物品移动/整理——桥接无对应路由。
+- **本项结论**：可测项中登录、发言、移动、重连、主动退出、`/slot` 通过；停止无接口（按 AGENT 记不支持，未改桥接）；真实视觉无截屏路由阻塞；游泳未验证（无水域场景，不用管理命令搭场景）；装备不可用（无穿戴/整理路由）；受限 MCP 未接入未验证。Phase 2 首步仍**不通过**（停止、视觉、游泳、MCP 缺证据），不进入完整 L1 实机。
