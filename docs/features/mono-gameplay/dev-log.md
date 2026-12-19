@@ -221,3 +221,13 @@
 - **运行配置**（本机，不入仓库）：`features.embodiment=true`、`player_client.base_url="http://127.0.0.1:8765"`（备份 `astrbot_plugin_mcagent_config.json.before-embodiment.bak`）；`link` 仍指向隔离测试服 `127.0.0.1:18765`（正式服原值仍在 `.prod-link.bak`）。已用 `load_config` 本地校验通过。AstrBot 与测试服目前均未在运行（服主此前停掉后台任务）。
 - **测试**：Python **153 passed**（新增 20：`test_player_client.py` 6、`test_character.py` 12、`test_context.py` +1、`test_tasks.py` +1）。
 - **待实机验证**（需启动隔离测试服 + MCC 连回 `127.0.0.1:25575` + 启动/重载 AstrBot）：① 报告状态/背包；② 公屏说话玩家可见；③ “过来” 走到发话者附近并回执；④ “跟着我”跟随 32 格、叫停与超时；⑤ 当前测试服地形破碎有 `No path` 记录的已知风险。真实视觉、游泳、停止寻路仍按已知缺口记录。
+
+## 修复：角色死亡不会复活（2026-12-19 15:40，实机反馈）
+
+- 现象：测试服中 `Mono_official` 死亡后停在原地不复活，桥接 `/status` 长期为 `health:0`、`client_status:Playing`。原因：MCC 不会自动重生，而插件客户端白名单只有 status/inventory/chat/nav，没有复活接口；角色服务也不识别死亡。桥接本身已有 `POST /respawn`（`RespawnAsync`）。
+- 当场处理：经桥接 `POST http://127.0.0.1:8765/respawn` 让角色复活（`health 20 / food 20`，位置重生点 `(-52.5, 78, 0.5)`）。
+- 代码（astrbot-plugin `a57e4d4`，Python 157 passed，已同步 AstrBot 插件目录）：
+  - `player_client.py` 白名单新增 `respawn()` → `POST /respawn`；只用于死亡复活，仍不暴露 `/command`、`/host`。
+  - `character.py`：`is_dead()` 以 `self.health <= 0` 判定；`format_character_status` 对死亡追加“已死亡、不会自动复活、请调用 mc_character_respawn”；`go/follow` 在角色死亡时拒绝并提示先复活；跟随途中角色死亡则任务 `failed` 并通知；新增技能 `character.respawn@1`。
+  - `main.py` 新增工具 `mc_character_respawn`；`context.py` 注入“死亡后先调用 mc_character_respawn”的事实。
+- 待生效：AstrBot 尚未启动，启动后即加载新工具。
