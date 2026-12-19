@@ -219,5 +219,5 @@
   - `mcagent/tasks.py` 新增 `TaskManager.fail()`（pending/running/paused → failed；`unknown_result` 不能直接 fail）。
 - **插件接入与会话上下文**：`main.py` 在 `features.embodiment` 且状态库可用时初始化 `CharacterService`（`lookup_player` 走模组 `player.get`，`notify` 走 `_notify_origin`）；新增 LLM 工具 `mc_character_status`、`mc_character_inventory`、`mc_character_say`、`mc_character_go`、`mc_character_follow`、`mc_character_stop`（LLM 适配器上已识别用户可用，受 `features.tools` + `features.embodiment` 检查）；`context.py` 在启用时注入角色事实：可用工具、移动为后台任务并会通知、一次一个任务、叫停对在途寻路的限制。
 - **运行配置**（本机，不入仓库）：`features.embodiment=true`、`player_client.base_url="http://127.0.0.1:8765"`（备份 `astrbot_plugin_mcagent_config.json.before-embodiment.bak`）；`link` 仍指向隔离测试服 `127.0.0.1:18765`（正式服原值仍在 `.prod-link.bak`）。已用 `load_config` 本地校验通过。AstrBot 与测试服目前均未在运行（服主此前停掉后台任务）。
-- **测试**：Python **153 passed**（新增 27：`test_player_client.py` 6、`test_character.py` 13、`test_context.py` 1 计 5 项、`test_tasks.py` 1）。
+- **测试**：Python **153 passed**（新增 20：`test_player_client.py` 6、`test_character.py` 12、`test_context.py` +1、`test_tasks.py` +1）。
 - **待实机验证**（需启动隔离测试服 + MCC 连回 `127.0.0.1:25575` + 启动/重载 AstrBot）：① 报告状态/背包；② 公屏说话玩家可见；③ “过来” 走到发话者附近并回执；④ “跟着我”跟随 32 格、叫停与超时；⑤ 当前测试服地形破碎有 `No path` 记录的已知风险。真实视觉、游泳、停止寻路仍按已知缺口记录。
