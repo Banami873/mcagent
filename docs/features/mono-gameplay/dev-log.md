@@ -149,3 +149,19 @@
   - 5 次错误后正确口令被锁定（提示重进服）；重进服后正确口令成功；玩家在游戏内执行 `/mcagent ownerpass ...` → 未知命令（权限要求拒绝）。
   - 审计与服务端日志中检索口令明文（含错误口令）均 0 处。
 - 未验证/正式部署：正式服尚未启用；需服主在正式服控制台执行 `/mcagent ownerpass <口令>`（写入正式服配置并自动启用），之后 `Banami873` 进服输入 `/mc login <口令>` 才恢复本插件服主权限。正式服尚未实测真人 `Banami873`。
+
+## 运行配置启用服主审批（2026-12-19 13:57，服主确认）
+
+- 服主确认：审批用独立 QQ 实例 `default_1905738266`；服主在该实例下 openid `D1F627AA8D813252323805CEF460965D`；策略为“普通命令 LLM 自决，危险命令（含和平难度等会让机器损坏的）问服主”。
+- 运行配置 `E:/Githubs/AstrBot/data/config/astrbot_plugin_mcagent_config.json`（本机配置，不入仓库）：
+  - `owner_name = "Banami873"`；
+  - `adapters.ops = ["default_1905738266"]`（与 `llm=["default"]` 不重叠）；`admins` 中 Banami873 新增身份 `default_1905738266 / D1F627AA8D813252323805CEF460965D`（原有两条 `default` 身份保留）；
+  - `small_ai.provider_id = "SenceNova/sensenova-6.8-flash-lite"`、`model = sensenova-6.8-flash-lite`：T1 灰区（`give`、`weather rain/thunder`）由小 AI 审查自决，不可用时按 `ai_unavailable_action=need_approval` 转服主审批。
+  - 命令分级未改：T0/T1 白名单直接放行；T1 灰区小 AI；T2（含 `difficulty`、`gamerule`、`tp`、`gamemode`、`op`、`kick` 等）一律转服主审批；T3 拒绝。`/difficulty peaceful` 属 T2，走服主审批。
+- 本地加载校验通过：`IdentityService.ops_identity("Banami873") -> ('default_1905738266','D1F627AA...')`；`resolve('default_1905738266','D1F627AA...') -> admin Banami873`。
+- AstrBot 13:57 重启，13:57:53 连上正式链路（`k1-minekuai`，capabilities 含 `command.exec@1`）；日志确认 `ops=['default_1905738266']`、管理员 3 条身份、链路正常。
+- 顺手修：`main.py` 插件 `__init__` 时检查小 AI 提供商是否存在会因加载时序误报（provider manager 随后才加载），改为 info 提示、运行时再解析（astrbot-plugin 提交 `7c6bf3e`，已同步 AstrBot 插件目录，运行进程尚未重启；Python 121 passed）。
+- 已知副作用/待办：
+  - `bridge.ops_group_id` 为空，审批 QQ 实例（`default_1905738266`）上的群消息会被当作 MC 桥接群；该实例仅作审批用则无影响。
+  - `IdentityService.resolve_qq_key`：MC 端 `/mc bind <QQ>` 在 `adapters.ops` 只有一个时默认落到 `ops[0]`（现为审批 QQ 实例），而普通玩家在 `default` 实例发言的 key 是 `(default, uid)`，两边不一致；玩家绑定环节需改为优先复用已有 mapping key / llm 适配器。
+  - 未实测：QQ 私聊验证码送达与回复、`/difficulty peaceful` 端到端审批、小 AI 实际调用（待服主在 QQ/游戏中触发）。
