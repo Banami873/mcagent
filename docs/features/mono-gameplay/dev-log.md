@@ -184,3 +184,14 @@
 - 改动（仅运行配置 `E:/Githubs/AstrBot/data/config/astrbot_plugin_mcagent_config.json`，不改代码）：`link` 由 `k1.minekuai.com:20466` 改为 `127.0.0.1:18765 /mcagent`、`token=isolated-test-token`；原正式服配置备份在同目录 `astrbot_plugin_mcagent_config.json.prod-link.bak`。
 - 本地 `load_config` 校验通过（client / 127.0.0.1 / 18765 / /mcagent，token 匹配，owner_name/adapters 不变）。由服主在 AstrBot 侧重载插件生效；生效后 `mc_status` 应返回 `node_id=mc-isolated-test`。
 - 已知：单链路一次只连一边；测试完恢复正式服配置（备份文件或改回 host/port/token）并重载。
+
+## 会话上下文与自我角色标注（2026-12-19 14:35，服主反馈）
+
+- 现象 1（14:27，切到测试服后）：mono 调 `mc_status`/`mc_players_list` 后说看到了“叫 Mono_official 的假人”，没意识到那是自己在 MC 的角色。根因：工具返回原始 dict，`is_bot=true` 且文档写“含是否为假人”；`is_bot` 实际来自模组 `identity.mono_players`，是 mono 自己的化身。
+- 现象 2（14:29–14:30，QQ 私聊 `default_1905738266`）：Banami 让 mono `/gamemode creative Banami873`，工具返回“验证码已发送到管理员 QQ 私聊…请告知用户等待管理员确认”；mono 在**同一个私聊**里回复“验证码已经发到管理员QQ私聊了…你就是管理员的话自己看下私聊…等别人手快”；Banami 在本私聊回 `S76F-JMFS` 后执行成功。根因：AstrBot 不向 LLM 注入会话类型（私聊/群聊）和对方身份，mcagent 的审批提示也没说明验证码就在当前会话；ops 过滤消费验证码消息，LLM 看不到这条系统消息。
+- 改动（astrbot-plugin，提交 `4e2f580` + `0d7eec5`，已同步 AstrBot 插件目录，待服主重载插件生效；Python 133 passed）：
+  - `queries.py` 新增 `format_status_for_llm` / `format_players_for_llm` / `format_player_for_llm`：明确标注 `is_bot=true` 或在 `bots` 列表中的玩家是“你自己在游戏中的角色（mono 的化身），不是假人，也不是其他玩家”；`mc_status`/`mc_players_list`/`mc_player_get` 改用可读格式并更新工具描述；`/mcagent players` 的“假人”标签改为“你的角色”。
+  - 新增 `mcagent/context.py` + `@filter.on_llm_request()`：对 llm 适配器上的每次 LLM 请求在 system prompt 追加“MC Agent 运行环境”——当前 QQ 会话是私聊（只有你和对方）还是群聊、对方是谁/服主是谁、审批验证码是否就在当前私聊（私聊且对方是服主时：验证码会以【MC Agent 审批】系统消息直接发在本对话，直接让对方在本对话回复，不要说“已发到管理员QQ私聊/等管理员”）、以及 MC 中 `is_bot=true` 的角色就是自己。
+  - `mc_command_exec` 需要审批时按当前会话给措辞：同一私聊（adapter 与审批目标一致且当前说话人=服主）则明确“验证码已作为系统消息发到当前这个私聊对话”；否则“已私聊发给服主（不在当前会话中）”。
+  - 新增 `tests/test_context.py` 4 项。
+- 待服主重载插件后实测：私聊里让 mono 触发 T2 审批，看它是否改口为“就在本对话回验证码”；再看 `mc_players_list` 是否把 Mono_official 认作自己。若仍倾向把审批与聊天彻底拆到两个 QQ，需要另行配置独立审批号/改用 MC 内 `/mc approve`。
