@@ -351,3 +351,24 @@
   - 结束时位置 `(-48.5,72,21.64)`、`Playing`、health 20、on_ground=true。
 - **停止（未通过，阻塞）**：当前桥接仍无取消寻路入口，实测 `POST /stop`、`POST /nav/cancel`、`POST /move/stop` 均 404 `unknown path`。只读核对 `RemoteBridge.cs`：`/nav` 调用 `Movement.NavigateAsync(goal, token)`，`token` 是插件生命周期 `_lifecycleCts.Token`，没有请求级取消源，路由表中也无停止动作；README 的 HTTP API 同样未列停止。此前 15:55 在途实测已证明 MCC `/move off` 是关闭 Terrain/Movements 特性、不会中止在途导航。按 `AGENT.md`“停止寻路不改桥接，记不支持”的约定，本次未修改桥接、未发 `/host`。**U06 首步“停止”该项仍为未通过，阶段 2 首步整体不能判通过。**
 - **结论**：登录/重连（3/3）、真实玩家发言（3/3）、移动（4 次有位移）通过；停止仍受限于桥接无取消接口；真实视觉无图像源、装备/游泳/受限 MCP 仍未验证。待服主决定是否放开“不改桥接”约定以补最小取消路由，否则阶段 2 首步按“停止不支持”止步。
+
+## 架构收口：唯一服主审批与旧管理员命令路径清理（2026-12-19 17:40）
+
+验收号：M01–M03、G11（审批模型与入口信任边界）；关联清理 G02c/G02d 绑定旧入口。本轮按服主选择“两块同一轮做”，只做代码与单测，未做实机验收。插件提交 `fe5315f`（审批模型与统一编排）、`6c72a84`（入口校验与旧路径清理）；模组无改动（Java 测试为 Gradle up-to-date 缓存结果，仍 55 项）；根仓库以本记录提交为准。
+
+- **问题确认**：`main.py` 三个入口（LLM 工具、MC 直输 `admin.request`、QQ 验证码）各自做建申请/投递/取消/执行；`pipeline.py` 在 `owner_name` 留空时退回“管理员自己发起、自己审批”；`_handle_admin_request` 凭事件里的 `actor` 直接构造 `role=admin`；`/mcagent map` 绕过 G02c/G02d 绑定链且不刷新隐私版本；`ApprovalManager` 同时维护内存字典与 SQLite 两套状态；`ConsentStore._version_row` 以身份映射兜底绑定版本；群内 ops 流量在未配置 `bridge.ops_group_id` 时仍可执行管理/绑定/桥接。
+- **审批模型收口**：
+  - `mcagent/pipeline.py`：删除 `owner_name` 回退自批；未配置唯一审批人或审批人不在 `admins` 中时，所有需审批命令（T1 转审批、T2）一律 `deny`（fail-closed）；`requester` 始终记录发起人，新增 `proxy` 参数记录代办者（如 `mono`），`admin_name`/`approver` 只表示服主审批人。
+  - `mcagent/config.py`：`owner_name` 非空时必须等于 `admins[].name` 之一，否则 `ConfigError`；`_conf_schema.json` 提示同步删除“留空保留旧行为”。`owner_name` 留空本身仍允许加载（避免阻断旧查询），但审批请求运行时 fail-closed。
+  - `mcagent/approval.py` + `mcagent/state.py`：SQLite 为审批状态真源（含 attempts 持久化，新迁移 v6 `ALTER TABLE approval ADD COLUMN attempts`）；`pending_for_admin` 与 `decide_mc` 在状态库存在时查库/重建 Pending，重启后旧待批返回 `invalidated` 而不再含糊归为已处理；无 `StateStore` 仅作单测内存替身，`main.py` 在审批开启但状态库初始化失败时关闭审批能力。
+  - `mcagent/approval_flow.py`（新）：统一 `request`（调策略引擎→投递双通道→失败取消并审计→记录来源会话）、`decide_qq` / `decide_mc`（进入同一审批记录并在获批后执行）、`execute_approved`（审计 consumed→原子 claim→固定幂等键→执行→记录结果→只通知原会话）。`main.py` 三处入口只负责输入转换与结果文案，旧 `_execute_approved` 删除。
+- **旧管理员命令路径与信任边界**：
+  - `mcagent/identity.py`：新增 `admin_for_mc_actor` / `canonical_admin_name` / `is_owner`（只按配置 `admins[].mc_name` 或 `name` 匹配，大小写不敏感，未知名字不提升）。
+  - `main.py`：`admin.request` 的 actor 必须解析到已配置管理员，否则写 `admin.request.denied` 并丢弃；`approval.reply` 先规范化并只允许服主本人进状态机；`/mcagent` 只保留只读 `status` / `players` 诊断，删除 `/mcagent map` 与 `/mcagent pending`；群内 ops 流量必须先命中 `bridge.ops_group_id`（未配置指定群时群内绑定、桥接、管理指令全部不消费）；审批入口改为调用 `ApprovalFlow`。
+  - `mcagent/privacy.py`：`_version_row` 不再以身份映射兜底，绑定版本只归 `binding_version` 表所有。
+- **测试与预期变化**：`astrbot-plugin` `pytest -p no:cacheprovider` **197 passed**（原 186 + 11：新增 `test_approval_flow.py` 4、`test_pipeline` +1、`test_approval_recovery` +2、`test_identity` +1、`test_config` +1、`test_state` +1，另 1 项为旧用例改写）；`py_compile` 通过。**有意改写的旧预期**：原 `test_t2_denied_when_admin_has_no_ops_identity`（验证旧自批回退下无 ops 身份即拒绝）改为 `test_t2_denied_when_owner_not_configured`（验证 `owner_name` 留空时 fail-closed）；“服主无 QQ 身份仍生成仅 MC 通道待批”的覆盖仍由既有 `test_owner_without_qq_identity_still_creates_pending_for_mc_channel` 保留。新增覆盖：自批禁用、requester/proxy/approver 分离、仅服主 QQ 验证码/MC 审批生效、投递失败取消且不执行、同申请不二次执行、attempts 落库、重启后待批 `invalidated`、v5→v6 迁移、MC actor 仅认配置管理员。
+- **未验证 / 待办**：
+  - 运行中的 AstrBot 未重载；重载后若运行配置 `owner_name` 为空或不在 `admins`，所有 T2/转审批命令会按 fail-closed 拒绝，需先确认配置；首次启动会把 `mono-a.sqlite3` 迁到 v6（新增 `attempts` 列），旧待批会在启动时作废。`bridge.ops_group_id` 仍为空，群内消息全部不消费（符合暂不接群）。
+  - 这一轮只收口审批与旧管理员入口；`main.py` 的 `on_llm_request` 召回策略、`identity.resolve/map_user` 旧兼容接口、`small_ai` 的 T1 模型分支、身份映射（JSON overlay）与 SQLite 的分工仍待后续切片，未冒充全部完成。
+  - 实机审批（QQ 验证码、MC `/mc approve|reject`、真人直输并发各 10 轮、断线不重发）与 G11 未跑；不改桥接、不接群的约定不变。
+- **回退**：插件回退 `6c72a84`、`fe5315f`（`git revert`）。注意 v6 数据库不能被旧代码（v5）打开（会报 `unsupported state schema version 6`）：回退前备份并恢复/移除 `mono-a.sqlite3`，或仅删测试库重建；`mapping_overlay.json` 无改动。
