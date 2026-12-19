@@ -165,3 +165,15 @@
   - `bridge.ops_group_id` 为空，审批 QQ 实例（`default_1905738266`）上的群消息会被当作 MC 桥接群；该实例仅作审批用则无影响。
   - `IdentityService.resolve_qq_key`：MC 端 `/mc bind <QQ>` 在 `adapters.ops` 只有一个时默认落到 `ops[0]`（现为审批 QQ 实例），而普通玩家在 `default` 实例发言的 key 是 `(default, uid)`，两边不一致；玩家绑定环节需改为优先复用已有 mapping key / llm 适配器。
   - 未实测：QQ 私聊验证码送达与回复、`/difficulty peaceful` 端到端审批、小 AI 实际调用（待服主在 QQ/游戏中触发）。
+
+## 修复：ops 适配器不再吞掉 mono 聊天（2026-12-19 14:19，服主反馈）
+
+- 现象：把 mono 聊天的 QQ 实例 `default_1905738266` 配进 `adapters.ops` 后，14:02–14:08 服主发给 mono 的消息全部没有回复。
+- 根因：`main.py` 的 `on_ops_traffic` 在 `finally` 里对 ops 适配器的**所有**消息无条件 `event.stop_event()`，且 `on_ops_traffic` 对非管理员私聊、非 `#mc` 群消息都不产出回复 → 消息被吞。另 `TrafficRouter` 禁止 `llm` 与 `ops` 重叠，导致同一实例无法既当 mono 聊天又接收审批；`_authorize_tool` 要求 `classify == "llm"`，重叠后工具也会被拒。
+- 修复（astrbot-plugin 提交 `7052922`，已同步 AstrBot 插件目录）：
+  - 新增 `ingress.py` 路由函数：`ops_private_route`（仅“管理员命令 / 验证码形状文本”消费，其余 `pass`）、`ops_group_route`（仅“管理员命令 / `/mc bind` / 有效 `#mc <正文>` 触发”消费，其余 `pass`）、`is_admin_command`、`has_bridge_trigger`。`on_ops_traffic` 只在确实消费时 `stop_event()`，`pass` 的消息继续走 AstrBot 普通 LLM 聊天管道（恢复 mono 在 `default_1905738266` 上的聊天与 mcagent LLM 工具）。
+  - 审批回复仅在文本 `normalize_code` 后长度等于 `approval.code_length` 且字符全在 CROCKFORD 字母表时触发（`ABCD-2345`、`abcd 2345` 均可）；普通聊天不再被当成错误验证码，也不影响挂起的审批。审批私聊文案同步更新（“超时作废；其他文字会当作普通聊天”）。
+  - 取消 `llm` 与 `ops` 不得重叠的配置校验；`TrafficRouter` 新增 `is_llm` / `is_ops`（`classify` 仍 ops 优先）；`_authorize_tool` 与 `on_mcagent_command` 改用 `is_llm`。
+  - 测试：`test_config.py` 重叠用例改为允许；新增 `tests/test_ingress.py` 5 项；Python **126 passed**。
+- 运行配置：`adapters.llm = ["default", "default_1905738266"]`、`adapters.ops = ["default_1905738266"]`。AstrBot 14:19 重启，日志确认新配置与 3 条管理身份，14:19:15 连上 `k1-minekuai` 链路。
+- 待实测：QQ 私聊 mono 恢复回复、mono 调 `mc_status` 等工具、危险命令审批（验证码私聊与回复）、小 AI 审查。
