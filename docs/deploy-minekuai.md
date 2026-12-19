@@ -1,0 +1,120 @@
+# 部署到 k1.minekuai.com:20466（模组在 Minekuai，插件在云服务器）
+
+`k1.minekuai.com:20466` 是**玩家进入 Minecraft 的地址**，不是插件的 WebSocket 地址。
+链路方向是模组主动向外拨号：`Minekuai 上的 Fabric 模组 ──wss://──► 云服务器上的 AstrBot 插件`，
+所以 Minekuai 侧**不需要开放任何入站端口**，20466 保持给 MC 玩家即可。
+
+```
+QQ ──► 云服务器：AstrBot + astrbot_plugin_mcagent（WS 服务端）
+                 ▲
+                 │ wss://bot.example.com/mcagent（模组主动拨出）
+                 │
+        k1.minekuai.com:20466：Fabric 26.3 + fabric-api + mcagent-0.1.0.jar
+```
+
+## 0. 前提
+
+- Minekuai 面板需支持 **Fabric 26.3 + Java 25**（至少能放自定义模组与 `fabric-api 0.169.0+26.3`）。
+- 云服务器（或任何公网可达机器）上跑着 AstrBot ≥ 4.30 + 本插件；如果 AstrBot 目前只在家里电脑上，
+  需要先迁到云服务器，或用 frp 等隧道把插件的 WS 暴露成公网 `wss://`。
+- 一个解析到云服务器的域名（推荐，Let's Encrypt 证书用）。
+
+## 1. 云服务器（插件侧）
+
+把 `E:\mcagent\astrbot-plugin` 整个目录放到 AstrBot 的 `data/plugins/astrbot_plugin_mcagent`，重启 AstrBot。
+
+生成共享 token（≥ 32 字符）：
+
+```sh
+python -c "import secrets;print(secrets.token_hex(32))"
+```
+
+### 方案 A（推荐）：Caddy 反向代理，插件只绑回环
+
+插件 WebUI 配置：
+
+| 键 | 值 |
+|---|---|
+| `link.host` | `127.0.0.1` |
+| `link.port` | `18765` |
+| `link.path` | `/mcagent` |
+| `link.token` | 上面生成的 64 位 hex |
+| `link.tls.enabled` | `false` |
+| `security.allowed_ips` | 先留空；稳定后可填 Minekuai 出口 IP |
+| `security.unsafe_allow_plaintext_remote` | `false` |
+| `adapters.llm` / `adapters.ops` | 按云服务器上 AstrBot 的实例 ID 填（如 `default` / `QQ_NapCat`） |
+
+Caddyfile：
+
+```caddyfile
+bot.example.com {
+    @mcagent path /mcagent
+    handle @mcagent {
+        reverse_proxy 127.0.0.1:18765
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
+安全组只放行 **443**。模组连 `wss://bot.example.com/mcagent`。
+
+### 方案 B：插件原生 TLS，不用反代
+
+| 键 | 值 |
+|---|---|
+| `link.host` | `0.0.0.0` |
+| `link.port` | `18765`（或 `443`） |
+| `link.tls.enabled` | `true` |
+| `link.tls.cert_file` | 证书链 PEM 路径（如 `/etc/letsencrypt/live/bot.example.com/fullchain.pem`） |
+| `link.tls.key_file` | 私钥 PEM 路径（如 `.../privkey.pem`） |
+
+安全组只放行对应端口；`security.allowed_ips` 可填 Minekuai 出口 IP。模组连 `wss://bot.example.com:18765/mcagent`。
+
+自签证书也能用：把 CA 证书 PEM 放到 Minekuai 服务器的 `config/` 下，模组填 `link.ca_cert_path`；
+`insecure_skip_verify + unsafe_allow_insecure_tls` 只建议临时调试。
+
+## 2. Minekuai 服务器（模组侧，`k1.minekuai.com:20466`）
+
+1. 面板里选 Fabric 26.3、Java 25；把以下两个 jar 放进 `mods/`：
+   - `fabric-api-0.169.0+26.3.jar`
+   - `mcagent-0.1.0.jar`（`E:\mcagent\fabric-mod\build\libs\mcagent-0.1.0.jar`）
+2. 首次启动会生成 `config/mcagent.json`（此时会因缺 token 拒绝启动，这是预期），用文件管理器编辑：
+
+```json
+{
+  "link": {
+    "url": "wss://bot.example.com/mcagent",
+    "token": "把云服务器上同一个 64 位 token 填这里",
+    "token_env": "MCAGENT_TOKEN",
+    "connect_timeout_seconds": 10,
+    "heartbeat_seconds": 10,
+    "max_frame_bytes": 262144,
+    "reconnect_max_seconds": 30,
+    "ca_cert_path": "",
+    "insecure_skip_verify": false,
+    "unsafe_allow_insecure_tls": false
+  },
+  "node": {
+    "node_id": "k1-minekuai",
+    "server_name": "k1.minekuai.com:20466"
+  },
+  "guard": {
+    "command_table_path": "config/mcagent/command-policy.json",
+    "default_deny": true,
+    "unsafe_allow_tiers": []
+  }
+}
+```
+
+其余分组（`limits`、`features`、`audit`）保持默认即可；`config/mcagent/command-policy.json`
+会在首次启动时从 jar 释放。重启服务器，日志出现 `[mcagent] 初始化完成` 后会自动重连。
+
+## 3. 验证
+
+- 模组 `logs/mcagent-audit.jsonl` 出现 `link.connected`。
+- AstrBot 里 `/mcagent status` 显示该节点在线、能力协商正常。
+- 连不上时依次查：域名解析/证书、云安全组、token 是否一致、`allowed_ips` 是否误拦、
+  Minekuai 主机是否允许出站 443/18765。
+- 注意：**不要把 `link.url` 写成 `wss://k1.minekuai.com:20466/mcagent`**，20466 是 MC 协议端口，不是本插件的 WS 端口。
