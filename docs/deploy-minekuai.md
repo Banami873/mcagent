@@ -1,169 +1,86 @@
-# 部署到 k1.minekuai.com:20466（模组在 Minekuai，插件在云服务器）
+# 部署到 k1.minekuai.com:20466（模组监听、AstrBot 插件连入）
 
 `k1.minekuai.com:20466` 是**玩家进入 Minecraft 的地址**，不是插件的 WebSocket 地址。
-链路方向是模组主动向外拨号：`Minekuai 上的 Fabric 模组 ──wss://──► 云服务器上的 AstrBot 插件`，
-所以 Minekuai 侧**不需要开放任何入站端口**，20466 保持给 MC 玩家即可。
+
+链路方向与 `astrbot_plugin_minecraft_adapter` 一致：**模组在面板服监听 WS，插件（本地 Windows 或云服务器上的 AstrBot）主动拨入**。
 
 ```
-QQ ──► 云服务器：AstrBot + astrbot_plugin_mcagent（WS 服务端）
-                 ▲
-                 │ wss://bot.example.com/mcagent（模组主动拨出）
-                 │
-        k1.minekuai.com:20466：Fabric 26.3 + fabric-api + mcagent-0.1.0.jar
+本地 Windows / 云服务器：AstrBot + astrbot_plugin_mcagent（link.mode=client，WS 客户端）
+      │  ws(s)://k1.minekuai.com:<面板分配的第二个端口>/mcagent（Bearer token）
+      ▼
+k1.minekuai.com:20466：Fabric 26.3 + fabric-api + mcagent-0.1.0.jar（link.mode=server，WS 服务端监听）
 ```
 
-## 0. 前提
+好处：AstrBot 不需要公网 IP、不需要域名、不需要 Cloudflare Tunnel / frp，只要能**出站**连到面板服分配的端口即可。
+代价：面板服必须**多分配一个 TCP 端口**给模组监听（下文记为 `P`），且这个端口会暴露在公网上（靠 token + TLS 保护）。
 
-- Minekuai 面板服**不需要安装任何额外软件**：只需在 `mods/` 放 `mcagent-0.1.0.jar` 与
-  `fabric-api-0.169.0+26.3.jar`，并用面板文件管理器改 `config/mcagent.json`。
-  Caddy（方案 A）或证书（方案 B）都装在**跑 AstrBot 的那台云服务器**上，不是面板服。
-- 面板服需支持 **Fabric 26.3 + Java 25**；如果面板版本列表里没有 26.3，模组无法加载。
-- 云服务器（或任何公网可达机器）上跑着 AstrBot ≥ 4.30 + 本插件；如果 AstrBot 目前只在家里电脑上，
-  需要先迁到云服务器，或用 frp 等隧道把插件的 WS 暴露成公网 `wss://`。
-- 一个解析到云服务器的域名（推荐，Let's Encrypt 证书用）；没有域名可用方案 B 自签证书。
-- 若云服务器上也不想装额外软件，直接选 **方案 B（插件原生 TLS）**；只想临时跑通选方案 C（明文 ws）。
-- 面板服的出站端口以 443 最稳；方案 B 可以把插件端口设成 443（云服务器需 root 或 `setcap`）。
+> 如果面板不允许额外分配端口，或你更想沿用旧拓扑（模组拨出连插件），见文末 §6「旧拓扑」。
 
-## 1. 云服务器（插件侧）
+---
 
-把 `E:\mcagent\astrbot-plugin` 整个目录放到 AstrBot 的 `data/plugins/astrbot_plugin_mcagent`，重启 AstrBot。
+## 0. 前提与需要人工确认的点
 
-生成共享 token（≥ 32 字符）：
+- **面板服额外端口**：在 Minekuai 面板为这个服务器再申请/分配一个 TCP 端口（记为 `P`，不要用 20466）。
+  - 模组 `link.listen_port` 填面板显示的**容器内部端口**；插件 `link.port` 填**对外端口** `P`。
+  - 多数面板内外端口相同（即都填 `P`）；如果面板显示了端口映射，以映射到容器内部的端口为准。
+  - 这一步无法在代码里替你确认，见 `docs/progress-2026-12-18.md` 的待确认项。
+- Minekuai 面板服**不需要安装任何额外软件**：只需在 `mods/` 放 `mcagent-0.1.0.jar` 与 `fabric-api-0.169.0+26.3.jar`，
+  并用面板文件管理器改 `config/mcagent.json`（TLS 时再上传一个 `config/mcagent.p12`）。
+- 面板服需支持 **Fabric 26.3 + Java 25**。
+- 本机（或云服务器）上的 AstrBot ≥ 4.30 已加载本插件；Python 侧不需要任何额外依赖。
+- 生成共享 token（≥ 32 字符），两端填同一个：
+  ```sh
+  python -c "import secrets;print(secrets.token_hex(32))"
+  ```
 
-```sh
-python -c "import secrets;print(secrets.token_hex(32))"
-```
+---
 
-### 方案 A（推荐）：Caddy 反向代理，插件只绑回环
-
-插件 WebUI 配置：
-
-| 键 | 值 |
-|---|---|
-| `link.host` | `127.0.0.1` |
-| `link.port` | `18765` |
-| `link.path` | `/mcagent` |
-| `link.token` | 上面生成的 64 位 hex |
-| `link.tls.enabled` | `false` |
-| `security.allowed_ips` | **留空**（反代模式下插件看到的来源 IP 是 127.0.0.1，填了只会拦住 Caddy；来源限制放到云防火墙/Caddy 做） |
-| `security.unsafe_allow_plaintext_remote` | `false` |
-| `adapters.llm` / `adapters.ops` | 按云服务器上 AstrBot 的实例 ID 填（如 `default` / `QQ_NapCat`） |
-
-Caddyfile：
-
-```caddyfile
-bot.example.com {
-    @mcagent path /mcagent
-    handle @mcagent {
-        reverse_proxy 127.0.0.1:18765
-    }
-    handle {
-        respond 404
-    }
-}
-```
-
-安全组只放行 **443**（可限制来源为 Minekuai 出口 IP）。模组连 `wss://bot.example.com/mcagent`。
-
-> 注意：方案 A 下插件 socket 的对端永远是 `127.0.0.1`（Caddy），所以插件的 `security.allowed_ips`、
-> 按 IP 的认证失败冷却在 A 下不能区分真实客户端；要按来源 IP 限制请在云安全组或 Caddy 层做。
-
-### 方案 B：插件原生 TLS，不用反代
-
-| 键 | 值 |
-|---|---|
-| `link.host` | `0.0.0.0` |
-| `link.port` | `18765`（或 `443`） |
-| `link.tls.enabled` | `true` |
-| `link.tls.cert_file` | 证书链 PEM 路径（如 `/etc/letsencrypt/live/bot.example.com/fullchain.pem`） |
-| `link.tls.key_file` | 私钥 PEM 路径（如 `.../privkey.pem`） |
-
-安全组只放行对应端口；`security.allowed_ips` 可填 Minekuai 出口 IP。模组连 `wss://bot.example.com:18765/mcagent`。
-
-自签证书也能用：把 CA 证书 PEM 放到 Minekuai 服务器的 `config/` 下，模组填 `link.ca_cert_path`；
-`insecure_skip_verify + unsafe_allow_insecure_tls` 只建议临时调试。
-
-### 方案 C：直接明文 ws（能用，但不推荐）
-
-插件配置：
-
-| 键 | 值 |
-|---|---|
-| `link.host` | `0.0.0.0` |
-| `link.port` | `18765` |
-| `link.path` | `/mcagent` |
-| `link.token` | 至少 32 字符 |
-| `link.tls.enabled` | `false` |
-| `security.unsafe_allow_plaintext_remote` | `true`（必须显式打开，否则插件拒绝启动） |
-| `security.allowed_ips` | 强烈建议填 Minekuai 出口 IP |
-
-云安全组放行 `18765`（尽量只对 Minekuai 出口 IP 放行）。模组 `link.url` 填
-`ws://<云服务器公网IP或域名>:18765/mcagent`。注意：本协议只有 Bearer token，没有应用层加密，
-公网明文 ws 会把 token 与命令内容暴露给链路上的抓包者；仅建议测试服或配合 IP 白名单短期使用。
-
-## 1.5 AstrBot 在本地 Windows（没有公网 IP）
-
-面板服上的模组要主动连出来，所以本地 Windows 的插件必须有一个公网可达的 `wss://` 入口。
-面板服不能装软件，隧道客户端装在你的 Windows 上即可：
-
-### 方式 1（最省事，免费、不用域名）：Cloudflare Tunnel 临时隧道
-
-1. 在 Windows 下载 `cloudflared.exe`（Cloudflare 官方 GitHub releases），运行：
-   ```powershell
-   cloudflared.exe tunnel --url http://127.0.0.1:18765
-   ```
-   终端会打印一个 `https://xxxx.trycloudflare.com` 地址。
-2. 插件配置保持默认即可：
-   `link.host=127.0.0.1`、`link.port=18765`、`link.path=/mcagent`、`link.token=<64位>`、
-   `link.tls.enabled=false`、`security.unsafe_allow_plaintext_remote=false`、
-   `security.allowed_ips` 留空。
-3. 面板服模组 `config/mcagent.json`：
-   ```json
-   {
-     "link": {
-       "url": "wss://xxxx.trycloudflare.com/mcagent",
-       "token": "<同一个 token>"
-     },
-     "node": { "node_id": "k1-minekuai", "server_name": "k1.minekuai.com:20466" }
-   }
-   ```
-   注意：`trycloudflare.com` 地址**每次重启 cloudflared 都会变**，变了要同步改模组配置；
-   要固定地址就用 Cloudflare 命名隧道（需要自己的域名）或下面的 frp。
-4. 电脑要一直开机、不休眠；本地只需放行 cloudflared 出站，不需要路由器端口映射。
-
-### 方式 2（稳定、需一台公网 VPS + 域名）：frp 转发
-
-- VPS 上跑 `frps`（开放 7000 与 18765）；Windows 上跑 `frpc`，把 `127.0.0.1:18765` 转发到 VPS 的 18765。
-- 插件开启原生 TLS（`link.host=127.0.0.1`、`link.tls.enabled=true`、`cert_file`/`key_file` 用 VPS 域名证书），
-  frp 只做 TCP 透传；模组连 `wss://bot.example.com:18765/mcagent`（自签证书时配 `ca_cert_path`）。
-
-### 方式 3：家里有公网 IPv4
-
-- 路由器把外网 18765 端口映射到 Windows 的 18765，配 DDNS + 证书；插件同样开原生 TLS（或明文 ws + 显式开关）。
-  多数家宽是 CGNAT，没有真公网 IP，先确认路由器 WAN 口拿到的是公网地址。
-
-> 长期 24 小时在线更推荐把 AstrBot 迁到云服务器（回到方案 A/B）；本地 Windows 方案依赖电脑常开与隧道稳定。
-
-## 2. Minekuai 服务器（模组侧，`k1.minekuai.com:20466`）
+## 1. 模组侧（k1.minekuai.com 面板服）
 
 1. 面板里选 Fabric 26.3、Java 25；把以下两个 jar 放进 `mods/`：
    - `fabric-api-0.169.0+26.3.jar`
    - `mcagent-0.1.0.jar`（`E:\mcagent\fabric-mod\build\libs\mcagent-0.1.0.jar`）
-2. 首次启动会生成 `config/mcagent.json`（此时会因缺 token 拒绝启动，这是预期），用文件管理器编辑：
+2. 首次启动会生成 `config/mcagent.json`；此时缺 token 会拒绝启动（预期行为，fail-closed），用面板文件管理器编辑。
+3. 默认就是 `link.mode = "server"`（模组监听）。按安全档二选一：
+
+### 档 1（推荐）：自签 TLS，token 与命令内容全程加密
+
+在**你自己的电脑**上生成证书与 PKCS12（面板服不用装 openssl/keytool）：
+
+```sh
+# 1) 自签证书：SAN 必须包含 k1.minekuai.com（插件按这个域名连接并校验证书）
+openssl req -x509 -newkey rsa:2048 -nodes -days 3650 \
+  -keyout mcagent-key.pem -out mcagent-cert.pem \
+  -subj "/CN=k1.minekuai.com" \
+  -addext "subjectAltName=DNS:k1.minekuai.com"
+# 2) 打包成 PKCS12 给模组（Java KeyStore），密码换成强密码
+openssl pkcs12 -export -in mcagent-cert.pem -inkey mcagent-key.pem \
+  -out mcagent.p12 -name mcagent -passout 'pass:换成强密码'
+```
+
+- 把 `mcagent.p12` 上传到面板服的 `config/mcagent.p12`；
+- 把 `mcagent-cert.pem` 留在跑 AstrBot 的机器上（插件 `link.ca_cert_path` 用），**`mcagent-key.pem` 用完删掉，不要上传到面板服以外的任何地方**。
+
+`config/mcagent.json`（模组）：
 
 ```json
 {
   "link": {
-    "url": "wss://bot.example.com/mcagent",
-    "token": "把云服务器上同一个 64 位 token 填这里",
+    "mode": "server",
+    "listen_host": "0.0.0.0",
+    "listen_port": 把面板分配的内部端口 P 填这里,
+    "path": "/mcagent",
+    "unsafe_allow_plaintext_remote": false,
+    "tls": {
+      "enabled": true,
+      "keystore_path": "config/mcagent.p12",
+      "keystore_password": "上面 openssl 的强密码",
+      "keystore_type": "PKCS12"
+    },
+    "token": "把两端共用的 64 位 token 填这里",
     "token_env": "MCAGENT_TOKEN",
-    "connect_timeout_seconds": 10,
     "heartbeat_seconds": 10,
-    "max_frame_bytes": 262144,
-    "reconnect_max_seconds": 30,
-    "ca_cert_path": "",
-    "insecure_skip_verify": false,
-    "unsafe_allow_insecure_tls": false
+    "max_frame_bytes": 262144
   },
   "node": {
     "node_id": "k1-minekuai",
@@ -177,13 +94,107 @@ bot.example.com {
 }
 ```
 
-其余分组（`limits`、`features`、`audit`）保持默认即可；`config/mcagent/command-policy.json`
-会在首次启动时从 jar 释放。重启服务器，日志出现 `[mcagent] 初始化完成` 后会自动重连。
+> 自签证书有效期 10 年；到期或换了连接域名（`link.host`）就要重新生成，并把新的 `mcagent-cert.pem` 给插件。
+
+### 档 2（仅临时/测试）：明文 ws，显式打开危险开关
+
+```json
+{
+  "link": {
+    "mode": "server",
+    "listen_host": "0.0.0.0",
+    "listen_port": 把面板分配的内部端口 P 填这里,
+    "path": "/mcagent",
+    "unsafe_allow_plaintext_remote": true,
+    "tls": { "enabled": false },
+    "token": "至少 32 字符的随机 token",
+    "token_env": "MCAGENT_TOKEN",
+    "heartbeat_seconds": 10,
+    "max_frame_bytes": 262144
+  },
+  "node": { "node_id": "k1-minekuai", "server_name": "k1.minekuai.com:20466" }
+}
+```
+
+非回环监听默认**拒绝启动**，必须显式写 `unsafe_allow_plaintext_remote: true` 且 token ≥ 32 字符；明文 ws 会把 token 和命令内容暴露给公网链路上的抓包者，只建议测试服短期使用。
+
+其余分组（`limits`、`features`、`audit`）保持默认即可；`config/mcagent/command-policy.json` 会在首次启动时从 jar 释放。
+
+重启服务器，模组日志应出现：
+
+```
+[mcagent] WS 服务端已监听 0.0.0.0:<P>/mcagent tls=true|false
+[mcagent] 服务器已启动，WS 服务端监听 0.0.0.0:<P>
+```
+
+---
+
+## 2. 插件侧（本地 Windows 或云服务器上的 AstrBot）
+
+在 AstrBot WebUI 里配置 `astrbot_plugin_mcagent`（或改 `data/config/astrbot_plugin_mcagent_config.json`）：
+
+| 键 | 档 1（TLS，推荐） | 档 2（明文 ws） |
+|---|---|---|
+| `link.mode` | `client` | `client` |
+| `link.host` | `k1.minekuai.com` | `k1.minekuai.com` |
+| `link.port` | 面板对外端口 `P` | 面板对外端口 `P` |
+| `link.path` | `/mcagent` | `/mcagent` |
+| `link.token` | 与模组相同的 64 位 token | 同左 |
+| `link.tls.enabled` | `true` | `false` |
+| `link.tls.ca_cert_path` | `mcagent-cert.pem` 的绝对路径（如 `C:/mcagent/mcagent-cert.pem`） | 留空 |
+| `link.connect_timeout_seconds` | `10` | `10` |
+| `link.reconnect_max_seconds` | `30` | `30` |
+| `security.unsafe_allow_plaintext_remote` | `false` | **`true`**（明文远程必须显式打开，否则插件拒绝启动） |
+| `security.allowed_ips` | 留空 | 留空 |
+
+说明：
+
+- **client 模式下 `security.allowed_ips` 不生效**：插件不接收入站连接，它是主动拨出的客户端；来源限制只能靠 token + TLS（或云防火墙，但面板服端口一般无法按 IP 限制）。
+- 插件侧的 `link.tls.cert_file` / `link.tls.key_file` 只用于旧的 `server` 模式，client 模式不需要。
+- 插件连不上时会指数退避重连（上限 `link.reconnect_max_seconds`），模组重启/断线后自动恢复；重连后重新 `hello` 与能力协商。
+- AstrBot 在本地 Windows 时不需要任何穿透工具，只要 Windows 能出站访问 `k1.minekuai.com:P`。
+
+---
 
 ## 3. 验证
 
-- 模组 `logs/mcagent-audit.jsonl` 出现 `link.connected`。
+- 模组 `logs/mcagent-audit.jsonl` 依次出现 `link.listening` → `link.connected`（含 `remote_ip`、`capabilities`）。
+- AstrBot 日志出现 `[mcagent] WS 客户端已启动，正在连接模组：wss://k1.minekuai.com:P/mcagent`（明文时为 `ws://`）。
 - AstrBot 里 `/mcagent status` 显示该节点在线、能力协商正常。
-- 连不上时依次查：域名解析/证书、云安全组、token 是否一致、`allowed_ips` 是否误拦、
-  Minekuai 主机是否允许出站 443/18765。
-- 注意：**不要把 `link.url` 写成 `wss://k1.minekuai.com:20466/mcagent`**，20466 是 MC 协议端口，不是本插件的 WS 端口。
+- 连不上时依次查：
+  1. 面板是否真的把端口 `P` 分配给了这个服务器，`listen_port` 是否与容器内部端口一致；
+  2. 面板服主机/安全组是否放行 `P` 的 TCP 入站；
+  3. 两端 token 是否完全一致（多空格/换行都不行）；
+  4. 档 1：插件 `link.host` 是否与证书 SAN 一致（`k1.minekuai.com`）、`ca_cert_path` 是否指向 `mcagent-cert.pem`、模组 `keystore_password` 是否正确（错误时模组日志会报 keystore 相关错误且 `link.start_failed` 审计）；
+  5. 档 2：插件 `security.unsafe_allow_plaintext_remote` 是否为 `true`；
+  6. 模组审计里是否有 `link.auth_failed`（token 不对）或 `link.hello_failed`（协议主版本/握手问题）。
+
+> 注意：`link.host` / `link.url` 不要写 `k1.minekuai.com:20466`，20466 是 MC 游戏端口。
+
+---
+
+## 4. 安全边界（面板服端口暴露在公网时）
+
+- 入口只有一条：`/mcagent` 路径 + `Authorization: Bearer <token>`（常量时间比较）；路径不对 404、token 不对 401。
+- 同一时刻只保留一个插件连接，新连接会以 4001 顶掉旧连接（`link.replaced` 审计）。
+- 模组侧当前**没有**按 IP 的认证失败冷却（那是插件 `server` 模式的能力）；公网暴露时请务必用档 1（TLS）和 64 位随机 token。
+- 命令执行仍受模组本地 guard（白名单 + 固定权限源，默认拒绝）约束，不依赖插件是否可信。
+
+---
+
+## 5. 与旧文档的差异（重要）
+
+- 之前「模组拨出、插件监听」的说明对应**旧拓扑**：模组 `link.mode=client`、插件 `link.mode=server`。
+- 现在默认改为 Adapter 方向：模组 `link.mode=server`、插件 `link.mode=client`（插件的默认值已是 `client`）。
+- 协议本身没变：仍然是「请求只允许插件 → 模组、响应与事件只允许模组 → 插件、`hello` 由模组发起」；变的只是谁监听 TCP/WS。
+
+---
+
+## 6. 旧拓扑（模组拨出、插件监听；`mode=client` / `mode=server`）
+
+如果面板不给第二个端口，或者你愿意把插件暴露到公网，可以沿用旧方向：
+
+- 模组 `link.mode="client"`，`link.url="wss://bot.example.com/mcagent"`（或 `ws://...`），并保留 `connect_timeout_seconds`、`reconnect_max_seconds`、`ca_cert_path`、`insecure_skip_verify`、`unsafe_allow_insecure_tls` 等旧字段。
+- 插件 `link.mode="server"`，`link.host` 填监听地址、`link.port` 填监听端口，`link.tls.cert_file` / `link.tls.key_file` 配证书（原生 TLS），或只绑 `127.0.0.1` 前面放 Caddy 反代。
+- 本地 Windows 的 AstrBot 用这种方式时需要公网入口：Cloudflare Tunnel（`cloudflared tunnel --url http://127.0.0.1:18765`，地址每次重启会变）、frp + VPS、或家宽公网 IP 映射；模组连 `wss://<入口>/mcagent`。
+- 安全约束同样适用：非回环必须 TLS 或显式 `unsafe_allow_plaintext_remote`，token ≥ 32 字符；插件 `server` 模式下 `security.allowed_ips` 才有效（反代下插件只看到 `127.0.0.1`，需在 Caddy/防火墙层限制）。
