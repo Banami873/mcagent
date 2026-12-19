@@ -300,3 +300,20 @@
   - `features.conversation` 未在运行中的 AstrBot 开启，未做实机 G02a/G02b；陪伴插件与 LivingMemory 的真实钩子适配器尚未接入（当前为注入接口，需先核对 AstrBot 事件流与上游可用入口）。
   - LivingMemory `on_llm_request` 与 mcagent 同钩子的实际执行顺序需在运行时核实（当前 `plugin_set` 顺序为 livingmemory 在前）；若顺序变化，剥离需改为更可靠的接入方式。
   - 真实角色发言依赖阶段 2 证据，按约定未用系统广播代替。
+
+## 阶段 3：G02c / G02d 绑定链路（2026-12-19 16:38）
+
+验收号：G02c、G02d（仅代码与单测；实机验收未跑）。三仓版本：`astrbot-plugin` `513dcae`、`fabric-mod` `905a47d`（构建产物 `build/libs/mcagent-0.1.0.jar`）、根仓库以本记录提交为准。
+
+- **改动位置**：
+  - `astrbot-plugin/mcagent/unified_id.py`（新）：可选导入 `astrbot_plugin_unified_id` 1.0.0 的公开 `is_loaded` / `to_uid` / `to_raw`，未加载或异常时返回空并回退原始 ID。
+  - `astrbot-plugin/mcagent/identity.py`：`IdentityService(..., unified_api=...)`；overlay v2 持久化 `unified_keys`；`canonical_bind_key` / `self_bind_candidates` 让群内与游戏内绑定落到同一条身份记录；`self_bind_from_mc` 用 unified uid 解析数字 QQ（保留旧 mapping 优先与跨适配器冲突拒绝）；`resolve_any(..., unified_uid=...)` 合并旧原始 ID key 与 uid key 的绑定，缺省按唯一在线角色作为 `Actor.mc_name`；新增 `select_for_names`；`sync_online` 记录最近登录时持久化。
+  - `astrbot-plugin/mcagent/ingress.py`：`in_designated_group`（未配置指定群时群内绑定不生效）、`handle_qq_bind(..., candidates=, unified_uid=)`、`mc_bind_reply`。
+  - `astrbot-plugin/main.py`：加载 unified_id 适配器；`_candidate_unified_uid`；群 `/mc bind` 仅限 `bridge.ops_group_id` 指定群并走规范 key；`identity.bind` 成功后通知隐私版本并调用 `player.message` 仅向发令角色私发结果（旧模组无此能力则跳过、绑定仍生效）；`mc_player_get` 支持留空/“我/自己/本人”按唯一在线绑定角色查询，普通成员可查自己绑定的任一角色名。
+  - `protocol.py` / 两仓 `protocol/PROTOCOL.md` 与 `fixtures/mono-a.json`：声明 `identity.bind@1`、`admin.request@1`、`approval.mc@1`、`player.message@1`，新增 `player.message`（`{player, text}`，只私发不广播）样例；两份协议副本已比对一致。
+  - `fabric-mod`：`PrivateCommands.message` 与 `dispatch("player.message")`；`/mc bind` 首条回执改为“已收到，结果将私发”，最终成功/拒绝由插件回执。
+- **复用与边界**：复用 `consent` 版本回调、`unified_id` 公开 API；未复制 AGPL 的 `private_companion` 或 `minecraft_adapter` 代码；未新建第二套 `/mc` 或聊天桥；绑定不授予审批或查询他人权限。新增 `player.message` 仅插件→模组私信，不进入公屏、模型或转发群。
+- **测试**：Python `pytest -p no:cacheprovider` **174 passed**（原 161 + 13：`test_identity` 新增 5、`test_bind_command` 2、`test_unified_id` 4，另有既有用例兼容回归）；`py_compile main.py mcagent/*.py` 通过；`fabric-mod` `./build.sh test build` BUILD SUCCESSFUL（Java 55 项通过，jar 已重建）。
+- **预期与实际**：预期群绑定/游戏绑定同一 QQ 落到同一 key、冲突不泄露他号、`unified_id` 缺失时退回原始 ID；实际单测按此断言通过。实机未执行：AstrBot 运行进程未重载（提交钩子已同步插件目录）；测试服仍运行旧模组 jar 未替换/重启，无 `player.message` 协商，因此运行中游戏内 `/mc bind` 只生效不回执；运行配置 `bridge.ops_group_id` 仍为空，群内 `/mc bind` 按 fail-closed 不生效。
+- **未解决 / 待办**：实机 G02c（各 3 次群内/游戏内绑定、冲突、重启、解绑后隐私不继承）与 G02d（在线选角、离线署名、全离线/未知/双在线）尚未执行；实机前需设置 `bridge.ops_group_id`、重载插件、替换测试服模组 jar 并重启测试服；unified_id 未配置数字 QQ 别名时按原始数字 ID 落默认适配器（仅数字 ID 平台可用）；`private_companion` 与 LivingMemory 真实钩子仍未接入。
+- **回退**：`astrbot-plugin` 回退 `513dcae`、`fabric-mod` 回退 `905a47d` 并重建/恢复旧 jar、根仓库回退本记录提交。无运行时状态迁移；`mapping_overlay.json` 新增 `unified_keys` 字段为向后兼容读取。
