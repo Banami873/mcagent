@@ -75,6 +75,24 @@ bot.example.com {
 自签证书也能用：把 CA 证书 PEM 放到 Minekuai 服务器的 `config/` 下，模组填 `link.ca_cert_path`；
 `insecure_skip_verify + unsafe_allow_insecure_tls` 只建议临时调试。
 
+### 方案 C：直接明文 ws（能用，但不推荐）
+
+插件配置：
+
+| 键 | 值 |
+|---|---|
+| `link.host` | `0.0.0.0` |
+| `link.port` | `18765` |
+| `link.path` | `/mcagent` |
+| `link.token` | 至少 32 字符 |
+| `link.tls.enabled` | `false` |
+| `security.unsafe_allow_plaintext_remote` | `true`（必须显式打开，否则插件拒绝启动） |
+| `security.allowed_ips` | 强烈建议填 Minekuai 出口 IP |
+
+云安全组放行 `18765`（尽量只对 Minekuai 出口 IP 放行）。模组 `link.url` 填
+`ws://<云服务器公网IP或域名>:18765/mcagent`。注意：本协议只有 Bearer token，没有应用层加密，
+公网明文 ws 会把 token 与命令内容暴露给链路上的抓包者；仅建议测试服或配合 IP 白名单短期使用。
+
 ## 2. Minekuai 服务器（模组侧，`k1.minekuai.com:20466`）
 
 1. 面板里选 Fabric 26.3、Java 25；把以下两个 jar 放进 `mods/`：
