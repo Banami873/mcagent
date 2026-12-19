@@ -122,3 +122,13 @@
 - 当前部署的 AstrBot 配置 `adapters.ops=[]`，QQ 私聊审批通道不可用；`admins` 只有 `Banami873` 且无 ops 身份 → `PolicyEngine._need_approval` 会 fail-closed 拒绝（不会误执行）。
 - `PlayerCommandGate` 对普通玩家完全不接管（含 `/mc ...` 入口依赖原生权限）；普通玩家 `/mc bind` 走原生无权限默认允许（所有玩家可用），需在实机确认。
 - 权限判定用 `PlayerList.isOp`；`/mc grant`（`privacy.grant` 的 MC 入口）未实现。
+
+## 依赖目录迁移（2026-12-19 13:10，服主要求）
+
+规则：外部依赖不放 `.workbuddy` 与临时目录（`E:/tmp`）；通用 SDK 放 E 盘根目录下工具目录，仅本项目用的放项目目录内；以后新下载依赖照此办理。
+
+- 通用 SDK：`E:/tmp/mcenv` → `E:/tools/mcenv`（JDK 25 `zulu25.32.21-ca-jdk25.0.2-win_x64`、`gradle-9.8.2`、`gradle-home` 及压缩包）。`fabric-mod/build.sh` 的默认 `JAVA_HOME`/`GRADLE_USER_HOME`/`GRADLE_BIN` 已改为新路径并复跑 `./build.sh test build` 成功。
+- 项目专用（仓库根 `tools/`，已加入根 `.gitignore`）：`tools/mcc`（MCC 2.0 EA13 + 隔离配置/插件/日志）、`tools/mcc-plugin-src`（桥接源码）、`tools/testserver`（隔离 26.3 Fabric 测试服，含 world、mods、配置、日志）、`tools/reference/`（mcc-src 源码检出、fabric-installer.jar、umpkc/dmcbk 参考包、旧插件备份 `mcagent-backup-b357866`、MCC 分发包 zip 等）。
+- `.workbuddy/mono-a` 已清空并移除（`.workbuddy/memory` 保留）；`E:/tmp` 下本项目临时目录（pytest 临时目录等）已清理。
+- 路径引用更新：`tools/mcc/plugins/plugins.lock.toml` 的 `source` 指向 `E:/mcagent/tools/mcc-plugin-src/mcc-remote-bridge`。
+- 迁移后验证：从新路径启动测试服（`Done`，WS 监听 `127.0.0.1:18765`）；MCC 重开（新控制台窗口，PID 27892）桥接 `127.0.0.1:8765/health` 正常、`/connect 127.0.0.1:25575` 成功（`Mono_official` Playing）；`./build.sh test build` 通过；AstrBot（13:07 重启加载新插件）已于 13:08:42 连上正式链路（其配置仍为正式服，未改动）。
