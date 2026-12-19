@@ -281,3 +281,22 @@
 - **移动（重连后复测）**：`/nav (-49,73,26,range=2)` 1.14s 成功，位置 `(-48.5, 72, 25.13)`；此前 3 次成功记录（15:53–15:54）仍有效。`/nav` 到 `(-49,73,10)` 在重启后复测仍 13.56s 失败 `Navigation failed after exhausting replans.`（未位移；同段往返此前成功过，原因未定，记失败样例）。
 - **快捷栏槽位**：`/slot` 依次 4→0→8→0 均 200，`/inventory` 的 `held_slot` 同步变化；背包为空（前 9 槽位与其余槽位均 null），无法验证物品移动/整理——桥接无对应路由。
 - **本项结论**：可测项中登录、发言、移动、重连、主动退出、`/slot` 通过；停止无接口（按 AGENT 记不支持，未改桥接）；真实视觉无截屏路由阻塞；游泳未验证（无水域场景，不用管理命令搭场景）；装备不可用（无穿戴/整理路由）；受限 MCP 未接入未验证。Phase 2 首步仍**不通过**（停止、视觉、游泳、MCP 缺证据），不进入完整 L1 实机。
+
+## 阶段 3：conversation.py 对话隐私门控（2026-12-19 16:18）
+
+验收号：G02、G02a、G02b、G10（本项仅代码与单测，实机验收未跑）。
+
+- **改动位置**：`astrbot-plugin/mcagent/conversation.py`（新）、`astrbot-plugin/tests/test_conversation.py`（新）、`mcagent/config.py`、`_conf_schema.json`、`main.py`；插件提交 `5cd7f4b`。
+- **复用与边界**：
+  - 复用 `privacy.py` 的 `ConsentStore.filter_items`、`bridge.sanitize_text`、`identity.resolve`；未复制 `private_companion`（AGPL-3.0-only）或 `minecraft_adapter` 代码。
+  - `ConversationService` 不建第二个人格、不存聊天历史，只保留最多 512 条事件键的去重环；文本相同但事件 id 不同的真实发言都保留，原消息与转发副本按同一稳定 `event_id`/`origin_event_id` 只形成 1 个 `Experience`。
+  - `self`（`is_bot` 或 mono 自己的发言）与空正文直接拒绝，输出目标 `none`，不触发陪伴/记忆钩子。
+  - 隐私先于模型输入：MC 公屏按 `mc_public` 与转发群（`bridge.ops_group_id`）两个受众取交集；QQ 群/私聊按对应受众过滤；未知受众或隐私库不可用时只放行 `public=True` 条目。
+  - 私密召回开关：仅“隐私库可用 + QQ 私聊 + 发送者已有有效绑定”允许私密召回；群聊、MC 公屏、未知受众、未绑定私聊、隐私库缺失一律关闭。`apply_recall_policy` 会移除 LivingMemory 2.18.1（本机只读核对）在 `system_prompt` / `prompt` / `extra_user_content_parts` 注入的 `<RAG-Faiss-Memory>…</RAG-Faiss-Memory>` 块；这是对当前上游注入标记的兼容，不是复制其代码。
+  - 陪伴与 LivingMemory 通过可选钩子接入：`participation_hook` 仅用于 `mc_public`（QQ 事件走 AstrBot 原生管线，不重复触发）；`memory_hook` 仅接收去重后的公开 MC 经历；钩子缺失或异常时仍保留转发与审批，不把全部公屏转进模型。
+  - 运行入口：`features.conversation` 默认 `false`；开启后在 `_on_mc_event` 处理 MC 公屏事件、在 `on_llm_request` 按会话类型应用召回开关。当前运行配置未开启该开关，现有行为不变。
+- **验证**：`astrbot-plugin` `pytest -p no:cacheprovider` **161 passed**（145 + `test_conversation.py` 16）；`py_compile` 通过；`_conf_schema.json` JSON 合法。覆盖去重（同 id/转发副本/同文不同 id/无 id）、self/空正文、控制字符清洗、各受众授权与交集、未知受众/无隐私库 fail-closed、召回策略矩阵、记忆块剥离、钩子调用次数与失败降级。
+- **未验证 / 待办**：
+  - `features.conversation` 未在运行中的 AstrBot 开启，未做实机 G02a/G02b；陪伴插件与 LivingMemory 的真实钩子适配器尚未接入（当前为注入接口，需先核对 AstrBot 事件流与上游可用入口）。
+  - LivingMemory `on_llm_request` 与 mcagent 同钩子的实际执行顺序需在运行时核实（当前 `plugin_set` 顺序为 livingmemory 在前）；若顺序变化，剥离需改为更可靠的接入方式。
+  - 真实角色发言依赖阶段 2 证据，按约定未用系统广播代替。
