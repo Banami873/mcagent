@@ -81,8 +81,44 @@
 | 受限 MCP | 未验证 | 桥接为 HTTP/WS，不是 MCP |
 | 游泳 | 未测 | 未找到/未安排水域；按服主要求先不测 |
 
-### 首步门槛与待决事项
+### 首步门槛与服主决定
 
 - SPEC 要求首步每项独立 3 次全部成功才进入完整 L1 测试；“停止寻路”无接口，因此**不进入完整 L1 测试**，后续 `skills.py` / `player_client.py` 等保持未实现。
-- 待服主决定（二选一）：(a) 将“停止寻路”记为不支持，交验收判定首步是否算过；(b) 扩展 `mcc-remote-bridge`（本地已有源码：把 `/move`、`/nav` 改为请求级 `CancellationToken` 并新增 `/stop` 路由，需经批准后重装插件并重启 MCC）。
+- **服主决定（2026-12-19 12:50）：选 A**——“停止寻路”记为不支持、先跳过、之后回头补；按 PLAN 进入阶段 4 的剩余项。
+- 回头补的候选方向（未实施）：扩展 `mcc-remote-bridge`（本地源码：`/move`、`/nav` 改为请求级 `CancellationToken` + `/stop` 路由，需批准并重装插件、重启 MCC）。
 - 阶段 2 其它能力（完整背包/装备操作、游泳、真实视觉、受限 MCP）均未有通过证据。
+
+## 阶段 4：真人直输拦截与 MC 审批入口（2026-12-19，部分）
+
+### 接入点调研（先验证再承诺）
+
+- Fabric API 只有 `ServerMessageEvents.ALLOW_COMMAND_MESSAGE`，注入点是 `PlayerList.broadcastChatMessage`（聊天广播），不是执行前取消，不能用。
+- 玩家命令路径：`ServerGamePacketListenerImpl.handleChatCommand` → `performUnsignedChatCommand` → `Commands.performCommand(ParseResults, String)`；控制台、模组 `CommandRunner.executeCaptured`（`performPrefixedCommand`）、命令方块、数据包/函数不经过玩家来源（或 source 无玩家实体）。
+- 采用 Mixin：`com.mcagent.mixin.PlayerCommandMixin` 注入 `Commands.performCommand(ParseResults;String)V` 头部，仅当 `CommandSourceStack.getPlayer() != null` 时调用 `PlayerCommandGate.onPlayerCommand`，返回 true 则取消。决定与副作用全在 `PlayerCommandGate`。
+- 资源：`src/main/resources/mcagent.mixins.json`（`required:true`、`defaultRequire:1`），`fabric.mod.json` 增加 `"mixins"`。`fabric-mod build` 通过；实机日志无 Mixin 报错，拦截实测生效。
+
+### 实现
+
+- `mc/PlayerCommandGate.java`（新）：
+  - 角色判定（服务器提供）：`mono`（`identity.mono_players`，始终受检）> `owner`（`identity.owners`，直输豁免、保留原生权限）> `admin`（op）> `player`（普通玩家，不接管、原生权限处理）。
+  - admin / mono：按共享 `command-policy.json` 分级：T0/T1 放行且 admin 记一次审计（模型调用 0）；T2 在生效前取消原执行、生成 `request_id`、写审计 `player.command.approval_requested`；链路已连时发 `admin.request` 私有事件并提示玩家等待批准；链路未连时取消并提示“审批通道不可用”（fail-closed）；T3/未列入/解析失败/分级表不可用默认拒绝并写 `player.command.denied`。
+  - 批准后的执行只由插件以 `command.exec` 单次完成（带 `approval_proof`），原输入已被取消不重放。
+- `mc/PrivateCommands.java`（新）：注册 `/mc bind <QQ>`（任意玩家，事件 `identity.bind`）、`/mc approve <id>` / `/mc reject <id>`（仅服主名单玩家，事件 `approval.reply` 字段 `decision=approve|reject`、`actor` 由服务端提供），回应只私发给发令玩家；`approval.prompt` 请求向在线服主玩家私发提示文本。
+- `McAgentMod`：保存 `commandPolicy`（加载失败为 null → admin/mono 默认拒绝）；`PlayerCommandGate.install`；注册 `CommandRegistrationCallback` → `PrivateCommands`；`dispatch` 增加 `approval.prompt`。
+- `Protocol.CAPABILITIES` 增加 `admin.request@1`、`identity.bind@1`、`approval.mc@1`。
+- 插件侧：`protocol/PROTOCOL.md` 第 12 节增补 `admin.request` 行；两端 `fixtures/mono-a.json` 增 `admin.request` 样例；`main.py` `_on_mc_event` 增 `admin.request`（走 `PolicyEngine.evaluate`，`need_approval` 时经 `DualApprovalChannel` 投递并写审计；`execute` 不重放）与 `approval.reply`（`approval.decide_mc` → 批准则 `_execute_approved` 单次执行）。`/mc bind` 的 `identity.bind` 原已处理。
+
+### 实测（隔离测试服，载入新 jar `mcagent-0.1.0.jar` 重启后）
+
+- [Mono_official / mono] `/time set day`（T1）：放行，服务端日志 `Set minecraft:overworld to time marker minecraft:day`；MCC 收到系统消息。
+- [Mono_official / mono] `/kick Banami873`（T2）：被取消，未踢人；MCC 收到 `[MC Agent] 审批通道不可用，命令已取消。`（模组 WS 18765 未接插件，走 fail-closed）；审计 `player.command.approval_requested`（`request_id=9c1bd3f2f666`，tier=T2）。
+- [Mono_official / mono] `/stop`（T3）：被取消，服务端继续运行；MCC 收到 `[MC Agent] 命令已取消：T3 命令永不允许`；审计 `player.command.denied`。
+- 测试：Java 43 tests（原 33 + `PlayerCommandGateTest` 10）通过并 build；Python 115 passed；协议三份副本与 fixtures 一致。
+- 未实测：真实玩家（普通/管理员/服主）直输路径、`/mc` 私有命令实机、双端审批实机、M01–M03/U05 完整验收（需真人角色和测试配置，且以下差距需先处理）。
+
+### 已知差距（不声称 M01–M03 通过）
+
+- 审批“服主专用”语义：现有 `ApprovalManager` 把 `pending.admin_name` 同时当申请人与批准人（`decide_mc` 要求 `actor == admin_name`），而 MC 直输的申请者可能是“其他管理员”。要让“服主批准他人申请”，需把审批人改成服主（配置与状态机都要改）。
+- 当前部署的 AstrBot 配置 `adapters.ops=[]`，QQ 私聊审批通道不可用；`admins` 只有 `Banami873` 且无 ops 身份 → `PolicyEngine._need_approval` 会 fail-closed 拒绝（不会误执行）。
+- `PlayerCommandGate` 对普通玩家完全不接管（含 `/mc ...` 入口依赖原生权限）；普通玩家 `/mc bind` 走原生无权限默认允许（所有玩家可用），需在实机确认。
+- 权限判定用 `PlayerList.isOp`；`/mc grant`（`privacy.grant` 的 MC 入口）未实现。
