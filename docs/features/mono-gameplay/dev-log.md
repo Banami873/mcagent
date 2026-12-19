@@ -260,3 +260,14 @@
   - **未测**：登录/重连各 3 次、主动退出后 60 秒不重连（`/disconnect` 后观察）、背包槽位 `/slot` 1–9、游泳（需水域场景）。
   - **监听地址**：桥接 `settings.toml`：`Port=8765`、`BindHost=127.0.0.1`、`AllowNonLoopback=false`、`AuthToken` 为空（仅本机回环）；netstat 确认绑定 `127.0.0.1:8765`。
 - **Phase 2 首步结论**：未通过（停止能力缺失；重连/主动退出/3 次复测未完成；真实视觉阻塞；MCP/游泳/装备证据不全）。按 PLAN 风险处理列明缺失动作与最小适配，不进入完整 L1 实机。
+
+## 下一项：已知不改动项入 AGENT + 阶段 3 社区插件核对 + test_state（2026-12-19 16:05）
+
+- **AGENT.md**：新增“已知不改动项与注意事项（2026-12-19 服主确认）”，写明停止寻路不改桥接（记不支持、回头补）、紧急自救与命令分区单一来源暂不实施、已回滚的抢跑实现不恢复、真实视觉/装备/游泳/MCP 记阻塞；以及 `/host` 事故教训、测试服 op 与 Peaceful、运行链路指向测试服、桥接仅回环、单 mono、提交钩子同步等注意事项（根仓库 `835a277`）。
+- **阶段 1 测试矩阵补齐**：新增 `astrbot-plugin/tests/test_state.py` 6 项（建表与版本、重开保留数据、无版本旧库升级保留数据、拒绝高于当前版本、事务回滚、查询列名），提交 `e6b1760`；Python **145 passed**（139 + 6）。
+- **阶段 3 社区插件接入核对（只读，2026-12-19 16:05 于本机 AstrBot 4.30.5）**：
+  - `astrbot_plugin_unified_id` 1.0.0：已启用（在 `plugin_set`）；`api.py` 提供稳定的 `to_uid(platform_id, session_id, raw_id, extra_ids, nickname)` / `to_raw(uid, platform_id, session_id)`，未加载时返回空并由调用方回退原始 id。可作为 QQ 标识转换入口；转换结果不等于 MC 所有权证明。尚未接入 mcagent，留待绑定链路改造。
+  - `astrbot_plugin_minecraft_adapter` 3.0.3（Railgun19457）：已安装但**不在 `plugin_set`**（未启用）。它注册 `minecraft` 平台（`MinecraftPlatform.publish/deliver`，是 ARCHITECTURE 提到的 Railgun 封装）并自带 `/mc` 命令族与 LLM 工具；其配置 `mc_servers[0].server.url` 指向正式服 `ws://k1.minekuai.com:20466`，且已选 `status/player/command` 等 LLM 工具。**不可原样启用**：会注册第二个 `minecraft` 平台/`/mc` 入口，并按现有配置连接正式服，违反“只保留一个 minecraft 平台和一个 /mc 归属”“禁连正式服”。若复用，需隔离配置（测试服端点、关闭重复命令与 LLM 工具）并经服主批准后再启用。
+  - `astrbot_plugin_private_companion` 7.6.3（AGPL-3.0-only）：已安装但不在 `plugin_set`（未启用）；`companion_v2/conversation/participation.py` 负责群旁听与原人格接话决策，不做平台 I/O。AGPL 代码未获许可处理决定前不复制；启用需独立隔离配置。
+  - `astrbot_plugin_livingmemory` 2.18.1：已启用。`on_llm_request()` 对每个 LLM 请求按会话（`unified_msg_origin`）做召回与注入；`core/external_api.py` 是默认关闭的 HTTP 外部记忆 API（供 agent 终端使用），不是群聊召回入口。其召回按会话/平台作用域隔离，没有本插件 `consent` 的事项级受众过滤；MC 公屏转发若进入同一 LLM 会话，存在私密召回进入公开受众的风险。按架构 fail-closed：未证明受众过滤前，不把 MC 公屏内容送入带私人召回的模型输入；相关验收不得记为通过。`conversation.py` 仍未实现。
+  - 结论：本项交付为核对记录，不改运行配置、不启用上述未启用插件、不复制 AGPL 代码；后续若要接入需服主批准隔离配置。
