@@ -52,3 +52,37 @@
 - 根仓库：`13cf4fd` 输入文档 → `de92106` dev-log → `78b29a8` 忽略 `.workbuddy/`。`.workbuddy/` 未入库，提交为本地提交，未推送。
 - 部署：备份旧版插件（b357866）到 `E:/tmp/mcagent-backup`；于 12:07 重启 AstrBot（新进程 21040/20476）。12:09 插件加载成功，自动补全新配置默认键并创建 `plugin_data/astrbot_plugin_mcagent/mono-a.sqlite3`；首次 WS 握手超时，12:10:09 重连成功。AstrBot 运行日志见 `E:/Githubs/AstrBot/data/logs/`。
 - 回退：插件可从 `E:/tmp/mcagent-backup` 恢复旧文件后重启 AstrBot；仓库改动用 `git revert <提交>` 或 `git reset --hard <提交>`（仅本地）。
+
+## 阶段 2：MCC 实机实测（2026-12-19，隔离环境）
+
+> U06 首步（登录、真人可见发言、移动、停止、重连）实测记录，不是验收结论；验收由独立验收助手复核。实测时引入的临时依赖路径（`.workbuddy`、`E:/tmp`）按服主新规则后续再迁移，本轮未迁。
+
+### 环境与版本
+
+- 客户端：MCC 2.0.0-early-access.13（`Mcc.Cli.exe`，.NET 10）；桥接插件 `mcc-remote-bridge` 1.0.4（source，SHA-256 `134bad9a926da71c7aca15dcb0d98200998d697b66631258133526a44c02c3d5`，`/plugins install` 安装后 `state loaded`）；离线账号 `Mono_official`。MCC 配置在 `.workbuddy/mono-a/mcc/configurations`（`Reconnect.MaxAttempts=0`、`Pathfinding=true`、`DebugMessages=true`）；桥接只监听 `127.0.0.1:8765`。
+- 隔离服务端：`.workbuddy/mono-a/server`，Minecraft 26.3 官方服务端 + Fabric Loader 0.20.1，`online-mode=false`、`127.0.0.1:25575`、独立存档 `world`、`max-players=8`，不含正式服数据。
+- 模组清单：`mods/` 放 `mcagent-0.1.0.jar`（本地构建）与 `fabric-api-0.169.0+26.3.jar`（Gradle 缓存现成包）。服务端日志确认加载 mcagent 0.1.0、fabric-api 0.169.0+26.3（40 个子模块）、fabricloader 0.20.1、minecraft 26.3、java 25；mcagent 初始化 `node_id=mc-isolated-test listen=127.0.0.1:18765`。
+- 测试用配置：`config/mcagent.json`（`identity.mono_players=["Mono_official"]`、`owners=["Banami873"]`、`guard` 指向 `config/mcagent/command-policy.json`）；`ops.json` 仅把 `Mono_official` 设为 op（隔离测试服内，用于发物品）。
+- 地形提示：日志多次出现 `standing on air - force-sending blocks below`；测试区域地形破碎，多个 `/move`、`/nav` 目标返回 `No path to the goal was found.` 或 `Navigation failed after exhausting replans.`。
+
+### 首步结果
+
+| 项 | 判定 | 证据（2026-12-19，隔离测试服 `127.0.0.1:25575`） |
+|---|---|---|
+| 登录 | 通过（4 次） | 12:30:08 首次 `logged in`；12:35:04、12:36:13、12:36:53 重连后 `logged in`/`joined the game`；`/status connected=true` |
+| 真人可见发言 | 通过（3 次，服主确认可见） | 12:41:43/45/46 发 `mcc-visible-1/2/3`，服务端日志为 `<Mono_official> ...`，服主当时以 `Banami873` 在线并确认聊天框可见；此前 12:30:51–53 已发 `mcc-test-chat-1/2/3` |
+| 移动 | 通过（多次成功） | `/move` 前后坐标：`(-50.17,83,-2.51)→(-47.49,83,0.41)`、`(-48.35,83,0.49)→(-45.49,84,0.51)`、`(-47.86,83,-2.5)→(-47.5,83,0.54)`、`(-47.5,83,0.54)→(-50.17,83,-2.51)`。注意 `/move` 返回 ok 不保证到达目标块（UMPK 文档说明需调用方自行校验），有 `ok` 但停在一格外的记录 |
+| 寻路 `/nav` | 通过（3/3） | 目标 `(-43,84,0)`、`(-43,85,2)`、`(-46,84,3)`（range 1），位置 `(-45.49,84,0.51)→(-43.94,84,0.50)→(-42.52,85.2,3.31)→(-45.70,85,3.53)` |
+| 停止 | **不通过（不支持）** | `POST /stop` → `{"ok":false,"error":"unknown path /stop"}`；寻路请求 HTTP 超时后寻路继续执行至到达（`(-45.70,85,3.53)→(-48.12,83,-1.45)`）；只有 `/disconnect` 能中断在途寻路（发起 `(-41.48,84,3.19)→(-50,83,-2)` 后 0.5 s 断线，位置停在 `(-41.7,84,1.8)`，重连后不续走）。核查：MCC 2.0 EA13 的 `DMCBK.Commands` 0.1.0-preview.8 共 41 个命令类，无 Stop/Cancel 命令；UMPK 0.9.0-beta.4 `Navigator` 无停止方法，寻路只接受调用方 `CancellationToken`（桥接 1.0.4 传的是插件生命周期令牌，非请求级） |
+| 重连 | 通过（3 次手动） | `/connect {"server":"127.0.0.1:25575"}` 分别在 12:35:04、12:36:13（服务端重启后）、12:36:53 成功；`/disconnect` 后 20 秒内无自动重连 |
+| 手动下线 60 秒 | 通过（0 次自动重连） | 12:41:52 `/disconnect` → `LocalStop`；t+0/15/30/45/60 s 均 `connected=False, Disconnected, LocalStop`；日志仅 `lost connection: Disconnected`、`left the game`，60 秒内无 `logged in` |
+| 背包/快捷栏（首步外补充） | 通过 | 初始 45 槽全空；`give Mono_official minecraft:iron_sword 1` → 槽 36 `iron_sword×1`；`give ... diamond 3` → 槽 37 `diamond×3`；`/inventory` 与之一致；`/slot 2→1→0` 三次 `held_slot` 分别为 2、1、0 |
+| 真实视觉 | 不可用 | MCC 无渲染画面，桥接无截图接口 |
+| 受限 MCP | 未验证 | 桥接为 HTTP/WS，不是 MCP |
+| 游泳 | 未测 | 未找到/未安排水域；按服主要求先不测 |
+
+### 首步门槛与待决事项
+
+- SPEC 要求首步每项独立 3 次全部成功才进入完整 L1 测试；“停止寻路”无接口，因此**不进入完整 L1 测试**，后续 `skills.py` / `player_client.py` 等保持未实现。
+- 待服主决定（二选一）：(a) 将“停止寻路”记为不支持，交验收判定首步是否算过；(b) 扩展 `mcc-remote-bridge`（本地已有源码：把 `/move`、`/nav` 改为请求级 `CancellationToken` 并新增 `/stop` 路由，需经批准后重装插件并重启 MCC）。
+- 阶段 2 其它能力（完整背包/装备操作、游泳、真实视觉、受限 MCP）均未有通过证据。
