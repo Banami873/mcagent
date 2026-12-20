@@ -631,3 +631,25 @@
 - **最小改动**：`_CHARACTER_ACTION_NAMES` 增加 `online`；移除 `online` 拒绝分支，`_run_character_action` 新增 `online`（无参数，调用 `skills.come_online(requester=requester)` 返回其 message）；工具 description 与 `context.py` 的 embodiment 说明同步为“可主动重新上线，QQ 呼叫时程序也会自动叫醒”；QQ 唤醒的确定性逻辑不变。测试 `test_tools.py` 的“拒绝手动上线”改为“online/login/wake 调用 come_online、带参数被拒”；`FakeSkills` 增 `come_online`。
 - **边界**：已在线返回“角色已经在线”；意外断线不由本动作接管（返回当前状态）；仍受 `features.tools`/角色技能启用门控。仅在 QQ/MC 对话里由模型决定调用，不新增定时自主上线。实机验证待重载后。
 - **结果（10:33）**：插件 `py_compile` 通过；`pytest tests` **278 passed / 0 failed**（`test_mc_character_requires_action_and_online_runs_program` 覆盖 online/login/wake 调用 `come_online`、带未知参数拒绝、非 manual_exit 回显）；`mcagent-body npm test` **68 passed / 0 failed**（执行层未改）。插件仓提交后 post-commit 同步运行目录；**未重载 AstrBot，未实机验证**（需服主重载后再实测“下线 → 主动/被呼叫上线”）。
+
+## 任务注册框架 T0：社区调研、定案与 TODO 落盘（2026-12-20）
+
+- **事项/验收号**：为 G01、G04–G08、G12 的后续复杂任务提供统一注册与执行基础（伐木、挖矿、平地、机械任务等）；本轮只做 T0 文档定案，不改 SPEC/PRD/PLAN 验收标准，不改业务代码、协议副本或运行配置。三仓 HEAD：根 `8017600`（本轮文档提交见其后记录）、`astrbot-plugin` `8d55e2b`、`fabric-mod` `905a47d`；插件仓与模组仓工作区干净，根仓仅遗留未提交的 `testkit/cases/l1.js`（未触碰）。
+- **已有实现与可复用符号**：`astrbot-plugin/mcagent/tasks.py` 的 `TaskManager`（根任务唯一状态机、`stop_hook`、`stop/mark_step/mark_unknown/resolve_unknown`）；`mcagent/skills.py` 的 `CharacterSkills` 与 `stop(task_id=None)`；`mcagent/player_client.py` 的回环白名单客户端；`mcagent-body/src/session.js` 的 `move/follow/flee/swim/shield/interact/equip/toss/eat/sortInventory/turn/walk_through_door/stop` 与 `status()`，`server.js` 白名单路由表与 `_startHazardGuard`；`@wp2508/mineflayer@4.42.10`、`mineflayer-pathfinder@2.4.5`（已锁定，MIT）。
+- **现有测试（基线）**：`mcagent-body` `npm test` **68 passed**；`astrbot-plugin` `pytest tests` **278 passed**。
+- **上游/社区核对（2026-12-20）**：
+  - `Seremor108/mineflayer-bot-framework`（GitHub API `license: null`，未声明许可）：只参考单任务串行、优先级分带、`AbortSignal`、抢占与归属隔离，不复制代码。
+  - `yxengram/minecraft-mcp-server` Autopilot（包声明 Apache-2.0）：参考单身体仲裁、任务注册表、任务事件与 `stop-all`，不整体接入（自带 MCP 工具面/决策模型/策略，会绕过现有任务状态机与审批）。
+  - `hollowc2/Blockhead`（MIT）：参考任务租约、安全 > 主人 > 后台优先级、确定性技能、蓝图为先、写后核对与防循环 watchdog；不并入其 TypeScript 代理与记忆体系。
+  - `mindcraft-bots/mindcraft`（MIT）：仅作取消反面证据（issue #846：协作标志不取消底层寻路）；不采用其人格与代码生成。
+  - `Hgit-1/mineastr-plugin`（AGPL-3.0，NeoForge 1.21.1）：只参考高层目标/原子动作分离，不复制代码。
+  - `mineflayer-task-manager`（npm 标 MIT）：仅 FIFO+延迟，无优先级/抢占/核对，不采用。
+- **方式与不能直接用的证据**：无社区任务框架能原样满足本项目“唯一根任务状态机 + 权限审批 + 单身体抢占 + 真实状态核对 + 26.3 现有原语”；因此新写一层薄内核（拟放 `mcagent-body/src/tasks/`），不重写寻路/物理/挖掘/背包算法，不新增依赖，不恢复 MCP 或 LLM 代码生成。T1 才开始写代码与测试，本轮无实现。
+- **最小改动（本轮）**：
+  - 新增 `docs/features/mono-gameplay/TASK-FRAMEWORK.md`：记录目标/边界、社区取舍、分层与状态归属、注册表契约、`ctx`/层层传递/闭环回路、优先级带（安全 1000 > 自保 900 > 防御 800 > 用户根任务 500 > 空闲维护 300 > 自主 100）、原子能力与授权约束、LLM 调控边界、伐木/挖矿/平地/卸货/蓝图/战斗/鞘翅设计、第一版范围与不做项、T0–T10 阶段及门禁。
+  - 更新 `docs/features/mono-gameplay/TODO.md`：刷新当前提交/重载状态；D 节 P1 并入 T3、P3 转入任务框架；新增 E 节 T0–T10（T0 已勾选，其余待办）。
+  - 追加本段 `dev-log`。未改 `mcagent-body/`、`astrbot-plugin/`、`fabric-mod/`、`testkit/`、协议或运行配置。
+- **关键定案**：任务内核放 Node 执行层，Python `TaskManager` 仍是唯一玩家根任务状态机；sidecar 只保存一次 `run_id` 的临时任务树，不构成第二个根队列；第一版不承诺跨 sidecar 重启续跑；任务循环内模型调用为 0；地形/机械坐标由脚本从区域或蓝图+锚点+朝向计算；鞘翅长距离飞行列为独立预研门禁（未验证前不承诺）。
+- **验证/耗时/模型用量**：本轮为文档工作，无业务代码测试复跑；文档用 `git diff --check` 校验空白，模型用量属工程交互会话、不占 mono 自主预算；耗时约 15 分钟。
+- **未验证/阻塞**：T1–T10 全部未开始；原 P1 的取消审批口径待 T3 确认；卸货/销毁策略与防御阈值需后续服主给规则并在隔离服验证；无正式验收结论。
+- **回退**：`git -C E:/mcagent revert <本轮文档提交>`（或删除 `TASK-FRAMEWORK.md` 并还原 `TODO.md`/`dev-log.md` 对应段落）；不涉及业务代码与运行目录，无 sidecar/AstrBot 重载。
