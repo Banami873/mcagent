@@ -9,11 +9,12 @@
 | 路由 | 语义 |
 |---|---|
 | `GET /health` | 进程存活、版本、会话状态 |
-| `GET /status` | 连接/角色/坐标/生命/饥饿/游戏模式、在线名单、断线原因、`manual_exit`、当前移动请求 |
+| `GET /status` | 连接/角色/坐标/生命/饥饿/游戏模式、在线名单、断线原因、`manual_exit`、`last_exit_at`/`last_exit_reason`、当前移动请求 |
 | `POST /chat` | `{text, request_id}`，以玩家身份发言 |
 | `POST /move` | `{x, y, z, range?, timeout_ms?, request_id?}`，导航到目标附近；到达由 pathfinder 的 `goal_reached` 事件判定，返回到达/被叫停/超时/断线 |
 | `POST /stop` | 取消在途导航（`pathfinder.stop()` + `pathfinder.setGoal(null)`，走上游 `fullStop` 清控制状态并归零水平速度），幂等 |
-| `POST /quit` | 手动退出：断开且不重连（Gate 0 的“手动退出 60 秒不重连”用；`state` 保持 `quit`） |
+| `POST /quit` | 手动退出：断开且不重连（Gate 0 的“手动退出 60 秒不重连”用；`state` 保持 `quit`，记录 `last_exit_at/last_exit_reason`） |
+| `POST /login` | 把手动退出的角色重新上线（仅 `state=quit/manualExit` 可恢复；已在线/连接中幂等；意外断线仍由自动重连处理，返回 `409 not_manual_exit`） |
 
 未知路径一律 `404 unknown_path`；方法不匹配 `405`；请求体上限 8 KB；非回环来源 `403`。
 
@@ -22,7 +23,7 @@
 ```bash
 cd E:/mcagent/mcagent-body
 npm install            # 首次；已带 .npmrc 指向官方源
-npm test               # 28 项单测，替身会话，不连服务器
+npm test               # 68 项单测，替身会话，不连服务器
 npm start              # 默认连 127.0.0.1:25575，角色 Mono_official，协议版本 26.3
 ```
 

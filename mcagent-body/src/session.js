@@ -68,6 +68,8 @@ class Session {
     this.connectedAt = null;
     this.reconnectAttempt = 0;
     this.reconnectTimer = null;
+    this.lastExitAt = null;
+    this.lastExitReason = null;
     this.motion = null; // 当前唯一的移动请求
     this.lastRequestId = null;
     this.chatCount = 0;
@@ -117,6 +119,8 @@ class Session {
     bot.loadPlugin(pathfinder);
 
     bot.once('spawn', () => {
+      // 旧 bot 迟到的 spawn 不得接管已新建的连接
+      if (this.bot !== bot) return;
       this._applyMovements(bot);
       this.state = 'connected';
       this.connectedAt = Date.now();
@@ -126,6 +130,7 @@ class Session {
     });
 
     bot.on('spawn', () => {
+      if (this.bot !== bot) return;
       // mineflayer 每次重生都会再发 spawn；首次连接由下面的 once('spawn') 处理
       if (!this.dead) return;
       this.dead = false;
@@ -140,6 +145,7 @@ class Session {
     });
 
     bot.on('death', () => {
+      if (this.bot !== bot) return;
       this.dead = true;
       this.deathCount += 1;
       const p = bot.entity && bot.entity.position;
@@ -163,14 +169,18 @@ class Session {
     });
 
     bot.on('end', (reason) => {
+      // quit() 已清理旧 bot；login() 后旧 bot 迟到的 end 不得覆盖新连接
+      if (this.bot !== bot) return;
       this._onEnd(reason || 'end');
     });
 
     bot.on('error', (err) => {
+      if (this.bot !== bot) return;
       this.disconnectReason = `error:${err && err.message ? err.message : String(err)}`;
     });
 
     bot.on('kicked', (reason) => {
+      if (this.bot !== bot) return;
       const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
       this.disconnectReason = `kicked:${text}`;
     });
@@ -264,6 +274,8 @@ class Session {
     }
     this.state = 'disconnected';
     this.disconnectReason = this.disconnectReason || `end:${reason}`;
+    this.lastExitAt = Date.now();
+    this.lastExitReason = this.disconnectReason;
     this._scheduleReconnect();
   }
 
@@ -326,6 +338,8 @@ class Session {
         : [],
       disconnect_reason: this.disconnectReason,
       manual_exit: this.manualExit,
+      last_exit_at: this.lastExitAt,
+      last_exit_reason: this.lastExitReason,
       reconnect_attempt: this.reconnectAttempt,
       connected_at: this.connectedAt,
       motion: this._motionView(bot),
@@ -1255,7 +1269,29 @@ class Session {
     this.bot = null;
     this.state = 'quit';
     this.disconnectReason = 'manual_exit';
+    this.lastExitAt = Date.now();
+    this.lastExitReason = 'manual_exit';
     return { quit: true, manual_exit: true };
+  }
+
+  login() {
+    // 已在线/连接中：幂等返回，不新建第二个客户端
+    if (this.state === 'connected' || this.state === 'connecting') {
+      return { login: true, already_online: true, state: this.state };
+    }
+    // 只接管手动退出；意外断线仍由自动重连处理
+    if (!this.manualExit) {
+      const err = new Error('not_manual_exit');
+      err.code = 'not_manual_exit';
+      throw err;
+    }
+    this.manualExit = false;
+    this.reconnectAttempt = 0;
+    this.disconnectReason = null;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    this._connect();
+    return { login: true, already_online: false, state: this.state };
   }
 }
 

@@ -106,6 +106,10 @@ function createHandler(session) {
       await readJson(req);
       return session.quit();
     },
+    'POST /login': async (req) => {
+      await readJson(req);
+      return session.login();
+    },
     'GET /inventory': async () => session.inventory(),
     'POST /sort': async (req) => {
       await readJson(req);
@@ -188,7 +192,7 @@ function createHandler(session) {
         'invalid_option',
       ]);
       const NOT_FOUND = new Set(['item_not_found', 'no_food', 'block_missing', 'player_not_found', 'no_shield', 'shield_unsupported']);
-      const status = err && (err.code === 'not_connected' || err.code === 'dead') ? 409
+      const status = err && (err.code === 'not_connected' || err.code === 'dead' || err.code === 'not_manual_exit') ? 409
         : err && err.code === 'busy' ? 409
           : err && NOT_FOUND.has(err.code) ? 404
             : err && BAD_REQUEST.has(err.code) ? 400

@@ -45,6 +45,13 @@ function fakeSession(overrides = {}) {
       this.state = 'quit';
       return { quit: true, manual_exit: true };
     },
+    login() {
+      calls.push(['login']);
+      if (this.loginError) throw this.loginError;
+      const result = { login: true, already_online: this.state !== 'quit', state: this.state === 'quit' ? 'connecting' : this.state };
+      if (this.state === 'quit') this.state = 'connecting';
+      return result;
+    },
     ...overrides,
   };
   return session;
@@ -171,6 +178,44 @@ test('POST /quit 标记手动退出', async () => {
     const body = await res.json();
     assert.equal(body.manual_exit, true);
     assert.equal(session.state, 'quit');
+  });
+});
+
+test('POST /login 把手动退出的会话重新上线，已在线时幂等', async () => {
+  const session = fakeSession();
+  await withServer(session, async (base) => {
+    const outside = await fetch(`${base}/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    assert.equal(outside.status, 200);
+    const outsideBody = await outside.json();
+    assert.equal(outsideBody.already_online, true);
+    assert.equal(session.calls.filter((c) => c[0] === 'login').length, 1);
+
+    session.state = 'quit';
+    const res = await fetch(`${base}/login`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.login, true);
+    assert.equal(body.already_online, false);
+    assert.equal(body.state, 'connecting');
+    assert.equal(session.calls.at(-1)[0], 'login');
+  });
+});
+
+test('POST /login 意外断线返回 409 not_manual_exit，非法 JSON 返回 400', async () => {
+  const conflict = Object.assign(new Error('not_manual_exit'), { code: 'not_manual_exit' });
+  const session = fakeSession({ state: 'disconnected', loginError: conflict });
+  await withServer(session, async (base) => {
+    const res = await fetch(`${base}/login`, { method: 'POST', body: '{}' });
+    assert.equal(res.status, 409);
+    assert.equal((await res.json()).error, 'not_manual_exit');
+
+    const bad = await fetch(`${base}/login`, { method: 'POST', body: '{oops' });
+    assert.equal(bad.status, 400);
+    assert.equal((await bad.json()).error, 'invalid_json');
   });
 });
 

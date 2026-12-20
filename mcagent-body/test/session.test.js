@@ -524,3 +524,95 @@ test('封闭终点只发 timeout(空路径)：重试 1 次后仍为空则 no_pat
   assert.ok(res.distance > 1);
   assert.ok(res.elapsed_ms < 1000);
 });
+
+test('主动退出记录最后退出时间与原因；login 重新上线且已在线时幂等', () => {
+  const { session, bots } = makeSession();
+  session.start();
+  bots[0].emit('spawn');
+
+  const quitRes = session.quit();
+  assert.equal(quitRes.manual_exit, true);
+  let status = session.status();
+  assert.equal(status.state, 'quit');
+  assert.equal(status.manual_exit, true);
+  assert.equal(status.connected, false);
+  assert.equal(typeof status.last_exit_at, 'number');
+  assert.equal(status.last_exit_reason, 'manual_exit');
+  assert.deepEqual(status.players, []);
+
+  const loginRes = session.login();
+  assert.equal(loginRes.login, true);
+  assert.equal(loginRes.already_online, false);
+  assert.equal(loginRes.state, 'connecting');
+  assert.equal(bots.length, 2, 'login 应新建一个连接');
+  status = session.status();
+  assert.equal(status.state, 'connecting');
+  assert.equal(status.manual_exit, false);
+  assert.equal(status.last_exit_reason, 'manual_exit', '最后退出记录保留为历史');
+
+  bots[1].emit('spawn');
+  assert.equal(session.status().state, 'connected');
+  const again = session.login();
+  assert.equal(again.login, true);
+  assert.equal(again.already_online, true);
+  assert.equal(again.state, 'connected');
+  assert.equal(bots.length, 2, '已在线时 login 不得重复建连');
+});
+
+test('退出后 login 新连接不受旧 socket 迟到事件影响', () => {
+  const { session, bots } = makeSession();
+  session.start();
+  bots[0].emit('spawn');
+  session.quit();
+  session.login();
+  bots[1].emit('spawn');
+
+  // 旧 bot 迟到的 error/kicked/end/spawn 都不应污染新连接状态
+  bots[0].emit('error', new Error('late'));
+  bots[0].emit('kicked', 'late');
+  bots[0].emit('end', 'late');
+  bots[0].emit('spawn');
+  const status = session.status();
+  assert.equal(status.state, 'connected');
+  assert.equal(status.connected, true);
+  assert.equal(status.manual_exit, false);
+  assert.equal(status.disconnect_reason, null);
+  assert.equal(bots.length, 2);
+});
+
+test('意外断线不走 login（仍自动重连），login 抛 not_manual_exit', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+  bots[0].emit('end', 'socketClosed');
+  assert.equal(session.status().state, 'disconnected');
+  assert.equal(typeof session.status().last_exit_at, 'number');
+  assert.equal(session.status().last_exit_reason, 'end:socketClosed');
+
+  assert.throws(() => session.login(), (err) => err.code === 'not_manual_exit');
+  assert.equal(bots.length, 1, '意外断线时 login 不得额外新建连接');
+  t.mock.timers.tick(1000);
+  assert.equal(bots.length, 2, '原自动重连计划不受影响');
+  t.mock.timers.reset();
+});
+
+test('退出后 login 清零重连计数并立即可用，不等旧退避定时器也不重复建连', (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { session, bots } = makeReconnectSession();
+  session.start();
+  bots[0].emit('spawn');
+  bots[0].emit('end', 'down');
+  assert.equal(session.status().reconnect_attempt, 1);
+
+  session.quit();
+  const res = session.login();
+  assert.equal(res.already_online, false);
+  assert.equal(bots.length, 2, 'login 立即新建连接，不等退避');
+  assert.equal(session.status().reconnect_attempt, 0);
+  bots[1].emit('spawn');
+  assert.equal(session.status().state, 'connected');
+  t.mock.timers.tick(60 * 1000);
+  assert.equal(bots.length, 2, '旧退避定时器不得再次建连');
+  t.mock.timers.reset();
+});
