@@ -631,3 +631,10 @@
 - **最小改动**：`_CHARACTER_ACTION_NAMES` 增加 `online`；移除 `online` 拒绝分支，`_run_character_action` 新增 `online`（无参数，调用 `skills.come_online(requester=requester)` 返回其 message）；工具 description 与 `context.py` 的 embodiment 说明同步为“可主动重新上线，QQ 呼叫时程序也会自动叫醒”；QQ 唤醒的确定性逻辑不变。测试 `test_tools.py` 的“拒绝手动上线”改为“online/login/wake 调用 come_online、带参数被拒”；`FakeSkills` 增 `come_online`。
 - **边界**：已在线返回“角色已经在线”；意外断线不由本动作接管（返回当前状态）；仍受 `features.tools`/角色技能启用门控。仅在 QQ/MC 对话里由模型决定调用，不新增定时自主上线。实机验证待重载后。
 - **结果（10:33）**：插件 `py_compile` 通过；`pytest tests` **278 passed / 0 failed**（`test_mc_character_requires_action_and_online_runs_program` 覆盖 online/login/wake 调用 `come_online`、带未知参数拒绝、非 manual_exit 回显）；`mcagent-body npm test` **68 passed / 0 failed**（执行层未改）。插件仓提交后 post-commit 同步运行目录；**未重载 AstrBot，未实机验证**（需服主重载后再实测“下线 → 主动/被呼叫上线”）。
+
+## 补充：P1 任务观测与按任务取消（方案 A 并进 mc_character，2026-12-20 10:50）
+
+- **验收号/事项**：G01/G08/G12 的任务状态机可观测性补充（不改 SPEC/PRD/PLAN，不新增审批）；服主选“方案 A 并进 `mc_character`”，取消免审批。
+- **复用**：`mcagent/tasks.py` 的 `TaskManager.get/list_tasks/active_task/stop`（已有）；`skills.py` 的 `CharacterSkills.stop(task_id)` 与 `_audit`（已有按 task_id 取消、落库后经 `stop_hook` 立即发 `/stop`）；`main.py` 的 `mc_character` 分发与 `_check_tool_arg_keys`/`_tool_str_arg`、`_last_stop_task` 等待逻辑；`skills.py` `STATE_LABELS`/时间格式化风格。
+- **最小改动**：`skills.py` 增 `TASK_STATUS_LABELS`、`format_task(task)`、`CharacterSkills.tasks_summary(task_id=None)`（只读：当前活动任务 + 最近至多 5 条任务，字段 task_id/状态/目标/请求人/最后步骤/更新时间/原因；指定 task_id 查单条或提示不存在）；`main.py` `_CHARACTER_ACTION_NAMES` 增 `tasks`，别名 `cancel→stop`，`stop` 支持可选 `args.task_id`（不填同现状叫停当前活动任务），`cancel` 与 `stop` 共用实现；工具描述同步。
+- **边界**：`tasks` 只读、只含 mono 自己角色的任务记录（不含其他玩家隐私）；`stop/cancel` 免审批，仍写 `character.stop` 审计；`stop_hook` 失败仍提示用角色状态核对；不新增第 4 个工具。实机重载验证待续。
