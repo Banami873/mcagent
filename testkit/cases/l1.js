@@ -331,6 +331,52 @@ function cases() {
     },
   });
   add({
+    route: 'POST /follow', case: 'follow_arrives_and_stops', method: 'POST', path: '/follow',
+    body: { player: 'TestFollower', range: 3, timeout_ms: 15000, request_id: 'tk-follow-arrive' },
+    input: '甲(-4.5,111,8.5)、TestFollower(4.5,111,8.5) 相距 9 格 → POST /follow range=3，等距离 ≤3 后 /stop（成功到位路径）',
+    needsFollower: true,
+    waitBefore: waitAliveAndGoHome,
+    prepare: [
+      `tp ${cfg.PLAYER} -4.5 111 8.5`,
+      'tp TestFollower 4.5 111 8.5',
+    ],
+    prepareDelayMs: 900,
+    expect: async (res, ctx) => {
+      if (res.status !== 200 || !res.json || res.json.following !== true) {
+        return verdict(false, `启动跟随失败：${res.status} ${JSON.stringify(res.json)}`);
+      }
+      const start = await status();
+      const startX = start && start.self ? start.self.x : null;
+      const t0 = Date.now();
+      let min = null;
+      let within = null;
+      while (Date.now() - t0 < 12000) {
+        await sleep(250);
+        const s = await status();
+        const m = s && s.motion;
+        if (!m || m.type !== 'follow') break;
+        if (typeof m.distance === 'number') {
+          if (min === null || m.distance < min) min = m.distance;
+          if (m.distance <= 3) {
+            within = { distance: m.distance, elapsed_ms: Date.now() - t0, pos: s.self && { x: s.self.x, y: s.self.y, z: s.self.z } };
+            break;
+          }
+        }
+      }
+      const stopped = await ctx.request('POST', '/stop', { request_id: 'tk-follow-arrive-stop' });
+      await sleep(1200);
+      const after = await status();
+      const moved = startX !== null && after.self ? Math.abs(after.self.x - startX) : 0;
+      const ok = Boolean(within) && moved >= 3 && after.motion === null
+        && stopped.status === 200 && stopped.json && stopped.json.stopped === true
+        && after.last_follow && after.last_follow.reason === 'stopped';
+      return verdict(
+        ok,
+        `到位=${JSON.stringify(within)}；min_distance=${min}；位移≈${moved.toFixed(2)} 格；stop=${stopped.status}/${stopped.json && stopped.json.stopped}；last_follow=${JSON.stringify(after.last_follow)}；motion_after=${JSON.stringify(after.motion)}`
+      );
+    },
+  });
+  add({
     route: 'POST /flee', case: 'flee_with_threat', method: 'POST', path: '/flee',
     body: { timeout_ms: 5000, request_id: 'tk-flee-1' },
     input: '等复活并回起点; 脚下附近放岩浆 → POST /flee（反向移动；最后执行）',
