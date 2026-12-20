@@ -671,3 +671,35 @@
 - **耗时/模型用量**：本轮约 25 分钟；编码/单测属工程会话，不占 mono 自主 Token 预算；未调用游戏模型。
 - **未验证 / 阻塞**：T2 原语尚未落地（`act/observe` 目前为注入替身；损坏/放置/拾取/战斗/选工具、范围校验、写后核对与隔离服逐项冒烟未做）；T3 Python 薄桥接与 HTTP 路由未做（`server.js` 未改，任务目录/提交/查询/取消尚未暴露）；未实机验证；正式验收仍由验收助手独立复核。
 - **回退**：`git -C E:/mcagent revert <本轮提交>`（或删除 `mcagent-body/src/tasks/`、`mcagent-body/test/tasks-*.test.js` 并还原 `TODO.md`/`dev-log.md` 对应段落）；无运行目录、sidecar 或 AstrBot 变更。
+
+## 任务框架 T2/T3：原子能力层与 Python 薄桥接（2026-12-20 12:29–）
+
+- **验收号/事项**：任务注册与执行框架 T2（原子能力层）与 T3（Python 薄桥接，吸收原 P1 任务观测/取消）；关联 G01、G04–G08、G12 的后续复杂任务执行基础。不改 SPEC/PRD/PLAN 验收标准，不改协议副本、不连正式服、不重载 AstrBot。
+- **复用清单（动手前核对）**：
+  - 已有实现与可复用符号：`mcagent-body/src/session.js` 的 `move/follow/flee/swim/walkThroughDoor/turn/shield/interact/inventory/sortInventory/equip/toss/eat/stop/status`（薄适配为可取消原语）；`@wp2508/mineflayer@4.42.10` 的 `bot.dig/stopDigging/placeBlock/attack/blockAt/entities` 与 `mineflayer-pathfinder@2.4.5` 的 `bot.pathfinder.bestHarvestTool`（MIT，锁定版本未变，无新依赖）；Node 内置 `AbortSignal`；Python 现有 `TaskManager`（唯一根任务状态机）、`player_client.McagentBodyClient`、`CharacterSkills`、`mc_character` 工具与 `TaskManager.stop_hook`；SQLite 迁移框架 `StateStore`。
+  - 选择：适配/薄封装，不复制外部代码、不引入第二套任务队列或任务框架（社区许可与不兼容证据见 T0 段）。
+  - 不能直接用的证据：现有 `session.*` 方法不接收取消信号，需外层 `AbortSignal` 监听调用 `session.stop()` 并核对取消；上游 mineflayer 的 dig/place/attack 无范围校验、写后核对与取消封装；Python `tasks.py` 无 `run_id`/任务名映射，工具无任务目录/提交/查询/取消入口。
+  - 最小改动：新增 `mcagent-body/src/capabilities/{index,scope}.js`、`src/tasks/runtime.js`，改 `src/tasks/kernel.js`（抽出非阻塞 `start`，`submit` 语义不变）与 `src/server.js`（白名单 `/tasks/*` 路由）；Python 改 `player_client.py`、`tasks.py`、`state.py`（v7）、`skills.py`、`main.py` 与对应测试。
+- **T2 实现**：
+  - `capabilities/scope.js`：`scope` 支持 `regions:[{id?,min,max}|数组]`、`protected_blocks`（默认保护基岩/屏障/命令方块/传送门/刷怪笼等）、`allowed_blocks`、`allow_discard`、`attack_range`（默认 4，最大 8）；写方块/交互/开门必须落在授权区域内，无授权区域 fail-closed `out_of_scope`；受保护方块 `protected_block`，超允许清单 `block_not_allowed`。
+  - `capabilities/index.js`：`createCapabilityExecutor({ session, reach=4.5, attackIntervalMs=600 })` 与 `createObserver`；薄适配 `move/follow/flee/swim/walk_through_door/turn/shield/interact/inventory/sort/equip/toss/eat`，新增 `dig/place/collect/attack/select_tool`。
+  - 写后核对：`dig` 核对挖后方块名变化；`place` 核对主手物品/依托方块/目标空位，放置后方块名等于物品名；`toss` 需 `allow_discard=true` 并核对背包数量精确减少；`attack` 核对目标死亡/消失，循环内可取消且取消后不再挥击。`interact` 目前只核对目标方块仍存在（未核对门开/按钮状态，待隔离服冒烟确认）。
+  - 安全边界：`attack` 只接受敌对生物名单（玩家/被动/非敌对 `protected_target`）且限 `attack_range`（越界 `out_of_range`）；`dig/place/interact` 距离 >4.5 拒绝 `out_of_range`；`place` 不自动切物品（主手不符 `wrong_item`）；`select_tool` 直接复用 `pathfinder.bestHarvestTool(block)`，无工具返回 `{tool:null}`；`collect` 只拾取半径内 `name==='item'` 掉落实体并核对实体移除。
+  - 取消传播：所有原语响应 `AbortSignal`（`preempted/cancelled/timeout` 映射为 `TaskError`）；移动/跟随/游泳/过门/举盾/交互类在取消时调用 `session.stop()` 停止路径与释放格挡；取消后不再发起新动作。
+  - 启用门禁：`BASE_CAPABILITIES` 为既有已冒烟 L1 动作，`NEW_CAPABILITIES`（dig/place/collect/attack/select_tool）**默认关闭**；`MCAGENT_CAPABILITIES` 环境变量可显式列出启用集合（未知名忽略，fail-closed）。
+- **T3 实现**：
+  - sidecar 白名单路由（仅注入任务内核时存在）：`GET /tasks/catalog`（`{tasks}`）、`POST /tasks/run`（`run_id/task/params/scope?/timeout_ms?`，非阻塞受理）、`GET /tasks/status`（租约/活动/挂起/runs）、`POST /tasks/cancel`（`run_id/reason?`）；错误码映射 400/404/409（`unknown_task/invalid_params/raw_coordinates_rejected/missing_capability` → 400；`busy/duplicate_run_id` → 409；`not_found` → 404）。`src/tasks/runtime.js` 默认注册表为空（T4 起注册任务），目录只显示可用非实验任务。
+  - `tasks.py`：`TaskManager.attach_run/set_run_status/apply_run_result`；根任务仍单活动且无隐藏队列；`succeeded→completed`，`failed→failed`，`cancelled→stopped`，`blocked/preempted` → 运行中转 `paused`、否则 `failed`；`unknown_result` 不自动完成（仍须核对）；`state.py` `SCHEMA_VERSION=7` 为 `task` 增加 `task_name/task_params/run_id/run_status`（v5 部分旧库缺任务表时先补表再加列）。
+  - `skills.py`：`task_catalog()` 紧凑列出任务名/用途/语义参数；`submit_task(task, params, task_id?, requester)` 校验任务名/对象参数/大小与在线/死亡，创建根任务并绑定 `run_id=task_id`，先记 `intent:task_run` 再调 `client.task_run`；超时/不可达标记 `unknown_result` 且不自动重发；侧车拒绝则 `failed`；`task_status(task_id?)` 合并本地状态与后端运行状态并回写结果，后端重启找不到运行只提示不改状态；`stop` 仍为取消入口。`player_client.McagentBodyClient` 新增 `task_catalog/task_run/task_status/task_cancel`（仅回环白名单路由）。
+  - `main.py`：`mc_character` 新增动作 `task_catalog`（别名 `tasks`）、`task_submit`、`task_status`、`task_cancel`，严格校验参数键（`task_submit` 仅 `task/params/task_id`，`params` 必须对象，逐块坐标由 sidecar 拒绝）；工具说明更新为“只填任务名与语义参数、不填逐块坐标”；`_send_character_stop` 任务有 `run_id` 时优先走 `/tasks/cancel`，失败再 `/stop` 兜底，旧移动任务保持 `/stop`。
+- **测试**：
+  - Node 新增 `test/capabilities.test.js`（9 项：范围/保护/越界、dig 核对与取消、超距、place 依托/物品/核对、select_tool 上游复用与核对、attack 敌对名单/半径/取消后停手、collect、toss 授权与核对、move 取消停会话、interact 范围、observer）与 `test/tasks-routes.test.js`（3 项：目录过滤、非阻塞提交/状态轮询、非法参数/坐标/缺能力/重复/忙碌无队列、取消与 404、无内核时 404）。
+  - Python 新增/更新：`test_tasks.py` +2（run 绑定/结果映射、未知结果不自动完成）、`test_skills.py` +5（目录/提交绑定审计/非法输入离线死亡第二任务/后端拒绝与结果未知/状态同步与重启）、`test_tools.py` +2（task_* 动作参数与分发、停止钩子优先取消并兜底）、`test_player_client.py` 白名单增加任务路由与 payload 断言。
+  - 复跑：`cd E:/mcagent/mcagent-body && npm test` → **111 passed / 0 failed / 0 cancelled**（原 99 + 12）；`cd E:/mcagent/astrbot-plugin && E:/miniforge3/python.exe -m py_compile main.py mcagent/*.py ...` 通过；`E:/miniforge3/python.exe -m pytest -p no:cacheprovider tests` → **287 passed / 3 warnings**（原 278 + 9 新增，另 1 项客户端白名单测试按新增路由更新）。
+  - 预期/实际：预期注册表过滤/参数拒绝/非阻塞受理/取消传播/写后核对/范围拒绝/任务状态映射均通过，实际全过；组合运行偶发一次失败因测试固定 30ms 等待，已改轮询后连续 5 次 0 失败。
+- **耗时/模型用量**：本轮约 35 分钟；编码/单测属工程会话，不占 mono 自主 Token 预算；任务回路与测试中模型调用均为 0。
+- **未验证 / 阻塞**：
+  - T2 隔离服逐项冒烟（dig/place/collect/attack/select_tool 与真实 26.3 行为、interact 写后状态）**未做**，需服主批准隔离测试服 + sidecar；通过前新原语保持默认关闭，不对任务目录暴露。
+  - T3 未重载 AstrBot、未实机；当前 sidecar 默认注册表为空（无已注册任务），`task_catalog` 会返回暂无任务；`scope` 尚未由 Python 任务提交路径传入（T4 起为具体任务下发授权区域），无 scope 时写原语按设计拒绝；取消动作免审批口径仍待服主确认（当前未另加审批门禁）。
+  - 未连接真实服务器；正式验收仍由验收助手独立复核。
+- **回退**：根仓 `git -C E:/mcagent revert <本轮提交>`（删除 `src/capabilities/`、`src/tasks/runtime.js`、新增测试并还原改动文件）；插件仓 `git -C E:/mcagent/astrbot-plugin revert <本轮提交>`（还原 `main.py`/`mcagent/*` 与测试；注意 post-commit 已同步运行目录，需重载才生效，未重载前运行进程不加载新代码）；回退后旧状态库 v7 列保留不影响旧逻辑。

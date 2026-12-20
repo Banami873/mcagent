@@ -5,6 +5,7 @@
 
 const http = require('node:http');
 const { createSession } = require('./session');
+const { createTaskRuntime, parseCapabilities } = require('./tasks/runtime');
 
 const VERSION = '0.1.0';
 const MAX_BODY_BYTES = 8 * 1024;
@@ -64,7 +65,8 @@ function readJson(req) {
   });
 }
 
-function createHandler(session) {
+function createHandler(session, options = {}) {
+  const kernel = options.kernel || null;
   const routes = {
     'GET /health': async () => ({
       ok: true,
@@ -141,6 +143,21 @@ function createHandler(session) {
     },
   };
 
+  if (kernel) {
+    routes['GET /tasks/catalog'] = async () => ({ tasks: kernel.catalog() });
+    routes['GET /tasks/status'] = async () => kernel.status();
+    routes['POST /tasks/run'] = async (req) => {
+      const body = await readJson(req);
+      const accepted = await kernel.start(body);
+      return { ok: true, ...accepted };
+    };
+    routes['POST /tasks/cancel'] = async (req) => {
+      const body = await readJson(req);
+      const result = await kernel.cancel(body.run_id, body.reason || 'cancelled');
+      return { ok: true, ...result };
+    };
+  }
+
   const allowedMethods = new Map();
   for (const key of Object.keys(routes)) {
     const [method, path] = key.split(' ');
@@ -189,11 +206,18 @@ function createHandler(session) {
       const BAD_REQUEST = new Set([
         'invalid_target', 'empty_text', 'text_too_long', 'invalid_item', 'invalid_destination',
         'invalid_count', 'not_food', 'food_full', 'not_interactable', 'out_of_range', 'invalid_player',
-        'invalid_option',
+        'invalid_option', 'invalid_params', 'invalid_scope', 'unknown_task', 'raw_coordinates_rejected',
+        'missing_capability', 'task_unavailable', 'invalid_definition', 'capability_unavailable',
+        'out_of_scope', 'protected_block', 'block_not_allowed', 'discard_not_allowed', 'invalid_support',
+        'wrong_item', 'no_held_item', 'protected_target', 'not_hostile',
       ]);
-      const NOT_FOUND = new Set(['item_not_found', 'no_food', 'block_missing', 'player_not_found', 'no_shield', 'shield_unsupported']);
+      const CONFLICT = new Set(['busy', 'duplicate_run_id', 'target_occupied', 'target_alive']);
+      const NOT_FOUND = new Set([
+        'item_not_found', 'no_food', 'block_missing', 'player_not_found', 'no_shield',
+        'shield_unsupported', 'entity_not_found', 'not_found',
+      ]);
       const status = err && (err.code === 'not_connected' || err.code === 'dead' || err.code === 'not_manual_exit') ? 409
-        : err && err.code === 'busy' ? 409
+        : err && CONFLICT.has(err.code) ? 409
           : err && NOT_FOUND.has(err.code) ? 404
             : err && BAD_REQUEST.has(err.code) ? 400
               : 500;
@@ -202,8 +226,8 @@ function createHandler(session) {
   };
 }
 
-function createServer(session) {
-  return http.createServer(createHandler(session));
+function createServer(session, options = {}) {
+  return http.createServer(createHandler(session, options));
 }
 
 function main() {
@@ -226,7 +250,11 @@ function main() {
     log: (msg) => console.log(`[body] ${msg}`),
   });
 
-  const server = createServer(session);
+  const taskRuntime = createTaskRuntime({
+    session,
+    capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
+  });
+  const server = createServer(session, { kernel: taskRuntime.kernel });
   server.listen(port, host, () => {
     console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);
   });

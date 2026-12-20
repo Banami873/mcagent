@@ -560,7 +560,7 @@ function createKernel(options = {}) {
     startAttempt(newEntry);
   }
 
-  function submit(opts = {}) {
+  function launch(opts = {}) {
     return serial(async () => {
       if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
         throw new TaskError('invalid_params', 'submit 参数必须为对象');
@@ -611,8 +611,24 @@ function createKernel(options = {}) {
       runs.set(runId, entry);
       if (active) await preemptActive(entry);
       else startAttempt(entry);
-      return { promise: entry.submit_promise };
-    }).then((box) => box.promise);
+      return entry;
+    });
+  }
+
+  async function submit(opts = {}) {
+    const entry = await launch(opts);
+    return entry.submit_promise;
+  }
+
+  // 非阻塞受理：校验、抢占并启动后立即返回受理信息；任务在后台继续运行，结果用 status/事件查询。
+  async function start(opts = {}) {
+    const entry = await launch(opts);
+    return {
+      accepted: true,
+      run_id: entry.run_id,
+      task: entry.def.name,
+      status: entry.result ? entry.result.status : entry.state,
+    };
   }
 
   function cancel(runId, reason = 'cancelled') {
@@ -703,7 +719,7 @@ function createKernel(options = {}) {
     return registry.catalog(caps);
   }
 
-  return { submit, cancel, stopAll, status, events, onEvent, catalog };
+  return { submit, start, cancel, stopAll, status, events, onEvent, catalog };
 }
 
 module.exports = {

@@ -1,6 +1,6 @@
 # MC Agent 待办清单（2026-12-20）
 
-> 状态说明：状态以 [`dev-log.md`](dev-log.md) 为准；`[x]` 表示已完成并记录，`[ ]` 表示待办或待验证。2026-12-20 任务注册与执行框架 T0 文档定案（[`TASK-FRAMEWORK.md`](TASK-FRAMEWORK.md)），T1 Node 任务内核与假会话单测已完成（业务代码仅新增 `mcagent-body/src/tasks/` 与 3 个单测文件）。当前：根仓本次提交见 `git log`；插件仓 `8d55e2b`（已同步运行目录，待重载验证 `online`）；执行层 `mcagent-body` 单测 **99 项**（原 68 + 任务框架 31）。
+> 状态说明：状态以 [`dev-log.md`](dev-log.md) 为准；`[x]` 表示已完成并记录，`[ ]` 表示待办或待验证。2026-12-20 任务注册与执行框架 T0 定案（[`TASK-FRAMEWORK.md`](TASK-FRAMEWORK.md)），T1 内核、T2 原子能力层代码与单测、T3 Python 薄桥接与单测已完成（**T2 隔离服冒烟、T3 重载/实机未做**；新原语默认关闭，待冒烟后经 `MCAGENT_CAPABILITIES` 启用；P1 观测/取消已并入）。当前：根仓本次提交见 `git log`；插件仓本轮提交见 `astrbot-plugin git log`（post-commit 同步运行目录，待重载）；执行层 `mcagent-body` 全量单测 **111 项**；插件 `pytest tests` **287 项**。未连接真实服务器、未实机验证。
 
 ## A. 需要服主决定或操作（当前阻塞）
 
@@ -29,7 +29,7 @@
 
 ## D. 后续功能候选（对照 MineAstr 差距，按建议优先级）
 
-- [ ] **P1 任务观测/取消**：不再单独立项，并入任务框架 T3（统一任务目录、查询、取消入口）；取消是否免审批随 T3 一并确认。
+- [x] **P1 任务观测/取消**：已并入任务框架 T3：`mc_character` 新增 `task_catalog` / `task_submit` / `task_status` / `task_cancel`，sidecar 白名单路由 `/tasks/catalog`、`/tasks/run`、`/tasks/status`、`/tasks/cancel`；停止可直达取消路由。取消动作是否免审批口径仍待服主确认（当前未另加审批层）。
 - [ ] **P2 工具按场景再裁剪**：评估启用 AstrBot `skills_like` 或按“是否有在线角色/管理员/场景”拆分工具描述；涉及运行配置时先报服主。
 - [ ] **P3 多步任务/任务图**：转入任务框架（见下节 E），原“固定 action 扩展为多步计划”由注册任务树承接。
 - [ ] **后续按需**：截图异步审批、临时保护区、地区活动摘要、主动聊天独立循环、寻路挂起恢复。
@@ -40,9 +40,9 @@
 方向：任务内核放在 `mcagent-body`（Node），Python 控制面只做根任务状态机、授权与薄桥接；底层动作统一为共享原语，安全/防御反射可抢占，紧循环不调用模型。以下按阶段推进，业务代码尚未开始：
 
 - [x] **T0 定案与文档**：社区取舍、优先级带、状态归属、第一版范围与不做项、分阶段 TODO 写入 `TASK-FRAMEWORK.md`、本文件与 `dev-log.md`；无业务代码改动。
-- [x] **T1 Node 任务内核**：`mcagent-body/src/tasks/` 的注册表（定义/参数校验/原始坐标拒绝/目录过滤）、内核（单身体租约、优先级抢占与 LIFO 重入、取消传播、超时、子任务树、事件）、上下文与回路守卫（无进展/振荡/连续失败/上限/单步超时）、假会话单测 31 项全过（执行层合计 99 项）。
-- [ ] **T2 原子能力层**：现有动作薄适配 + 补破坏/放置/拾取/战斗/选工具；范围校验、写后核对、隔离服逐项冒烟。
-- [ ] **T3 Python 薄桥接**：`player_client`/`tasks.py`/`skills.py`/`main.py` 任务目录、提交、查询、取消；吸收 P1；根任务状态与 `run_id` 映射；停止直达 sidecar。
+- [x] **T1 Node 任务内核**：`mcagent-body/src/tasks/` 的注册表（定义/参数校验/原始坐标拒绝/目录过滤）、内核（单身体租约、优先级抢占与 LIFO 重入、取消传播、超时、子任务树、事件、非阻塞 `start`）、上下文与回路守卫（无进展/振荡/连续失败/上限/单步超时）、假会话单测 31 项全过。
+- [ ] **T2 原子能力层**（代码与单测完成；**隔离服逐项冒烟待服主批准，未验证**）：`mcagent-body/src/capabilities/` 薄适配现有 move/follow/flee/swim/walk_through_door/turn/shield/interact/inventory/sort/equip/toss/eat，并补 dig/place/collect/attack/select_tool；区域/保护方块/允许清单/丢弃授权/攻击半径校验、写后核对、取消与 `AbortSignal` 传播、`createObserver`；新原语默认关闭（fail-closed）。
+- [x] **T3 Python 薄桥接**：`player_client.py` 任务接口；`tasks.py` 迁移 v7 增加 `run_id/task_name/task_params/run_status` 与 `attach_run/set_run_status/apply_run_result`；`skills.py` 任务目录/提交/查询；`main.py` `mc_character` 新增 `task_catalog/task_submit/task_status/task_cancel`；`_send_character_stop` 有 `run_id` 时优先走 `/tasks/cancel` 并保留 `/stop` 兜底；状态 `SCHEMA_VERSION=7`。单测全过；**未重载、未实机**。
 - [ ] **T4 竖切一（移动 + 伐木）**：先迁 `move.to`，再做 `woodcut.gather` 单树到小批量（扫描、砍净、拾取、背包满子任务、防御抢占恢复）。
 - [ ] **T5 平地闭环**：`terrain.flatten` 小区域（脚本算坐标、按方块选工具、挖填、清理、流体/保护方块阻塞）。
 - [ ] **T6 挖矿闭环**：`mine.collect`（授权范围可见矿物、工具、拾取、背包、复杂地形与怪物）。
