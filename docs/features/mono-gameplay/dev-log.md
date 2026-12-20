@@ -653,3 +653,21 @@
 - **验证/耗时/模型用量**：本轮为文档工作，无业务代码测试复跑；文档用 `git diff --check` 校验空白，模型用量属工程交互会话、不占 mono 自主预算；耗时约 15 分钟。
 - **未验证/阻塞**：T1–T10 全部未开始；原 P1 的取消审批口径待 T3 确认；卸货/销毁策略与防御阈值需后续服主给规则并在隔离服验证；无正式验收结论。
 - **回退**：`git -C E:/mcagent revert <本轮文档提交>`（或删除 `TASK-FRAMEWORK.md` 并还原 `TODO.md`/`dev-log.md` 对应段落）；不涉及业务代码与运行目录，无 sidecar/AstrBot 重载。
+
+## 任务框架 T1：Node 任务内核与假会话单测（2026-12-20 11:51–）
+
+- **验收号/事项**：任务注册与执行框架 T1（为 G01、G04–G08、G12 的后续复杂任务提供统一内核）；只新增执行层任务内核与假会话单测，不改 SPEC/PRD/PLAN 验收标准，不改协议、Python 插件、模组、`server.js` 路由或运行配置。
+- **已有实现与可复用符号**：`mcagent-body/src/session.js` 的 `move/follow/flee/swim/shield/interact/equip/toss/eat/sortInventory/turn/walk_through_door/stop/status`（T2 再薄适配为原语）；Node 内置 `AbortController`、`node:test`；锁定依赖 `@wp2508/mineflayer@4.42.10`、`mineflayer-pathfinder@2.4.5`（MIT，版本未变，无新依赖）。社区任务框架许可与取舍见 T0 段，本轮未复制任何外部代码。
+- **现有测试（基线）**：执行层 `mcagent-body` `npm test` **68 passed / 0 failed**（Node v22.23.4）。
+- **最小改动（新增文件，不改既有源码/路由）**：
+  - `mcagent-body/src/tasks/errors.js`：`TaskError(code, message, detail)`。
+  - `mcagent-body/src/tasks/registry.js`：`createRegistry()`；`define` 校验任务名、重复、必填字段、优先级带（100/300/500/800/900/1000）、`preempt`（`restart-step`/`restart-task`）、`requires`、`timeoutMs` 与参数 schema；参数类型字符串（id/`*_id`/`int>=N`/`number>=N`/`enum:`/`facing`/`bool`/`string`，支持 `?` 可选）+ 同步自定义 `validate`；原始坐标与坐标列表（`coords/positions/points/targets/blocks...`、`[x,y,z]`、`{x,y,z}`、嵌套）一律 `raw_coordinates_rejected`；`availability`/`catalog` 只暴露非实验且 `requires ⊆ 已启用且冒烟通过原语` 的任务。
+  - `mcagent-body/src/tasks/loop.js`：`runLoop`/`createGuard`；守卫项：`maxIterations`、`noProgressLimit`（只有新的 `checkpoint` 签名算已核对进展，重复签名/仅 `progress` 上报不计）、`oscillation`（最近 4 个 checkpoint 签名 A,B,A,B）、`maxConsecutiveFailures`（同码连续失败超过 2 次转 `blocked/repeated_failure`）、取消/抢占/超时信号立即收口。
+  - `mcagent-body/src/tasks/kernel.js`：`createKernel({ registry, capabilities, act, observe, settleMs, maxDepth, now })`；单身体租约与 `busy` 拒绝（无隐藏队列，同优先级不抢占）；更高优先级带抢占（安全 1000 > 自保 900 > 防御 800 > 用户 500 > 维护 300 > 自主 100），抢占时吊销尝试并 `abort('preempted')`、限定等待在途任务退场、LIFO 恢复并重入（`restart-step` 保留 `shared`，`restart-task` 重置 `shared` 与最后进度）；`cancel(run_id, reason)` 立即结算 cancelled 并递归传播到子任务/在途原语，挂起中的根任务取消后不再恢复；`stopAll` 取消活动与挂起项；任务/单步超时；`ctx.observe/act/task/progress/checkpoint/escalate/loop`，`ctx.task` 校验子任务、参数、能力、原始坐标与 `maxDepth`，返回统一 `{status, reason?, data?}`（失败/阻塞结构化返回，取消/抢占上抛收口）；`escalate` 只发紧凑事件且选项最多 4 个，循环内模型调用为 0；事件 `task_started/task_progress/task_checkpoint/task_preempted/task_resumed/task_escalated/subtask_started/subtask_done/task_done` 单调 `seq`，不含私有内容与参数。
+  - `mcagent-body/src/tasks/index.js`：模块出口。
+  - 新增单测：`test/tasks-registry.test.js`（6 项）、`test/tasks-loop.test.js`（10 项）、`test/tasks-kernel.test.js`（15 项），共 **31 项**；假会话以注入的 `act/observe` 替身模拟在途动作、取消信号、抢占与超时，不连真实服务器。
+- **覆盖门禁**：注册与参数校验（重复/非法定义、必填可选/未知/枚举/自定义校验、原始坐标拒绝、目录过滤）；单身体（第二根任务 `busy`、重复 `run_id` 拒绝、动作最大并发 1）；抢占重入（防御抢占原任务、安全→防御→原任务 LIFO、`restart-step`/`restart-task`、旧上下文被吊销后 `ctx.act` 返回 `preempted`）；停止传播（嵌套子任务取消、挂起根任务取消、`stopAll`、取消后不再发起动作）；无进展/振荡/连续失败/迭代上限/任务超时/单步超时；事件顺序与 `seq` 连续；子任务统一结果与 `maxDepth`；`escalate` 选项上限。
+- **复跑命令与结果**：`cd E:/mcagent/mcagent-body && npm test` → **99 passed / 0 failed**（68 原有 + 31 新增）；`node --test test/tasks-kernel.test.js test/tasks-loop.test.js test/tasks-registry.test.js` 连续 3 次均 **31 passed / 0 failed**，无未处理拒绝。
+- **耗时/模型用量**：本轮约 25 分钟；编码/单测属工程会话，不占 mono 自主 Token 预算；未调用游戏模型。
+- **未验证 / 阻塞**：T2 原语尚未落地（`act/observe` 目前为注入替身；损坏/放置/拾取/战斗/选工具、范围校验、写后核对与隔离服逐项冒烟未做）；T3 Python 薄桥接与 HTTP 路由未做（`server.js` 未改，任务目录/提交/查询/取消尚未暴露）；未实机验证；正式验收仍由验收助手独立复核。
+- **回退**：`git -C E:/mcagent revert <本轮提交>`（或删除 `mcagent-body/src/tasks/`、`mcagent-body/test/tasks-*.test.js` 并还原 `TODO.md`/`dev-log.md` 对应段落）；无运行目录、sidecar 或 AstrBot 变更。
