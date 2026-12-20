@@ -805,3 +805,12 @@
   - 测试脚本 `results.jsonl` 前两轮失败均系脚本自身问题（普通方块不适用 `data get block`、箱内无 apple 判空、固定 run_id 重跑冲突），只改脚本，未改产品源码/单测/预期。
 - **已知限制**：`smelt` 未单独封装（`open/take/put` 操作熔炉窗口可覆盖）；mc_claw 配方树未移植；L2 写入的 `eat` 成功路径依赖非满饱食度前置。`testkit/cases/l1.js` 的 `follow_arrives_and_stops` 用例为更早遗留未提交改动，未纳入本提交。
 - **回退**：根仓 revert 本提交即可（`item_compat.js` 及调用、`craft/food/container/armor/session/l2`、测试、testkit/cases/l2.js、证据目录）。
+
+## 本轮收尾与交接（2026-12-20 16:05）
+
+- **提交**：根仓 `f87e4a9`（L2 排障修复 + `testkit/cases/l2.js` + `evidence/l2-smoke-2026-12-20/` + dev-log/TODO）、`774b063`（补 `testkit/cases/l1.js` 的 `/follow` 到位停止用例）。`astrbot-plugin`、`fabric-mod` 工作树无改动；插件仓源码与运行目录 `E:/Githubs/AstrBot/data/plugins/astrbot_plugin_mcagent/mcagent` 一致（仅 `__pycache__` 不同），本轮未改插件，无需重载 AstrBot。
+- **当前运行状态**：隔离测试服 `127.0.0.1:25575 / 25576` 仍在监听（PID 31260/31196）；sidecar `8765` 已不在运行，Mono_official 与 Banami873 均已离线；测试角色此前已恢复和平难度、饱食度 20、空背包。临时探测文件 `E:/tmp/eat_retest.py`、`E:/tmp/mcagent-l1l2-validation/` 已清理；`E:/tmp` 其它历史文件（如 `fabric-installer.jar`、`mcc-src`）未动。
+- **未完成 / 下一步（按优先级）**：
+  1. 插件原生元工具 `mc_actions/mc_do/mc_observe/mc_task` 对接 `/l2/actions`、`/l2/run`、`/tasks/*`，替换 `mc_character`（让 LLM 真正可调用 L2；M3）。
+  2. 启用 `MCAGENT_CAPABILITIES` 后跑 `woodcut.gather` 任务级实机，覆盖 `scan/dig/select_tool/collect`；`attack/look_at` 仍无 HTTP/任务入口待定（M1 剩余）。
+  3. M3：`build_platform`/`clear_area`、熔炉 `smelt` 原语、mc_claw 配方树按需移植；M4 任务模板。
