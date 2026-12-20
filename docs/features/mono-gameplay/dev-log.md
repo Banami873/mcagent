@@ -623,3 +623,10 @@
   - 模型首轮同时调 `mc_status{}`（成功，返回【服务器】【在线玩家】【你的角色】三段）与旧名 `mc_character_status{}` → AstrBot `未找到指定的工具: mc_character_status，将跳过`（旧名已不存在，代码与上下文/注册表均无残留，属模型沿用历史称呼）；下一轮自动改用 `mc_character{action:'status'}` 成功返回角色状态，模型自纠正常，最终回复已于 10:21:42 发送（中间 429 限流后切 fallback `glm-5.3`，与本改动无关）。
 - 结论：真实链路下 3 工具注册/裁剪生效、`mc_status` 默认 overview 与 `mc_character(action, args)` 参数形态可用；`mc_character` 的 `args` 本轮模型用对象或省略均正常。未改代码、未额外提交（本条仅记录）。观察到输出里 `queries.py` 对 `is_bot=true` 的身份说明仍有冗余长句，可后续瘦身（未动）。
 - 待验：普通成员视角工具列表（应无 `mc_command_exec`）、下线 60 秒不重连 + QQ 叫醒真实链路、`mc_character` 带 `args` 的写操作（go/say/commission 等）。
+
+## 补充：mono 主动上线动作（2026-12-20 10:30）
+
+- **验收号/事项**：G08/主动下线叫醒的补充——原 `mc_character(action="online")` 被显式拒绝，只能靠 QQ 唤醒消息由程序叫醒；服主实测提出“能下线不能上线，加一个 mono 主动上线”。
+- **复用**：`astrbot-plugin/mcagent/skills.py` 的 `come_online(requester=...)`（已有幂等已在线/仅 `manual_exit` 接管/15 秒轮询/审计 `character.wake*`）与 `WAKE_CONNECT_TIMEOUT_SECONDS` 直接复用，不改技能层；`main.py` 的 `_CHARACTER_ACTION_ALIASES`（`online` 已在别名表，`login/wake→online`）、`_check_tool_arg_keys`、`_clean`。
+- **最小改动**：`_CHARACTER_ACTION_NAMES` 增加 `online`；移除 `online` 拒绝分支，`_run_character_action` 新增 `online`（无参数，调用 `skills.come_online(requester=requester)` 返回其 message）；工具 description 与 `context.py` 的 embodiment 说明同步为“可主动重新上线，QQ 呼叫时程序也会自动叫醒”；QQ 唤醒的确定性逻辑不变。测试 `test_tools.py` 的“拒绝手动上线”改为“online/login/wake 调用 come_online、带参数被拒”；`FakeSkills` 增 `come_online`。
+- **边界**：已在线返回“角色已经在线”；意外断线不由本动作接管（返回当前状态）；仍受 `features.tools`/角色技能启用门控。仅在 QQ/MC 对话里由模型决定调用，不新增定时自主上线。实机验证待重载后。
