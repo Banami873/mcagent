@@ -842,3 +842,15 @@
   - 实际运行配置 `player_client.regions` 仍为空；`dig_block/place_block/open/craft(station)` 在配置登记区域前会被 Python 按设计拒绝（`go_to` 与 `observe` 不受限）。
   - 取消动作（L2 写动作）是否免审批口径仍待服主确认（本步未另加审批层，沿用 `mc_character` 现有门槛）。
 - **回退**：根仓 revert 本轮提交（还原 `src/skills/l2/index.js` 与 `test/l2-actions.test.js`）；插件仓 revert 本轮提交（还原 `main.py`、`mcagent/context.py`、`mcagent/player_client.py`、`mcagent/skills.py`、`_conf_schema.json` 与测试）；post-commit 已同步运行目录，未重载前旧进程不加载新工具。
+
+## M3 元工具真实对话实机复核（2026-12-20 16:43–17:01）
+
+- **环境**：AstrBot 16:38 重载成功（日志确认注册 `mc_status/mc_character/mc_actions/mc_do/mc_observe/mc_task/mc_place/mc_command_exec` 8 个工具，链路 `mc-isolated-test` 已连），`注入会话上下文失败` 0 次；隔离测试服 25575/25576 在监听，sidecar 8765 由服主本地启动；运行配置 `player_client.regions` 在 17:00 前加入区域 `a`（`-100,0,-100` → `500,200,500`）并再次重载。对话经 QQ 私聊触发，期间上游多次 429 限流并切 fallback 模型，工具调用未中断。
+- **通过（真实模型调用与结果）**：`mc_observe(radius=16/8)`、`mc_actions(category=all)`、`mc_do(observe/go_to/dig_block)`、`mc_task(status/cancel)`、`mc_place(action=list)` 均被模型按预期调用；`params` 均以对象传入；`go_to` 2 次成功到达（(-45,81,-3) 16:52:25；4,111,8 16:55:16）；有暂停任务时再次 `mc_do` 被拒“正在执行其他任务”（串行正确）；`go_to` 超时后回报“已核对：角色尚未到达目标，任务…已暂停等待复核（不自动重发）”，随后 `mc_task(status)` 查看、`mc_task(cancel)` 叫停成功（16:55:14、16:58:29）。模型先查目录再动作，`mc_character` 与元工具并存未混淆。
+- **授权区拒绝核对（不是失效）**：16:56:15 `dig_block(6,111,7)` 被拒文案为“（已登记区域：无）”（当时 regions 尚未配置，符合预期）；17:00:58 `dig_block(-122,69,83)` 被拒文案为“（已登记区域：a）”，说明区域已加载生效；区域 `a` 的 x 下界为 -100，而角色当时在 (-122.39, 70, 83.32)，x 越界 22 格，属于范围未覆盖。测试服/审计日志本轮未见 Mono 死亡记录（最近一次 `player.death` 为 16:01 被 Phantom 击杀）；16:53:50、16:56:58 有 Banami 将 Mono 传送到自身；16:57:39 `go_to(-169,69,99)` 在 30 秒被中止后停在 (-122,70,83)。
+- **暴露的问题**：
+  1. 长距离 `go_to` 实际 30 秒就中止而非预期 65 秒：`server.js` 的 `/l2/run` `timeout_ms` 只用于外层 `AbortController`，未放进 `meta`；L2 `go_to` 调 `act('move', {x,y,z,range}, meta)` 未带 `timeout_ms`；`capabilities.move` 未传时 `session.move` 用 `DEFAULT_MOVE_TIMEOUT_MS=30000`。超时后 Python 按未知结果核对位置→未到达→任务 `paused`，而 `paused` 仍占唯一根任务槽，须先 `cancel` 才能做下一动作。
+  2. `observe` 只返回状态/背包/附近实体，不含脚边/周围方块；模型只能自己猜绝对坐标去 `dig_block`（如 17:00:58 猜 (-122,69,83)），位置因传送/超时/重生改变后即对不上——真实对话暴露“只能点对点坐标、不能感知方块”的交互限制。
+- **服主决定**：点对点坐标的写动作交互太麻烦，暂缓此类交互，等以后做“感知方块/语义目标”再改进；本轮不改代码、不改配置、不追写动作实测。
+- **未验证**：正常覆盖范围内的 `dig_block/place_block/open/take/put/craft/equip/eat` 真实对话执行成功路径（本轮 0 次写动作成功）；`places` 的 `go_to(place=...)`；普通成员视角工具裁剪；QQ 群聊桥接、审批入口与真实 QQ 端到端。
+- **回退**：无代码改动；仅文档提交。
