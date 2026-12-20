@@ -731,3 +731,22 @@
   - 未重载 AstrBot、未实机；运行目录由插件仓 post-commit 同步新代码但不生效直到重载。真实 `player_client.regions` 配置尚未补（`TODO.md` A 节）；未授权丢弃策略仍待服主逐项确认，当前只能安全阻塞。
   - 正式验收仍由验收助手独立复核。
 - **回退**：根仓 `git -C E:/mcagent revert <本轮提交>`（还原 `mcagent-body/src/capabilities/{index,scope}.js`、`src/tasks/{registry,runtime}.js`、测试与文档，删除 `src/tasks/builtins/`、`test/tasks-builtins.test.js`）；插件仓 `git -C E:/mcagent/astrbot-plugin revert <本轮提交>`（还原 `mcagent/config.py`、`skills.py`、`player_client.py` 与测试；post-commit 已同步运行目录，未重载前旧进程不加载）。
+
+## ADR 0002、许可与地点管理（2026-12-20 14:20–15:05）
+
+- **事项**：服主定案采用 AGPL-3.0（至少百年不闭源/不商用），写 ADR 0002 并补全第三方署名；随后新增服主 MC 地点命令与 LLM 地点工具 `mc_place`（可增删改查，省略坐标取玩家/mono 当前位置）。不改 SPEC/PRD 验收标准，未连正式服、未重载 AstrBot、未实机。
+- **ADR 与许可**：
+  - `docs/features/mono-gameplay/adr/0002-bottom-up-ecosystem-adaptation.md`：L0 身体 / L1 原语（npm 直接依赖 pathfinder、tool、collectblock、pvp、auto-eat、armor-manager）/ L2 人类底层步骤动作（LLM 唯一可见层，仅锚点+尺寸）/ L3 任务模板 / L4 意识；精确列出可拆解文件（Blockhead `6b5cb37`、mc_claw `3411830`、Mindcraft、MineAstr `b0336d4`）；M1–M4 里程碑与回退；按服主指示取消 ViaProxy 验证，直接运行 `@wp2508/mineflayer` fork，出问题再评估。
+  - 根仓、`astrbot-plugin/`、`fabric-mod/` 各加 `LICENSE`（AGPL-3.0 全文）；根仓新增 `THIRD-PARTY.md`（上游 commit/版权/许可/拆解清单、文件头署名模板、MIT 全文、不纳入清单）。
+- **模组（fabric-mod）**：
+  - 新增 `mc/PlaceRegistry.java`：存 `<gameDir>/config/mcagent/places.json`（name/x/y/z/dimension/range/stay_seconds/source/updated_at），名 1–32 字符（中文/字母/数字/`_.-`），上限 64，重名即更新；原子写盘（临时文件+替换），落盘失败回滚内存，损坏文件 fail-closed 不覆盖。
+  - 新增 `mc/PlaceRpc.java` 与 `McAgentMod` 分发：`place.list` / `place.set` / `place.remove`；`PrivateCommands` 新增服主命令 `/mc place list`、`/mc place set <名字> [x y z]`（省略坐标为玩家当前位置并取所在维度，同名为修改）、`/mc place del|remove <名字>`；仅 `OwnerAuth.isVerified` 的服主或控制台可用，回执私发，写入 `ModAuditLog`。
+  - 测试：新增 `PlaceRegistryTest` 5 项；`./build.sh test --offline` → **60 passed**，`build` 成功。
+- **插件（astrbot-plugin）**：
+  - 新增 `mcagent/places.py` 与原生工具 `mc_place`（`action=list|add|update|remove`，`name`、可选 `x/y/z`、`player`、`dimension`、`range`、`stay_seconds`）；省略坐标取 mono 在线角色位置，`player` 指定在线玩家取其实时位置。
+  - 权限：授权用户可 `list`/`add`；`update`/`remove` 对成员仅允许 `source=llm` 的地点，管理员可改删任意地点（改静态配置地点时写动态覆盖，合并动态优先）；拒绝原因原样回给模型。
+  - `CharacterSkills` 合并动态+静态 `player_client.places`，`commission_to_place`、任务 `place` 授权范围解析、`mc_place` 全部走同一来源；`skills.link` 注入现有插件↔模组链路，复用 `place.*` RPC；`features.tools=false` 时 `mc_place` 一并移除。
+  - `_conf_schema.json` 补 `player_client.places`、`player_client.regions`（`template_list`）——此前 config.py 支持但 schema 缺失，AstrBot 配置完整性检查会把未知键删掉；本机运行配置 `E:/Githubs/AstrBot/data/config/astrbot_plugin_mcagent_config.json` 已备份（`.bak-20261220-places`）并补空 `places`/`regions`。
+  - 测试：新增 `tests/test_places.py` 13 项；全量 `pytest` → **302 passed**（新增 13）。配置校验用 `load_config` 对运行配置实测通过。
+- **已知限制**：旧静态 `player_client.places` 只读保留，模组 `/mc place del` 删不到，需管理员用工具写动态覆盖或改配置；未重载 AstrBot，post-commit 仅同步运行目录；未实机验证。
+- **回退**：根仓与 `astrbot-plugin`、`fabric-mod` 分别 revert 本轮提交；运行配置用 `.bak-20261220-places` 还原。

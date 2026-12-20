@@ -1,0 +1,140 @@
+# 第三方代码、数据与许可清单（THIRD-PARTY）
+
+2026-12-20 · 对应 [ADR 0002](docs/features/mono-gameplay/adr/0002-bottom-up-ecosystem-adaptation.md)
+
+## 1. 本项目许可
+
+MC Agent（根仓库 `E:/mcagent`、插件仓库 `astrbot-plugin/`、模组仓库 `fabric-mod/`）自 2026-12-20 起整体以 **GNU Affero General Public License v3.0 (AGPL-3.0)** 发布，LICENSE 文本见各仓库根目录 `LICENSE`。服主确认至少一百年内不闭源、不商用，公开亦不强制。
+
+- 私有自用、不对外分发时，不触发公开源码义务。
+- 若修改后的版本通过 QQ / Minecraft 等网络供他人远程交互，按 AGPL §13，应在被请求时向这些用户提供对应源码（例如私有仓库读取权限）。
+- 修改自 AGPL 代码的文件保留原许可与版权声明，并在文件头注明修改。
+
+AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-2099 Soulter）。本项目只通过其公开插件接口运行，不复制其源码。
+
+## 2. 引用的上游源码（按 ADR 0002，拆解/移植计划）
+
+> 说明：下表区分“直接依赖（npm，不复制源码）”“复制/改写源码（保留声明并标注改动）”“仅参考（不复制代码）”。复制发生时，被拆出的每个文件顶部加第 4 节的文件头，并把实际纳入的文件增补到本表“已纳入文件”。
+
+### 2.1 Blockhead（MIT，复制/改写）
+
+- 仓库：https://github.com/hollowc2/Blockhead
+- 锁定提交：`6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`（2026-12-15）
+- 作者/版权：Copyright (c) 2026 Corey
+- 许可：MIT License
+- 用途：L2 基本动作（mineflayer 薄包装）、L3 技能/地形/建造编排的拆解蓝本。
+- 计划拆出（复制并适配为 CommonJS/JS，适配我们的 scope 与任务内核）：
+  - `src/minecraft/{primitives,movement,world,inventory,containers,crafting,smelting,entities,station-reach,danger-zones,protection,natural-blocks,events}.ts`
+  - `src/terrain/{schema,geometry,classification,mutation,verification}.ts` 及对应 `*.test.ts`
+  - `src/building/{schema,validation,compiler,templates,saved-plan,village}.ts`
+  - `src/skills/{skill-library,terrain-project,reasons,utility,collect-resource,ensure-item,field-craft,gather-food,sleep,farm,light-home,night-shelter,organize-storage,delivery,defense,armor,death-recovery,branch-mine,develop-land,ensure-torches,expedition,tidy-home,bootstrap-survival}.ts`
+  - `src/policy/{safety,action-boundary,combat,destructive-authorization,item-policy,protection}.ts`（仅作对照，权限判定仍以本项目 scope/审批/审计为准）
+- 不纳入：`src/agent`、`src/llm`、`src/memory`、`src/tools`、`src/dashboard`、`src/status`、`src/tui`、`src/observer`、`src/scorecard`、`src/triage`、`src/trace`、`src/index.ts`、`docs/`、`eval/`、`scripts/`。
+- 已纳入文件：待 M1–M4 实际移植时登记。
+
+### 2.2 MC Claw（MIT，复制/改写）
+
+- 仓库：https://github.com/mewamew/mc_claw
+- 锁定提交：`341183035aa6f1b8ce9654f87d98d102a9ce19ed`（2026-04-08）
+- 作者/版权：Copyright (c) 2026 MC Claw Contributors
+- 许可：MIT License
+- 用途：配方依赖树数据、合成/熔炼/容器/采集/战斗/建造 handler 的参照与移植。
+- 计划拆出：
+  - `bot-service/data/recipes/{func,map_name,pre_collect,pre_item,pre_smelt,pre_tool}.json`（配方数据来自 Odyssey，MIT，见 2.5）
+  - `bot-service/services/recipeService.js`
+  - `bot-service/handlers/{craft_improved,smelt,useChest,findAndCollect_improved,eat,fight,build}.js`
+  - `bot-service/data/blueprints/{small_house,animal_pen,wheat_farm}.json`（仅作模板样例，按需）
+  - `bot-service/primitives/{navigation,placement,tools}.js`（仅参考，L1 已由 npm 生态包承担）
+- 不纳入：`bot-service/index.js`（其 HTTP/反射层/记忆）、`experienceManager.js`、`memoryManager.js`、`repositories/`、`dashboard/`、`SKILL.md`（人格型使用说明）。
+- 已纳入文件：待实际移植时登记。
+
+### 2.3 Mindcraft（MIT，仅参考；个别函数可移植）
+
+- 仓库：https://github.com/mindcraft-bots/mindcraft
+- 锁定提交：移植时锁定最新提交并登记
+- 作者/版权：Copyright (c) 2024 Kolby Nottingham
+- 许可：MIT License
+- 参考位置：`src/agent/library/skills.js`（goToPosition、goToPlayer、goToNearestBlock、collectBlock、craftRecipe、smeltItem、equip、consume、putInChest、takeFromChest、autoLight 等）、`src/agent/commands/actions.js`
+- 不纳入：其人格、对话、自主循环与历史记忆；仅当 Blockhead 缺某函数时移植个别函数并保留声明。
+
+### 2.4 MineAstr（AGPL-3.0，复制/改写）
+
+- 仓库：https://github.com/Hgit-1/mineastr-plugin
+- 锁定提交：`b0336d4e2fbaf22b4c241e31a068135369200610`（2026-12-13，v0.12.1）
+- 作者/版权：Copyright (C) 2026 Hgit-1 及贡献者；AGPL-3.0 or later
+- 用途：知识/配方/快照来源分级、任务协议与技能词汇、companion 会话状态。
+- 计划拆出（复制并适配；衍生部分整体受本项目 AGPL-3.0 约束）：
+  - `knowledge.py`（KnowledgeCoordinator：配方正反查、快照、来源分级 authoritative>verified>reference>unverified、RAG 同步）
+  - `world_knowledge.py`
+  - `companion.py`（高层目标 + 单步原子动作、不可逆动作限流）
+  - `task_graph.py`、`task_runner.py`、`survival_planner.py`、`survival_tables.py`、`survival_limits.py`、`skills/minecraft-survival/`
+  - `worldmind.py` 仅参考 `SAFE_ACTIONS` 动作词汇，不引入技能 DSL/代码生成
+- 不纳入：`minecraft_adapter.py`（不注册第二套 minecraft 平台）、`main.py`、`views/`、`ml/`、NeoForge Mod 源码、模组内嵌 Node agent。
+- 已纳入文件：待实际移植时登记。
+
+### 2.5 其他引用
+
+| 来源 | 许可 | 用途 | 是否复制 |
+|---|---|---|---|
+| `zju-vipa/Odyssey` | MIT | MC Claw 配方依赖树数据来源 | 通过 MC Claw 数据间接使用；复制数据时保留 Odyssey 声明（待核对具体提交） |
+| `Xc-Star/astrbot_plugin_mc_admin` | 标注 AGPL-3.0（复制前复核 LICENSE） | wiki 查询/缓存/清洗参考 | 仅参考，本 ADR 不复制 |
+| `AstrBotDevs/AstrBot` | AGPL-3.0 | 宿主框架 | 不复制 |
+| `Railgun19457/astrbot_plugin_minecraft_adapter` | MIT（SPEC 记录） | 平台适配器参考 | 不采用 |
+
+### 2.6 npm 直接依赖（不复制源码）
+
+| 包 | 锁定版本（参考） | 许可 | 用途 |
+|---|---|---|---|
+| `@wp2508/mineflayer` | `4.42.10` | MIT | 26.3 协议 bot 框架（过渡） |
+| `mineflayer-pathfinder` | `2.4.5` | MIT | A* 寻路/停止 |
+| `mineflayer-tool` | 安装时锁定（Blockhead 参考 `1.2.0`） | MIT | 自动选工具/附魔/兜底 |
+| `mineflayer-collectblock` | 安装时锁定（参考 `1.6.0`） | MIT | 采集方块与掉落 |
+| `mineflayer-pvp` | 安装时锁定（参考 `1.3.2`） | MIT | 战斗 |
+| `mineflayer-auto-eat` | 安装时锁定（参考 `5.0.3`） | MIT | 自动进食 |
+| `mineflayer-armor-manager` | 安装时锁定（参考 `2.0.1`） | MIT | 自动穿甲 |
+| `prismarine-viewer` | 安装时锁定（参考 `1.33.0`） | MIT | 画面/截图（验收另认定） |
+
+安装时以 `npm view <pkg> license version` 复核并写入 `package-lock.json`；`node_modules` 不入库，包内 `LICENSE` 保持原样。
+
+## 3. 署名与改动标注规则
+
+1. 每个复制/改写的上游文件顶部加 SPDX 头与来源注释（见第 4 节），保留原版权行。
+2. 文件级改动不改变上游许可；AGPL 来源的衍生文件随仓库按 AGPL-3.0 发布。
+3. 纯参考（未复制代码）的项目只在本清单致谢，不进入文件头。
+4. 每次真实移植时，把文件路径补进第 2 节各条的“已纳入文件”。
+
+## 4. 文件头模板
+
+```js
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// Derived from <project> (<repo URL>)
+// Commit: <sha>
+// Copyright (c) <year> <original author> — licensed under <MIT|AGPL-3.0>
+// Adapted for MC Agent (2026-12-xx): <changed points>
+```
+
+## 5. MIT License 全文（适用于 Blockhead、MC Claw、Mindcraft、Odyssey）
+
+```text
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+AGPL-3.0 全文见各仓库 `LICENSE`。
