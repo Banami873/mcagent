@@ -1,0 +1,278 @@
+'use strict';
+
+// L2 基本动作（LLM 唯一可见层）：人类想事情的底层步骤。
+// 只做参数语义、scope 校验与统一回执；底层一律调用 L1 原语（capabilities）与生态包。
+// 统一回执：{ok, status, summary, reason, at, data}，失败 reason 取 primitives/reasons.js 枚举。
+
+const { TaskError } = require('../../tasks/errors');
+const { normalizeScope, assertWritable, assertBlockWritable } = require('../../capabilities/scope');
+const { reasonOf } = require('../../primitives/reasons');
+const { openBlockWindow, summarizeWindow, takeFromWindow, putToWindow, normalizeBlockName } = require('../../primitives/container');
+const { craftItem } = require('../../primitives/craft');
+const { equipArmor } = require('../../primitives/armor');
+
+const ACTION_CATALOG = Object.freeze([
+  { name: 'go_to', summary: '走到一个位置', params: { x: 'number', y: 'number', z: 'number', range: 'number?' } },
+  { name: 'dig_block', summary: '挖掉指定坐标的一个方块', params: { x: 'number', y: 'number', z: 'number' } },
+  { name: 'place_block', summary: '把背包里的方块放到指定坐标', params: { x: 'number', y: 'number', z: 'number', item: 'string', against: 'string?' } },
+  { name: 'open', summary: '打开箱子/熔炉/附魔台/工作台并返回窗口内容', params: { x: 'number', y: 'number', z: 'number' } },
+  { name: 'take', summary: '从已打开的容器/站点取出物品', params: { item: 'string', count: 'int?' } },
+  { name: 'put', summary: '把背包物品放进已打开的容器/站点', params: { item: 'string', count: 'int?' } },
+  { name: 'craft', summary: '合成物品（缺料返回 missing_materials）', params: { item: 'string', count: 'int?', station: '{x,y,z}?' } },
+  { name: 'equip', summary: '装备物品或一键穿甲', params: { item: 'string?', destination: 'hand|off-hand|head|torso|legs|feet?' } },
+  { name: 'eat', summary: '进食', params: { item: 'string?' } },
+  { name: 'observe', summary: '观察自身状态、背包与附近实体', params: { radius: 'number?' } },
+]);
+
+const DESTINATIONS = new Set(['hand', 'off-hand', 'head', 'torso', 'legs', 'feet']);
+
+function finite(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
+function readPos(params, label = '目标') {
+  const p = params || {};
+  const src = p.target && typeof p.target === 'object' ? p.target : p;
+  if (!finite(src.x) || !finite(src.y) || !finite(src.z)) {
+    throw new TaskError('invalid_params', `${label}需要 x/y/z 坐标`);
+  }
+  return { x: src.x, y: src.y, z: src.z };
+}
+
+function readBlockPos(params, label = '目标') {
+  const p = readPos(params, label);
+  return { x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z) };
+}
+
+function readCount(params, fallback = 1, max = 64) {
+  const v = params.count === undefined ? fallback : params.count;
+  if (!Number.isInteger(v) || v < 1) throw new TaskError('invalid_params', 'count 必须为正整数');
+  return Math.min(v, max);
+}
+
+function requireBot(session) {
+  const bot = session && session.bot;
+  if (!bot) throw new TaskError('not_connected', '角色未连接');
+  return bot;
+}
+
+function distanceBetween(a, b) {
+  return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2);
+}
+
+function createL2Actions(options = {}) {
+  const session = options.session;
+  if (!session) throw new TaskError('invalid_kernel', 'createL2Actions 需要 session');
+  const act = options.act;
+  if (typeof act !== 'function') throw new TaskError('invalid_kernel', 'createL2Actions 需要 act');
+  const reach = options.reach === undefined ? 4.5 : options.reach;
+  const state = { window: null, openedAt: null };
+
+  const impl = {
+    async go_to(params, meta) {
+      const pos = readPos(params, '前往');
+      const range = params.range === undefined ? 1 : params.range;
+      if (!Number.isInteger(range) || range < 0) throw new TaskError('invalid_params', 'range 必须为非负整数');
+      const res = await act('move', { x: pos.x, y: pos.y, z: pos.z, range }, meta);
+      return { moved: pos, range, result: res && res.result };
+    },
+
+    async dig_block(params, meta) {
+      const pos = readBlockPos(params, '挖掘');
+      const res = await act('dig', pos, meta);
+      return { block: res.dig || { ...pos }, verified: true };
+    },
+
+    async place_block(params, meta) {
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw new TaskError('invalid_params', 'place_block 需要 item');
+      const pos = readBlockPos(params, '放置');
+      const bot = requireBot(session);
+      // 先把目标方块拿到主手（会改主手，走 equip 原语并核对）
+      await act('equip', { item, destination: 'hand' }, meta);
+      const out = { x: pos.x, y: pos.y, z: pos.z, ...(params.against ? { against: String(params.against) } : {}) };
+      const res = await act('place', out, meta);
+      void bot;
+      return { placed: res.placed || { ...pos, item }, verified: true };
+    },
+
+    async open(params, meta) {
+      const pos = readBlockPos(params, '打开');
+      const scope = normalizeScope(meta.scope);
+      const bot = requireBot(session);
+      const p = bot.entity && bot.entity.position;
+      if (!p) throw new TaskError('not_connected', '读不到角色位置');
+      if (distanceBetween(p, { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 }) > reach + 1.5) {
+        throw new TaskError('out_of_range', '容器/站点超出触及范围', { target: pos });
+      }
+      assertWritable(scope, pos, '打开');
+      const block = typeof bot.blockAt === 'function' ? bot.blockAt(pos) : null;
+      if (!block) throw new TaskError('target_not_found', '目标方块不存在或未加载', { target: pos });
+      assertBlockWritable(scope, pos, String(block.name || ''), '打开');
+      const name = normalizeBlockName(block.name);
+      const window = await openBlockWindow(bot, block, pos);
+      state.window = window;
+      state.openedAt = { pos, block: name, at: Date.now() };
+      return { target: { ...pos, block: name }, window: summarizeWindow(window) };
+    },
+
+    async take(params, meta) {
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw new TaskError('invalid_params', 'take 需要 item');
+      const count = readCount(params, 1);
+      const bot = requireBot(session);
+      const window = bot.currentWindow || state.window;
+      const res = await takeFromWindow(bot, session, window, item, count);
+      if (state.window) state.window = window;
+      return res;
+    },
+
+    async put(params, meta) {
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw new TaskError('invalid_params', 'put 需要 item');
+      const count = readCount(params, 1);
+      const bot = requireBot(session);
+      const window = bot.currentWindow || state.window;
+      const res = await putToWindow(bot, session, window, item, count);
+      return res;
+    },
+
+    async craft(params, meta) {
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw new TaskError('invalid_params', 'craft 需要 item');
+      const count = readCount(params, 1);
+      const bot = requireBot(session);
+      let station = null;
+      if (params.station !== undefined && params.station !== null) {
+        if (typeof params.station !== 'object' || Array.isArray(params.station)) {
+          throw new TaskError('invalid_params', 'station 必须为 {x,y,z}');
+        }
+        station = readBlockPos({ target: params.station }, '工作台');
+        const scope = normalizeScope(meta.scope);
+        assertWritable(scope, station, '使用工作台');
+      }
+      const res = await craftItem(bot, session, {
+        item, count, station, station_radius: params.station_radius,
+      });
+      return res;
+    },
+
+    async equip(params, meta) {
+      const destination = params.destination === undefined ? 'hand' : String(params.destination);
+      if (!DESTINATIONS.has(destination)) throw new TaskError('invalid_params', 'destination 无效');
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      const bot = requireBot(session);
+      if (!item && ['head', 'torso', 'legs', 'feet'].includes(destination)) {
+        const res = await equipArmor(bot, session, '', destination);
+        return res;
+      }
+      if (!item) throw new TaskError('invalid_params', 'equip 需要 item');
+      const res = await act('equip', { item, destination }, meta);
+      return { equipped: res.equipped || { name: item, destination }, via: 'session' };
+    },
+
+    async eat(params, meta) {
+      const item = typeof params.item === 'string' && params.item.trim() ? params.item.trim() : null;
+      const res = await act('eat', item ? { item } : {}, meta);
+      return { ate: res.ate || { name: item }, via: res.via || 'session' };
+    },
+
+    async observe(params, meta) {
+      const radius = params.radius === undefined ? 6 : params.radius;
+      if (typeof radius !== 'number' || !Number.isFinite(radius) || radius <= 0 || radius > 32) {
+        throw new TaskError('invalid_params', 'radius 必须为 0–32 的数字');
+      }
+      const status = typeof session.status === 'function' ? session.status() : {};
+      const inventory = typeof session.inventory === 'function' ? session.inventory() : null;
+      const bot = session.bot || null;
+      const selfPos = bot && bot.entity && bot.entity.position ? bot.entity.position : null;
+      const entities = [];
+      if (bot && bot.entities && selfPos) {
+        for (const e of Object.values(bot.entities)) {
+          if (!e || !e.position || e === bot.entity) continue;
+          const d = distanceBetween(selfPos, e.position);
+          if (d <= radius) {
+            entities.push({
+              id: e.id,
+              name: e.name || e.username || e.displayName || 'unknown',
+              type: e.type || null,
+              distance: Number(d.toFixed(2)),
+              ...(typeof e.health === 'number' ? { health: e.health } : {}),
+            });
+          }
+        }
+        entities.sort((a, b) => a.distance - b.distance);
+      }
+      return {
+        status,
+        inventory,
+        entities: entities.slice(0, 32),
+        radius,
+      };
+    },
+  };
+
+  function catalog() {
+    return ACTION_CATALOG.map((a) => ({ ...a, params: { ...a.params } }));
+  }
+
+  async function run(action, params, meta = {}) {
+    const at = Date.now();
+    const name = typeof action === 'string' ? action.trim() : '';
+    if (!name || !impl[name]) {
+      throw new TaskError('capability_unavailable', `未知 L2 动作: ${String(action)}`, { action });
+    }
+    // 注意：scope 校验交给 capabilities 的 act（内部再 normalizeScope）；这里不预先归一化，
+    // 避免把 normalize 后的 Set 结构二次传入 normalizeScope。
+    const callMeta = { ...meta, session };
+    try {
+      const data = await impl[name](params && typeof params === 'object' && !Array.isArray(params) ? params : {}, callMeta);
+      return { ok: true, action: name, status: 'succeeded', summary: summarize(name, data), reason: null, at, data };
+    } catch (err) {
+      if (meta.signal && meta.signal.aborted) {
+        const reason = meta.signal.reason === 'timeout' ? 'timeout' : 'interrupted';
+        return {
+          ok: false,
+          action: name,
+          status: 'failed',
+          summary: `${name} 被中断`,
+          reason,
+          at,
+          data: { detail: err && err.message ? err.message : String(err), code: err && err.code ? err.code : null },
+        };
+      }
+      const reason = reasonOf(err);
+      return {
+        ok: false,
+        action: name,
+        status: 'failed',
+        summary: `${name} 失败: ${reason}`,
+        reason,
+        at,
+        data: {
+          detail: err && err.message ? err.message : String(err),
+          code: err && err.code ? err.code : null,
+          ...(err && err.detail !== undefined ? { extra: err.detail } : {}),
+        },
+      };
+    }
+  }
+
+  function summarize(name, data) {
+    if (name === 'go_to') return `已到达 ${data.moved.x},${data.moved.y},${data.moved.z}`;
+    if (name === 'dig_block') return `已挖掉方块 ${data.block.x},${data.block.y},${data.block.z}`;
+    if (name === 'place_block') return `已放置 ${data.placed.item} 到 ${data.placed.x},${data.placed.y},${data.placed.z}`;
+    if (name === 'open') return `已打开 ${data.target.block}，窗口 ${data.window ? data.window.items.length : 0} 种物品`;
+    if (name === 'take') return `取出 ${data.item} x${data.taken}`;
+    if (name === 'put') return `存入 ${data.item} x${data.put}`;
+    if (name === 'craft') return `合成 ${data.item} x${data.crafted}`;
+    if (name === 'equip') return `已装备 ${data.equipped ? data.equipped.name : (data.destination || '护甲')}`;
+    if (name === 'eat') return `已进食 ${data.ate ? data.ate.name || '食物' : '食物'}`;
+    if (name === 'observe') return `观察到 ${data.entities.length} 个附近实体`;
+    return name;
+  }
+
+  return { run, catalog, actions: Object.keys(impl), state };
+}
+
+module.exports = { createL2Actions, ACTION_CATALOG, DESTINATIONS };

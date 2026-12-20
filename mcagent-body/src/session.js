@@ -49,6 +49,7 @@ class Session {
       version: options.version || '26.3',
       autoReconnect: options.autoReconnect !== false,
       maxReconnectAttempts: options.maxReconnectAttempts ?? 5,
+      autoEat: options.autoEat !== false,
     };
     this.tuning = {
       refineStep: options.refineStep ?? REFINE_STEP,
@@ -117,11 +118,19 @@ class Session {
     this.bot = bot;
     const { pathfinder } = require('mineflayer-pathfinder');
     bot.loadPlugin(pathfinder);
+    // L1 生态插件依赖 bot.version/registry（连接后才就绪），未就绪时等 inject_allowed。
+    if (!this._loadEcosystemPlugins(bot) && typeof bot.once === 'function') {
+      bot.once('inject_allowed', () => {
+        if (this.bot === bot) this._loadEcosystemPlugins(bot);
+      });
+    }
 
     bot.once('spawn', () => {
       // 旧 bot 迟到的 spawn 不得接管已新建的连接
       if (this.bot !== bot) return;
+      this._loadEcosystemPlugins(bot);
       this._applyMovements(bot);
+      this._enableAutoEat(bot);
       this.state = 'connected';
       this.connectedAt = Date.now();
       this.reconnectAttempt = 0;
@@ -184,6 +193,39 @@ class Session {
       const text = typeof reason === 'string' ? reason : JSON.stringify(reason);
       this.disconnectReason = `kicked:${text}`;
     });
+  }
+
+  // L1 生态插件（ADR 0002 §5.1）：只加载 npm 包，不复制源码；单个失败不影响连接。
+  _loadEcosystemPlugins(bot) {
+    if (!bot || typeof bot.loadPlugin !== 'function') return false;
+    if (!bot.version || !bot.registry) return false;
+    const load = (label, plugin) => {
+      if (!plugin) return;
+      try {
+        bot.loadPlugin(plugin);
+      } catch (err) {
+        this.log(`plugin ${label} load failed: ${err && err.message ? err.message : String(err)}`);
+      }
+    };
+    try { load('mineflayer-tool', require('mineflayer-tool').plugin); } catch (err) { this.log(`plugin tool require failed: ${err.message}`); }
+    try { load('mineflayer-collectblock', require('mineflayer-collectblock').plugin); } catch (err) { this.log(`plugin collectblock require failed: ${err.message}`); }
+    try { load('mineflayer-pvp', require('mineflayer-pvp').plugin); } catch (err) { this.log(`plugin pvp require failed: ${err.message}`); }
+    try { load('mineflayer-armor-manager', require('mineflayer-armor-manager')); } catch (err) { this.log(`plugin armor-manager require failed: ${err.message}`); }
+    try { load('mineflayer-auto-eat', require('mineflayer-auto-eat').loader); } catch (err) { this.log(`plugin auto-eat require failed: ${err.message}`); }
+    return true;
+  }
+
+  // 自动进食反射属于 L0/L1 后台；可用 autoEat:false 关闭。
+  _enableAutoEat(bot) {
+    if (this.config.autoEat === false) return;
+    const ae = bot && bot.autoEat;
+    if (!ae || typeof ae.enableAuto !== 'function') return;
+    try {
+      if (typeof ae.setOpts === 'function') ae.setOpts({ minHunger: 14, minHealth: 16 });
+      ae.enableAuto();
+    } catch (err) {
+      this.log(`auto-eat enable failed: ${err && err.message ? err.message : String(err)}`);
+    }
   }
 
   _applyMovements(bot) {

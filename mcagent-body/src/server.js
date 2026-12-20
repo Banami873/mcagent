@@ -67,6 +67,7 @@ function readJson(req) {
 
 function createHandler(session, options = {}) {
   const kernel = options.kernel || null;
+  const l2 = options.l2 || null;
   const routes = {
     'GET /health': async () => ({
       ok: true,
@@ -142,6 +143,37 @@ function createHandler(session, options = {}) {
       return session.flee(body);
     },
   };
+
+  if (l2) {
+    routes['GET /l2/actions'] = async () => ({ actions: l2.catalog() });
+    routes['POST /l2/run'] = async (req) => {
+      const body = await readJson(req);
+      const action = typeof body.action === 'string' ? body.action.trim() : '';
+      if (!action || !l2.actions.includes(action)) throw new HttpError(400, 'unknown_action');
+      const params = body.params === undefined ? {} : body.params;
+      if (params === null || typeof params !== 'object' || Array.isArray(params)) {
+        throw new HttpError(400, 'invalid_params');
+      }
+      let timeoutMs = null;
+      if (body.timeout_ms !== undefined) {
+        if (typeof body.timeout_ms !== 'number' || !Number.isFinite(body.timeout_ms) || body.timeout_ms <= 0 || body.timeout_ms > 600000) {
+          throw new HttpError(400, 'invalid_params');
+        }
+        timeoutMs = body.timeout_ms;
+      }
+      const controller = new AbortController();
+      const timer = timeoutMs === null ? null : setTimeout(() => controller.abort('timeout'), timeoutMs);
+      try {
+        return await l2.run(action, params, {
+          scope: body.scope,
+          signal: controller.signal,
+          run_id: body.run_id,
+        });
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+  }
 
   if (kernel) {
     routes['GET /tasks/catalog'] = async () => ({ tasks: kernel.catalog() });
@@ -254,7 +286,7 @@ function main() {
     session,
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
   });
-  const server = createServer(session, { kernel: taskRuntime.kernel });
+  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2 });
   server.listen(port, host, () => {
     console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);
   });

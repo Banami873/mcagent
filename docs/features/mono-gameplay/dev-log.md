@@ -750,3 +750,38 @@
   - 测试：新增 `tests/test_places.py` 13 项；全量 `pytest` → **302 passed**（新增 13）。配置校验用 `load_config` 对运行配置实测通过。
 - **已知限制**：旧静态 `player_client.places` 只读保留，模组 `/mc place del` 删不到，需管理员用工具写动态覆盖或改配置；未重载 AstrBot，post-commit 仅同步运行目录；未实机验证。
 - **回退**：根仓与 `astrbot-plugin`、`fabric-mod` 分别 revert 本轮提交；运行配置用 `.bak-20261220-places` 还原。
+
+## ADR 0002 M1/M2：接入 L1 生态包与 L2 核心动作（2026-12-20 14:58–）
+
+- **事项**：按 ADR 0002 自底向上接入 L1（npm 直接依赖 + 薄包装）与 L2（`go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe` 十个基本动作）；不改 SPEC/PRD 验收标准，未连服务器、未实机。
+- **复用清单（动手前核对）**：
+  - 现有调用方：`mcagent-body/src/capabilities/index.js` 的 `dig/place/attack/select_tool/collect/eat`，`src/session.js` 的 `_connect`，`src/tasks/{kernel,runtime}.js`，`src/server.js` 白名单路由；测试 `test/capabilities.test.js`、`test/session.test.js`、`test/tasks-*.test.js`。
+  - 上游版本与许可（`npm view` 复核，MIT）：`mineflayer-tool@1.2.0`、`mineflayer-collectblock@1.6.0`、`mineflayer-pvp@1.3.2`、`mineflayer-auto-eat@5.0.3`、`mineflayer-armor-manager@2.0.1`；沿用 `@wp2508/mineflayer@4.42.10`、`mineflayer-pathfinder@2.4.5`。
+  - 选择：直接 npm 依赖 + 自行编写薄包装（不复制 Blockhead/mc_claw 源码，保留其作为 M3 拆解蓝本）；理由：M1/M2 的 gate 是接通生态原语并保持我们的 scope/取消/写后核对，自写胶水最小且无许可负担。
+- **L1 实现（`mcagent-body/src/primitives/`）**：
+  - `reasons.js`：统一失败原因枚举与 `reasonOf()`（TaskError code、上游错误名/消息映射）。
+  - `look.js`：`look_at` 原语（mineflayer 内置 `bot.lookAt`）。
+  - `tool.js`：`select_tool` 优先 `bot.tool.equipForBlock`（`NoItem` 返回 `no_tool`），不可用回退 `pathfinder.bestHarvestTool` + `session.equip`。
+  - `combat.js`：`attack` 优先 `bot.pvp.attack/stop`（取消/超时必调 `stop`），不可用回退内置 `bot.attack` 轮询；敌对名单、防御半径、不能攻击玩家仍由 capabilities 校验。
+  - `collect.js`：`collect` 优先 `bot.collectBlock.collect`（含取消 `cancelTask` 与超时看门狗），不可用回退 `session.move` 逐掉落接近；scope 校验保留。
+  - `food.js`：`eat` 优先 `bot.autoEat.eat`（取消 `cancelEat`），不可用回退 `session.eat`；`session` 在 spawn 后 `enableAutoEat`（`autoEat.setOpts({minHunger:14,minHealth:16})` + `enableAuto()`，可用 `autoEat:false` 关闭）。
+  - `armor.js`：`equipAll` 走 `bot.armorManager.equipAll`，指定物品走 `session.equip`。
+  - `container.js`：`openBlockWindow`（openContainer/openFurnace/openEnchantmentTable/openBlock）与窗口摘要/取出/存入及数量核对。
+  - `craft.js`：基于 `bot.recipesFor/recipesAll/craft` 的合成、缺料计算（`missing_materials` + 缺料清单）、工作台需求（`station_required`/`station_not_found`）与产出核对。
+  - `session.js`：`_loadEcosystemPlugins` 在 `bot.version/registry` 就绪后加载 5 个插件（`inject_allowed` 或首次 `spawn`，单个失败仅记日志）；`_enableAutoEat` 开启后台反射。
+  - `capabilities/index.js`：`dig/place` 保持 mineflayer 内置调用与原有 scope/写后核对；`attack/collect/select_tool/eat` 改调上述原语；新增 `look_at`；`NEW_CAPABILITIES` 增加 `look_at`（仍默认关闭）。
+  - `tasks/kernel.js`：`entryView` 增加 `result_reason`，`/tasks/status` 直接返回任务失败/阻塞原因。
+- **L2 实现（`mcagent-body/src/skills/l2/index.js`）**：
+  - 统一回执 `{ok, action, status, summary, reason, at, data}`；动作 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe`；语义参数按 ADR §7，不接受逐块坐标清单的批量动作（`build_platform/clear_area` 属 M3）。
+  - `place_block` 先 `equip` 目标方块再 `place`（均由 capabilities 校验主手与写后核对）；`open` 校验触及范围与 scope 并记录当前窗口；`take/put` 对已打开窗口执行并核对背包数量；`craft` 支持可选 `station` 与缺料清单；`equip` 护甲槽可一键穿甲；`eat` 复用 L1；`observe` 返回状态、背包与按距离排序的附近实体。
+  - 暴露：`tasks/runtime.js` 创建并返回 `l2`；`server.js` 白名单新增 `GET /l2/actions`、`POST /l2/run`（`action/params/scope/timeout_ms`，未知动作 400，超时通过 `AbortSignal` 中断并回执 `timeout`）；`main()` 同时注入 `kernel` 与 `l2`。
+- **测试**：
+  - 新增 `test/primitives.test.js`（8 项：tool 优先/NoItem/回退、look_at、pvp 攻击与取消 stop、auto-eat 与回退、armor-manager、collectBlock 核对、reason 映射）。
+  - 新增 `test/l2-actions.test.js`（6 项：目录 10 动作、go_to/dig/place 回执与 scope/保护方块拒绝、open/take/put 与失败原因、craft 成功/缺料/需工作台、equip/eat/observe、HTTP 路由与超时中断）。
+  - 新增 `test/task-reason.test.js`（1 项：`/tasks/status` 暴露 `result_reason` 且运行时自带 `/l2/*` 路由）。
+  - 复跑：`cd E:/mcagent/mcagent-body && npm test` → **135 passed / 0 failed**（原 120 + 15）。
+- **未验证 / 阻塞（gate 未过）**：
+  - M1/M2 gate 要求的隔离服逐项冒烟**未做**（服务端/sidecar 未接入实机）：走到坐标、挖/放、攻击、吃、穿甲、拾取、取消后 1 秒静默、开箱存取、合成木板→工作台→木镐、熔炼、缺料返回。`mineflayer-auto-eat` 为 ESM 经 `require()` 加载、`inject_allowed` 后加载插件、26.3 协议下的 `openBlock/collectBlock/pvp` 行为均需实机确认。
+  - `smelt` 未单独封装（先用 `open`+`take/put` 操作熔炉窗口，M2 实机闭环时再按需加）；`mc_claw` 配方树未移植（缺料只按 `recipesAll` 当前候选计算，不含递归依赖树）。
+  - 插件侧（AstrBot 元工具 `mc_actions/mc_do/mc_task/mc_observe`）属 M3，未开始；`mc_character` 保留。
+- **回退**：根仓 revert 本提交并 `git checkout -- mcagent-body/package.json mcagent-body/package-lock.json`（`node_modules` 新增 5 包可保留不影响旧代码）；旧 `capabilities` 在无对应插件字段时自动走回退路径。

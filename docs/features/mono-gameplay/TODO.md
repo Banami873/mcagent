@@ -50,3 +50,10 @@
 - [ ] **T8 机械/蓝图地基**：蓝图 + 锚点 + 朝向编译为坐标表，逐块放置与核对；LLM 不填坐标清单。
 - [ ] **T9 鞘翅预研（独立门禁）**：隔离服连续 3 次验证起飞/航向/高度/烟花/落点；不通过记不支持，不阻塞其他项。
 - [ ] **T10 验证与记录**：各阶段隔离服证据、回退与 `dev-log` 更新；正式验收仍由验收助手独立复核。
+
+## F. ADR 0002 自底向上里程碑（2026-12-20 起；详见 ADR 0002）
+
+- [ ] **M1 原语导入**（代码与单测完成；**隔离服逐项冒烟待做，未验证**）：安装锁定 `mineflayer-tool@1.2.0`/`collectblock@1.6.0`/`pvp@1.3.2`/`auto-eat@5.0.3`/`armor-manager@2.0.1`（MIT）；新增 `src/primitives/*` 薄包装，`dig/place/attack/select_tool/collect/eat` 接入生态包并保留 scope/写后核对/取消/失败原因；新增 `look_at` 原语；`/tasks/status` 暴露 `result_reason`。单测 135 通过；**未连隔离服、未实机**。
+- [ ] **M2 L2 核心动作**（代码与单测完成；**隔离服闭环待做，未验证**）：`src/skills/l2/` 落地 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe` 与统一回执、`/l2/actions`、`/l2/run`；`craft` 含缺料清单与工作台需求；未移植 mc_claw 配方树、未封装 `smelt`。
+- [ ] **M3 L2 扩展与暴露**：`build_platform`/`clear_area`（拆 Blockhead terrain/building）；插件原生元工具 `mc_actions/mc_do/mc_task/mc_observe` 替换 `mc_character`。
+- [ ] **M4 任务模板**：`woodcut.gather` 底层改 `collectblock`，按需移植 Blockhead/MineAstr 技能。

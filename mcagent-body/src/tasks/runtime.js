@@ -9,6 +9,7 @@ const {
   createCapabilityExecutor,
   createObserver,
 } = require('../capabilities');
+const { createL2Actions } = require('../skills/l2');
 
 function parseCapabilities(raw) {
   if (raw === undefined || raw === null) return new Set(DEFAULT_ENABLED_CAPABILITIES);
@@ -33,6 +34,7 @@ function createTaskRuntime(options = {}) {
     : parseCapabilities(options.capabilities);
   const executor = createCapabilityExecutor({ session });
   const observer = createObserver({ session });
+  const l2 = createL2Actions({ session, act: executor.act, observe: observer });
   const kernel = createKernel({
     registry,
     capabilities,
@@ -40,7 +42,7 @@ function createTaskRuntime(options = {}) {
     observe: observer,
     settleMs: options.settleMs,
   });
-  return { registry, capabilities, executor, observer, kernel };
+  return { registry, capabilities, executor, observer, l2, kernel };
 }
 
 module.exports = { createTaskRuntime, parseCapabilities };

@@ -30,7 +30,7 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
   - `src/skills/{skill-library,terrain-project,reasons,utility,collect-resource,ensure-item,field-craft,gather-food,sleep,farm,light-home,night-shelter,organize-storage,delivery,defense,armor,death-recovery,branch-mine,develop-land,ensure-torches,expedition,tidy-home,bootstrap-survival}.ts`
   - `src/policy/{safety,action-boundary,combat,destructive-authorization,item-policy,protection}.ts`（仅作对照，权限判定仍以本项目 scope/审批/审计为准）
 - 不纳入：`src/agent`、`src/llm`、`src/memory`、`src/tools`、`src/dashboard`、`src/status`、`src/tui`、`src/observer`、`src/scorecard`、`src/triage`、`src/trace`、`src/index.ts`、`docs/`、`eval/`、`scripts/`。
-- 已纳入文件：待 M1–M4 实际移植时登记。
+- 已纳入文件：**暂无**（M1/M2 的 `mcagent-body/src/primitives/*.js` 与 `src/skills/l2/index.js` 为依据生态包 API 与 Blockhead 模块划分**自行编写**的薄包装，未逐行复制 Blockhead 源码；其设计参照已在 `ABSTRACT-ACTION-RESEARCH.md` / ADR 0002 致谢。后续 M3 拆解 `terrain/*`、`building/*` 时再按文件登记）。
 
 ### 2.2 MC Claw（MIT，复制/改写）
 
@@ -46,7 +46,7 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
   - `bot-service/data/blueprints/{small_house,animal_pen,wheat_farm}.json`（仅作模板样例，按需）
   - `bot-service/primitives/{navigation,placement,tools}.js`（仅参考，L1 已由 npm 生态包承担）
 - 不纳入：`bot-service/index.js`（其 HTTP/反射层/记忆）、`experienceManager.js`、`memoryManager.js`、`repositories/`、`dashboard/`、`SKILL.md`（人格型使用说明）。
-- 已纳入文件：待实际移植时登记。
+- 已纳入文件：**暂无**（M2 `craft` 当前仅用 mineflayer 内置 `recipesFor/recipesAll/craft` 与自制缺料计算，未复制 mc_claw 的配方树与 handler 源码；配方树数据移植留待按需启用时登记）。
 
 ### 2.3 Mindcraft（MIT，仅参考；个别函数可移植）
 

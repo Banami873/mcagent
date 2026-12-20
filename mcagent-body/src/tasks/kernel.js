@@ -692,6 +692,7 @@ function createKernel(options = {}) {
       escalations: entry.escalations,
       cancelled: entry.cancelled ? entry.cancelled.reason : null,
       result_status: entry.result ? entry.result.status : null,
+      result_reason: entry.result && entry.result.reason !== undefined ? entry.result.reason : null,
     };
   }
 

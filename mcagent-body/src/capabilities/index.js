@@ -5,6 +5,11 @@
 
 const { TaskError } = require('../tasks/errors');
 const { normalizeScope, regionsContain, assertWritable, assertBlockWritable } = require('./scope');
+const { selectTool } = require('../primitives/tool');
+const { attack: attackPrimitive } = require('../primitives/combat');
+const { collectDrops } = require('../primitives/collect');
+const { eat: eatPrimitive } = require('../primitives/food');
+const { lookAt } = require('../primitives/look');
 
 let Vec3 = null;
 try {
@@ -22,7 +27,7 @@ const BASE_CAPABILITIES = Object.freeze([
   'inventory', 'sort', 'equip', 'toss', 'eat',
 ]);
 // 新原语默认关闭（fail-closed），需在隔离服逐项冒烟后通过 MCAGENT_CAPABILITIES 显式启用。
-const NEW_CAPABILITIES = Object.freeze(['scan', 'dig', 'place', 'collect', 'attack', 'select_tool']);
+const NEW_CAPABILITIES = Object.freeze(['scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at']);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
 
@@ -380,8 +385,18 @@ function createCapabilityExecutor(options = {}) {
     async eat(params, meta) {
       const item = typeof params.item === 'string' && params.item.trim() ? params.item.trim() : null;
       return abortable(meta, async () => {
-        const res = await session.eat(item);
+        const res = await eatPrimitive(session.bot, session, item, { signal: meta.signal });
         return { ok: true, ...res };
+      });
+    },
+
+    async look_at(params, meta) {
+      const t = readTarget(params, '看向');
+      if (params.force !== undefined && typeof params.force !== 'boolean') throw invalid('force 必须为布尔值');
+      const bot = requireBot(session);
+      return abortable(meta, async () => {
+        await lookAt(bot, t, { force: params.force === true });
+        return { ok: true, looked_at: t };
       });
     },
 
@@ -579,26 +594,17 @@ function createCapabilityExecutor(options = {}) {
       const bot = requireBot(session);
       const block = blockAt(bot, pos);
       if (!block) throw new TaskError('block_missing', '目标方块不存在或未加载', { target: pos });
-      if (!bot.pathfinder || typeof bot.pathfinder.bestHarvestTool !== 'function') {
-        throw new TaskError('capability_unavailable', '上游寻路插件未提供 bestHarvestTool');
-      }
+      const requireHarvest = params.require_harvest === true;
       return abortable(meta, async () => {
-        const tool = bot.pathfinder.bestHarvestTool(block);
-        if (!tool || !tool.name) {
-          return { ok: true, tool: null, changed: false, block: block.name };
-        }
-        const held = bot.heldItem && bot.heldItem.name ? String(bot.heldItem.name) : '';
-        if (held === tool.name) {
-          return { ok: true, tool: tool.name, changed: false, block: block.name };
-        }
-        const res = await session.equip(tool.name, 'hand');
-        const afterHeld = bot.heldItem && bot.heldItem.name ? String(bot.heldItem.name) : '';
-        if (afterHeld !== tool.name) {
-          throw new TaskError('verification_failed', '切换工具后主手与预期不符', {
-            expected: tool.name, actual: afterHeld || null,
-          });
-        }
-        return { ok: true, tool: tool.name, changed: true, block: block.name, inventory: res && res.inventory };
+        const result = await selectTool(bot, session, block, { requireHarvest });
+        return {
+          ok: true,
+          tool: result.tool,
+          changed: result.changed === true,
+          block: block.name,
+          ...(result.reason ? { reason: result.reason } : {}),
+          ...(result.inventory ? { inventory: result.inventory } : {}),
+        };
       });
     },
 
@@ -632,28 +638,29 @@ function createCapabilityExecutor(options = {}) {
           entity_id: rawId, distance: distanceBetween(startPos, initial.position), range: scope.attackRange,
         });
       }
-      if (typeof bot.attack !== 'function') throw new TaskError('capability_unavailable', '执行器不支持攻击');
       const signal = meta.signal;
       return abortable(meta, async () => {
-        const deadline = Date.now() + timeoutMs;
-        let swings = 0;
-        for (;;) {
-          throwIfAborted(signal);
-          const cur = findEntity();
-          if (!cur || cur.dead === true || (finite(cur.health) && cur.health <= 0)) {
-            return { ok: true, killed: true, entity_id: cur ? cur.id : rawId, species, swings, verified: true };
-          }
-          const pos = selfPosition(bot);
-          if (!cur.position || distanceBetween(pos, cur.position) > scope.attackRange) {
-            throw new TaskError('out_of_range', '目标已离开防御半径', { entity_id: rawId, swings });
-          }
-          bot.attack(cur);
-          swings += 1;
-          const remaining = deadline - Date.now();
-          if (remaining <= 0) break;
-          await sleepAbortable(Math.min(attackIntervalMs, remaining), signal);
-        }
-        throw new TaskError('target_alive', '攻击超时目标仍存活', { entity_id: rawId, swings });
+        const res = await attackPrimitive(bot, initial, {
+          signal,
+          timeoutMs,
+          intervalMs: attackIntervalMs,
+          findEntity,
+          checkRange(cur, swings) {
+            const pos = selfPosition(bot);
+            if (!cur.position || distanceBetween(pos, cur.position) > scope.attackRange) {
+              throw new TaskError('out_of_range', '目标已离开防御半径', { entity_id: rawId, swings });
+            }
+          },
+        });
+        return {
+          ok: true,
+          killed: res.killed === true,
+          entity_id: rawId,
+          species,
+          swings: res.swings || 0,
+          via: res.via || 'builtin',
+          verified: true,
+        };
       });
     },
 
@@ -674,33 +681,28 @@ function createCapabilityExecutor(options = {}) {
         return entities.filter((e) => e && e.name === 'item' && e.position
           && distanceBetween(e.position, center) <= radius);
       };
-      const deadline = Date.now() + timeoutMs;
       return abortable(meta, async () => {
-        const collected = [];
-        const visited = new Set();
-        for (let n = 0; n < count; n += 1) {
-          throwIfAborted(meta.signal);
-          if (Date.now() >= deadline) break;
-          const drops = listDrops().filter((e) => !visited.has(String(e.id)));
-          if (drops.length === 0) break;
-          const botPos = selfPosition(bot);
-          drops.sort((a, b) => distanceBetween(a.position, botPos) - distanceBetween(b.position, botPos));
-          const target = drops[0];
-          visited.add(String(target.id));
-          const remaining = Math.max(200, deadline - Date.now());
-          await session.move({
-            x: target.position.x,
-            y: target.position.y,
-            z: target.position.z,
-            range: 1,
-            timeout_ms: Math.min(remaining, 5000),
-            request_id: `collect:${target.id}`,
-          });
-          throwIfAborted(meta.signal);
-          const still = listDrops().some((e) => String(e.id) === String(target.id));
-          if (!still) collected.push(target.id);
+        const local = new AbortController();
+        const onAbort = () => local.abort(meta.signal && meta.signal.aborted ? meta.signal.reason : 'cancelled');
+        if (meta.signal) {
+          if (meta.signal.aborted) onAbort();
+          else meta.signal.addEventListener('abort', onAbort, { once: true });
         }
-        return { ok: true, collected, verified: true };
+        const timer = setTimeout(() => local.abort('timeout'), timeoutMs);
+        try {
+          const res = await collectDrops(bot, session, {
+            center, radius, count, timeoutMs, signal: local.signal, listDrops,
+          });
+          return { ok: true, collected: res.collected, via: res.via, verified: true };
+        } catch (err) {
+          if (local.signal.aborted && local.signal.reason === 'timeout') {
+            throw new TaskError('timeout', '拾取超时');
+          }
+          throw err;
+        } finally {
+          clearTimeout(timer);
+          if (meta.signal) meta.signal.removeEventListener('abort', onAbort);
+        }
       }, { stopOnAbort: true });
     },
   };
