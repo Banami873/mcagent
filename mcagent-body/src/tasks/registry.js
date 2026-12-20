@@ -15,7 +15,8 @@ const ALLOWED_PRIORITIES = new Set(Object.values(PRIORITY_BANDS));
 const PREEMPT_MODES = new Set(['restart-step', 'restart-task']);
 const TASK_NAME_RE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/;
 const PARAM_NAME_RE = /^[a-z][a-z0-9_]*$/;
-const ID_VALUE_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
+// 允许 Unicode 名称（如登记地点的中文名），但不允许空白与控制字符。
+const ID_VALUE_RE = /^[\p{L}\p{N}_.:-]{1,64}$/u;
 const FACING_VALUES = Object.freeze(['north', 'south', 'east', 'west', 'up', 'down']);
 const DEFAULT_TIMEOUT_MS = 600000;
 const RAW_LIST_KEY_RE = /^(coords?|coordinates?|positions?|waypoints?|cells|points|blocks?|block_?list|targets?)$/i;

@@ -34,7 +34,36 @@ function parseRegion(raw, index) {
   const b = readVec(raw.max ?? raw.to, `region[${index}].max`);
   const min = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), z: Math.min(a.z, b.z) };
   const max = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), z: Math.max(a.z, b.z) };
-  return { id: raw.id === undefined ? `region_${index}` : String(raw.id), min, max };
+  const rawId = raw.id ?? raw.name;
+  return { id: rawId === undefined ? `region_${index}` : String(rawId), min, max };
+}
+
+function parsePlace(raw, index) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new TaskError('invalid_scope', `place[${index}] 必须为对象`);
+  }
+  const rawId = raw.id ?? raw.name;
+  if (rawId === undefined || rawId === null || !String(rawId).trim()) {
+    throw new TaskError('invalid_scope', `place[${index}] 缺少 id/name`);
+  }
+  const x = raw.x ?? (raw.position && raw.position.x);
+  const y = raw.y ?? (raw.position && raw.position.y);
+  const z = raw.z ?? (raw.position && raw.position.z);
+  if (!finite(x) || !finite(y) || !finite(z)) {
+    throw new TaskError('invalid_scope', `place[${index}] 坐标无效`);
+  }
+  const range = raw.range === undefined ? 1 : raw.range;
+  if (!Number.isInteger(range) || range < 0 || range > 64) {
+    throw new TaskError('invalid_scope', `place[${index}].range 必须为 0–64 的整数`);
+  }
+  return { id: String(rawId), x, y, z, range };
+}
+
+function readStringSet(raw, field) {
+  if (!Array.isArray(raw) || raw.some((n) => typeof n !== 'string' || !n.trim())) {
+    throw new TaskError('invalid_scope', `${field} 必须为字符串数组`);
+  }
+  return new Set(raw.map((n) => n.trim()));
 }
 
 // 统一解析授权范围。未提供区域时为 null（只读/移动允许；写方块原语会拒绝）。
@@ -44,8 +73,13 @@ function normalizeScope(raw) {
   let attackRange = 4.0;
   let allowedBlocks = null;
   let regions = null;
+  let places = [];
+  let discardItems = null;
   if (raw === undefined || raw === null) {
-    return { regions: null, protectedBlocks: protectedSet, allowDiscard, attackRange, allowedBlocks };
+    return {
+      regions: null, places, protectedBlocks: protectedSet, allowDiscard, discardItems,
+      attackRange, allowedBlocks,
+    };
   }
   if (typeof raw !== 'object' || Array.isArray(raw)) {
     throw new TaskError('invalid_scope', 'scope 必须为对象');
@@ -54,6 +88,11 @@ function normalizeScope(raw) {
   if (rawRegions !== undefined && rawRegions !== null) {
     if (!Array.isArray(rawRegions)) throw new TaskError('invalid_scope', 'scope.regions 必须为数组');
     regions = rawRegions.map((r, i) => parseRegion(r, i));
+  }
+  const rawPlaces = raw.places;
+  if (rawPlaces !== undefined && rawPlaces !== null) {
+    if (!Array.isArray(rawPlaces)) throw new TaskError('invalid_scope', 'scope.places 必须为数组');
+    places = rawPlaces.map((p, i) => parsePlace(p, i));
   }
   const extraProtected = raw.protected_blocks ?? raw.protectedBlocks;
   if (extraProtected !== undefined) {
@@ -67,6 +106,8 @@ function normalizeScope(raw) {
     throw new TaskError('invalid_scope', 'allow_discard 必须为布尔值');
   }
   if (discard === true) allowDiscard = true;
+  const rawDiscardItems = raw.discard_items ?? raw.discardItems;
+  if (rawDiscardItems !== undefined) discardItems = readStringSet(rawDiscardItems, 'discard_items');
   const range = raw.attack_range ?? raw.attackRange;
   if (range !== undefined) {
     if (!finite(range) || range <= 0 || range > 8) {
@@ -81,7 +122,7 @@ function normalizeScope(raw) {
     }
     allowedBlocks = new Set(rawAllowed.map((n) => n.trim()));
   }
-  return { regions, protectedBlocks: protectedSet, allowDiscard, attackRange, allowedBlocks };
+  return { regions, places, protectedBlocks: protectedSet, allowDiscard, discardItems, attackRange, allowedBlocks };
 }
 
 function pointInRegion(region, pos) {

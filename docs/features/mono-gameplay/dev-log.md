@@ -703,3 +703,31 @@
   - T3 未重载 AstrBot、未实机；当前 sidecar 默认注册表为空（无已注册任务），`task_catalog` 会返回暂无任务；`scope` 尚未由 Python 任务提交路径传入（T4 起为具体任务下发授权区域），无 scope 时写原语按设计拒绝；取消动作免审批口径仍待服主确认（当前未另加审批门禁）。
   - 未连接真实服务器；正式验收仍由验收助手独立复核。
 - **回退**：根仓 `git -C E:/mcagent revert <本轮提交>`（删除 `src/capabilities/`、`src/tasks/runtime.js`、新增测试并还原改动文件）；插件仓 `git -C E:/mcagent/astrbot-plugin revert <本轮提交>`（还原 `main.py`/`mcagent/*` 与测试；注意 post-commit 已同步运行目录，需重载才生效，未重载前运行进程不加载新代码）；回退后旧状态库 v7 列保留不影响旧逻辑。
+
+## 任务框架 T4：竖切一（move.to + woodcut.gather + 卸货子任务）（2026-12-20 12:46–）
+
+- **验收号/事项**：任务注册与执行框架 T4（T1–T10 中“移动 + 伐木”竖切）；为后续挖矿/平地/机械任务验证注册表→内核→原语→Python 全链。不改 SPEC/PRD/PLAN 验收标准，不改协议副本，不连正式服、不重载 AstrBot。
+- **复用清单（动手前核对）**：`mcagent-body/src/tasks/{registry,kernel,runtime}.js` 与 `src/capabilities/{index,scope}.js`（T1–T3 已有）；`src/session.js` 的 `move/inventory/equip/toss/stop/status`；`@wp2508/mineflayer@4.42.10` 的 `bot.findBlocks/blockAt/dig` 与 `mineflayer-pathfinder@2.4.5` 的 `bestHarvestTool`（MIT，锁定版本未变，无新依赖）；Python `TaskManager`、`McagentBodyClient`、`CharacterSkills`、`PlayerClientConfig`。社区框架许可与取舍仍按 T0 记录，未复制外部代码。
+- **最小改动（Node 执行层）**：
+  - 新增 `mcagent-body/src/tasks/builtins/{index,common,move,inventory,woodcut}.js`；`src/tasks/runtime.js` 默认注册内置任务（`builtins:false` 可关闭），`createTaskRuntime` 仍可用自定义 registry。
+  - `move.to`：参数仅 `{place:'place_id'}`，从 `scope.places` 解析登记地点坐标/range，调 `ctx.act('move')`，到达/超时/断线后先用 `ctx.observe()` 核对实际位置；`no_path/stuck/stopped/died` 分别收口；未授权/未登记地点返回 `blocked place_not_authorized`，不发起移动。默认基线原语下任务目录即可见。
+  - `woodcut.gather`：参数 `{region:'region_id', species:'block_id?', count:'int>=1?'}`；自定义校验拒绝非原木/木头类 `species` 与 `count>64`；`requires` 为 `move/scan/dig/select_tool/collect/inventory/toss`（新原语默认关闭时目录隐藏）。脚本在授权区域内用 `scan` 找目标原木，按相邻连通组成整棵树并**砍净整棵**（达到最低数量后仍清完当前树），逐块接近→选工具→挖掘→拾取掉落；进度 `cut` 与当前树列表存放在 `ctx.shared`，被防御任务抢占后 `restart-step` 重新观察并续跑，不重复挖已核对的方法；超时/到达后核对位置；完整回合 `ctx.loop` 守卫无进展/振荡/连续失败；循环内模型调用为 0。
+  - `inventory.unload`：参数 `{}`；背包满时作为 `woodcut.gather` 的子任务调用。未授权丢弃（`allow_discard` 非 true 或 `discard_items` 为空）返回 `blocked no_authorized_unload`，不丢任何物品；只在显式授权时按 `scope.discard_items` 清单 `ctx.act('toss')` 并核对槽位释放，仍满则 `blocked unload_insufficient`。
+  - `capabilities/index.js`：新增只读 `scan` 原语（列入 `NEW_CAPABILITIES`，默认关闭）——按 `blocks` 名称或 `pattern` 正则扫描，必须提供落在授权区域内的 `min/max` 盒（无授权区域/越界 `out_of_scope`，半径 >64 格 `region_too_large`），只调用上游 `bot.findBlocks` 并对已加载方块过滤，不透视未加载区块；不可扫描时 `capability_unavailable/scan_failed`。
+  - `capabilities/scope.js`：`scope.regions` 支持 `id` 或 `name`；新增 `scope.places`（`id/name,x,y,z,range`）与 `discard_items` 字符串清单；保留默认保护方块、允许清单与区域 fail-closed。
+  - `tasks/registry.js`：ID 值校验允许 Unicode 字母数字（仍拒绝空白/控制字符），与已登记中文地点名兼容。
+- **最小改动（Python 控制面）**：
+  - `mcagent/config.py`：`PlayerClientConfig.regions` 与 `_parse_regions`（支持 `min/max` 为对象、三元数组或 `x,y,z` 字符串，自动排序边界；重名/非有限数字/缺项拒绝）；默认空列表。
+  - `mcagent/player_client.py`：`task_run(..., scope=None)`，仅当 scope 非空时在 `/tasks/run` payload 附带 `scope`。
+  - `mcagent/skills.py`：`submit_task` 提交前用 `_resolve_task_scope` 只解析 payload 中实际申请的 `region`/`place` 语义 ID，查找 `player_client.regions/places` 后下发最小 scope（未登记 ID 在创建根任务/调后端前拒绝并列出可用项；无 region/place 的提交不带 scope）；`TaskManager` 根状态机与 `run_id` 映射保持不变。
+  - 未改 `main.py` 工具 schema、协议、模组或运行目录。
+- **测试**：
+  - Node 新增 `test/tasks-builtins.test.js`（7 项：目录按原语过滤、`move.to` 核对与拒绝/原始坐标、`no_path/stuck/超时核对`、`woodcut.gather` 参数/区域/树种/整棵砍净、背包满未授权阻塞与授权丢弃继续、防御抢占保进度恢复、取消后不再挖）；`test/capabilities.test.js` +1（`scan` 名称/正则/授权区域/越界/过大/取消）；`test/tasks-routes.test.js` +1（`move.to` 经 HTTP + scope 全链，默认目录仅 `inventory.unload`/`move.to`，缺能力任务 400）。
+  - Python 新增 `tests/test_config.py` +1（区域解析/拒绝）、`tests/test_skills.py` +1（只下发被申请 scope、未登记区域/地点提交前拒绝、无 region/place 不带 scope）；更新 `test_skills.py` 夹具与 `task_run` 记录 scope、`test_player_client.py` 校验 payload 带 scope。
+  - 复跑：`cd E:/mcagent/mcagent-body && npm test` → **120 passed / 0 failed / 0 cancelled**（原 111 + 9）；`cd E:/mcagent/astrbot-plugin && E:/miniforge3/python.exe -m py_compile main.py mcagent/*.py tests/*.py` 通过；`E:/miniforge3/python.exe -m pytest -p no:cacheprovider tests` → **289 passed / 3 warnings**（原 287 + 2）。定向 `tasks-builtins/registry/routes/capabilities` 复跑 27 passed。
+  - 预期/实际：目录隐藏缺原语任务、语义坐标拒绝、最小 scope、移动核对、整棵砍净、背包满安全阻塞/授权丢弃、抢占后共享进度保留、取消后无残留动作均通过；实际全过。未连接真实服务器。
+- **未验证 / 阻塞**：
+  - T4 隔离服闭环与防御抢占恢复证据**未做**（需服主批准隔离测试服 + sidecar）；`scan/findBlocks`、真实 26.3 原木挖掘/掉落拾取、路径靠近树木可达性、背包槽位满判定与卸货阈值需实机校准。`scan/dig/collect/select_tool` 仍属默认关闭的新原语，`woodcut.gather` 在未显式配置 `MCAGENT_CAPABILITIES` 前不会出现在目录，也不能提交。
+  - 未重载 AstrBot、未实机；运行目录由插件仓 post-commit 同步新代码但不生效直到重载。真实 `player_client.regions` 配置尚未补（`TODO.md` A 节）；未授权丢弃策略仍待服主逐项确认，当前只能安全阻塞。
+  - 正式验收仍由验收助手独立复核。
+- **回退**：根仓 `git -C E:/mcagent revert <本轮提交>`（还原 `mcagent-body/src/capabilities/{index,scope}.js`、`src/tasks/{registry,runtime}.js`、测试与文档，删除 `src/tasks/builtins/`、`test/tasks-builtins.test.js`）；插件仓 `git -C E:/mcagent/astrbot-plugin revert <本轮提交>`（还原 `mcagent/config.py`、`skills.py`、`player_client.py` 与测试；post-commit 已同步运行目录，未重载前旧进程不加载）。

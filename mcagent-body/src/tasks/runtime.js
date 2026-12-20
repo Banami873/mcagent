@@ -2,6 +2,7 @@
 
 const { createRegistry } = require('./registry');
 const { createKernel } = require('./kernel');
+const { registerBuiltinTasks } = require('./builtins');
 const {
   ALL_CAPABILITIES,
   DEFAULT_ENABLED_CAPABILITIES,
@@ -21,11 +22,12 @@ function parseCapabilities(raw) {
   return out;
 }
 
-// 默认任务运行时：注册表为空（T4 起逐个注册任务），原语按启用集合交给内核。
+// 默认任务运行时：注册内置任务（move.to / inventory.unload / woodcut.gather），原语按启用集合交给内核。
 function createTaskRuntime(options = {}) {
   const session = options.session;
   if (!session) throw new Error('createTaskRuntime requires session');
   const registry = options.registry || createRegistry();
+  if (options.builtins !== false) registerBuiltinTasks(registry);
   const capabilities = options.capabilities instanceof Set
     ? new Set(options.capabilities)
     : parseCapabilities(options.capabilities);

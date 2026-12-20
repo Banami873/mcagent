@@ -22,7 +22,7 @@ const BASE_CAPABILITIES = Object.freeze([
   'inventory', 'sort', 'equip', 'toss', 'eat',
 ]);
 // 新原语默认关闭（fail-closed），需在隔离服逐项冒烟后通过 MCAGENT_CAPABILITIES 显式启用。
-const NEW_CAPABILITIES = Object.freeze(['dig', 'place', 'collect', 'attack', 'select_tool']);
+const NEW_CAPABILITIES = Object.freeze(['scan', 'dig', 'place', 'collect', 'attack', 'select_tool']);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
 
@@ -163,6 +163,28 @@ function distanceBetween(a, b) {
 function blockAt(bot, pos) {
   if (typeof bot.blockAt !== 'function') return null;
   return bot.blockAt(vec(pos.x, pos.y, pos.z));
+}
+
+function readBoxPos(raw, label) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid(`${label}必须为 {x,y,z}`);
+  if (!finite(raw.x) || !finite(raw.y) || !finite(raw.z)) throw invalid(`${label}坐标无效`);
+  return { x: raw.x, y: raw.y, z: raw.z };
+}
+
+function readBox(params) {
+  const a = readBoxPos(params.min, '扫描 min');
+  const b = readBoxPos(params.max, '扫描 max');
+  return {
+    min: { x: Math.floor(Math.min(a.x, b.x)), y: Math.floor(Math.min(a.y, b.y)), z: Math.floor(Math.min(a.z, b.z)) },
+    max: { x: Math.floor(Math.max(a.x, b.x)), y: Math.floor(Math.max(a.y, b.y)), z: Math.floor(Math.max(a.z, b.z)) },
+  };
+}
+
+function pointInBox(pos, box, pad = 0) {
+  return pos && finite(pos.x) && finite(pos.y) && finite(pos.z)
+    && pos.x >= box.min.x - pad && pos.x <= box.max.x + pad
+    && pos.y >= box.min.y - pad && pos.y <= box.max.y + pad
+    && pos.z >= box.min.z - pad && pos.z <= box.max.z + pad;
 }
 
 function isReplaceable(block) {
@@ -360,6 +382,97 @@ function createCapabilityExecutor(options = {}) {
       return abortable(meta, async () => {
         const res = await session.eat(item);
         return { ok: true, ...res };
+      });
+    },
+
+    async scan(params, meta) {
+      const box = readBox(params);
+      let names = null;
+      if (params.blocks !== undefined) {
+        if (!Array.isArray(params.blocks) || params.blocks.length === 0
+          || params.blocks.some((n) => typeof n !== 'string' || !n.trim())) {
+          throw invalid('blocks 必须为非空字符串数组');
+        }
+        names = new Set(params.blocks.map((n) => n.trim()));
+      }
+      let regex = null;
+      if (params.pattern !== undefined) {
+        if (typeof params.pattern !== 'string' || !params.pattern.trim() || params.pattern.length > 128) {
+          throw invalid('pattern 必须为非空字符串（不超过 128 字符）');
+        }
+        try {
+          regex = new RegExp(params.pattern);
+        } catch (_) {
+          throw invalid('pattern 不是合法正则');
+        }
+      }
+      if (!names && !regex) throw invalid('scan 需要 blocks 或 pattern');
+      const count = params.count === undefined ? 64 : readCount(params, 'count', 64, 256);
+      const scope = meta.scope || normalizeScope(null);
+      const regions = Array.isArray(scope.regions) ? scope.regions : [];
+      const authorized = regions.some((r) => (
+        box.min.x >= r.min.x && box.min.y >= r.min.y && box.min.z >= r.min.z
+        && box.max.x <= r.max.x && box.max.y <= r.max.y && box.max.z <= r.max.z
+      ));
+      if (!authorized) {
+        throw new TaskError('out_of_scope', '扫描区域超出授权区域', { min: box.min, max: box.max });
+      }
+      const center = {
+        x: (box.min.x + box.max.x) / 2,
+        y: (box.min.y + box.max.y) / 2,
+        z: (box.min.z + box.max.z) / 2,
+      };
+      const radius = Math.ceil(Math.hypot(
+        (box.max.x - box.min.x) / 2, (box.max.y - box.min.y) / 2, (box.max.z - box.min.z) / 2,
+      )) + 1;
+      if (radius > 64) throw new TaskError('region_too_large', '扫描区域过大，请拆分授权区域', { radius });
+      const bot = requireBot(session);
+      if (typeof bot.findBlocks !== 'function') {
+        throw new TaskError('capability_unavailable', '执行器不支持方块扫描');
+      }
+      const matchName = (name) => (names ? names.has(name) : false) || (regex ? regex.test(name) : false);
+      return abortable(meta, async () => {
+        let positions = [];
+        try {
+          positions = bot.findBlocks({
+            point: vec(center.x, center.y, center.z),
+            matching: (block) => {
+              const name = String(block && block.name || '');
+              if (!matchName(name)) return false;
+              const pos = block && (block.position || block.pos);
+              return !pos || pointInBox(pos, box);
+            },
+            maxDistance: radius,
+            count,
+          });
+        } catch (err) {
+          throw new TaskError('scan_failed', `方块扫描失败: ${err && err.message ? err.message : 'unknown'}`);
+        }
+        throwIfAborted(meta.signal);
+        const seen = new Set();
+        const found = [];
+        for (const rawPos of Array.isArray(positions) ? positions : []) {
+          if (!rawPos || !finite(rawPos.x) || !finite(rawPos.y) || !finite(rawPos.z)) continue;
+          const pos = { x: Math.floor(rawPos.x), y: Math.floor(rawPos.y), z: Math.floor(rawPos.z) };
+          const key = `${pos.x},${pos.y},${pos.z}`;
+          if (seen.has(key)) continue;
+          const block = blockAt(bot, pos) || { name: matchName(String(rawPos.name || '')) ? rawPos.name : '' };
+          const name = String(block && block.name || rawPos.name || '');
+          if (!name || !matchName(name)) continue;
+          seen.add(key);
+          found.push({ ...pos, name });
+        }
+        let selfPos = null;
+        try {
+          selfPos = selfPosition(bot);
+        } catch (_) {
+          selfPos = null;
+        }
+        if (selfPos) {
+          const dist2 = (b) => (b.x + 0.5 - selfPos.x) ** 2 + (b.y + 0.5 - selfPos.y) ** 2 + (b.z + 0.5 - selfPos.z) ** 2;
+          found.sort((a, b) => dist2(a) - dist2(b));
+        }
+        return { ok: true, blocks: found, count: found.length, complete: found.length < count };
       });
     },
 

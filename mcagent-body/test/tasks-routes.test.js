@@ -143,6 +143,52 @@ test('任务提交校验：非法任务/参数/坐标/缺能力/重复编号被�
   });
 });
 
+test('内置 move.to 经 /tasks/run + scope 闭环，默认目录不暴露未启用原语的任务', async () => {
+  const pos = { x: 0, y: 64, z: 0 };
+  const session = fakeSession();
+  session.bot = { entity: { position: pos } };
+  session.status = () => ({ state: 'connected', self: { ...pos } });
+  session.move = async (opts) => {
+    pos.x = opts.x; pos.y = opts.y; pos.z = opts.z;
+    return { result: 'arrived', request_id: opts.request_id || null, elapsed_ms: 1 };
+  };
+  const runtime = createTaskRuntime({ session, capabilities: new Set(['move', 'inventory', 'toss']) });
+  const server = createServer(session, { kernel: runtime.kernel });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const catalog = await (await fetch(`${base}/tasks/catalog`)).json();
+    assert.deepEqual(catalog.tasks.map((t) => t.name).sort(), ['inventory.unload', 'move.to']);
+
+    const accepted = await post(base, '/tasks/run', {
+      run_id: 'mv1',
+      task: 'move.to',
+      params: { place: 'station' },
+      scope: { places: [{ id: 'station', x: 2, y: 64, z: 1, range: 1 }] },
+    });
+    assert.equal(accepted.status, 200);
+    assert.equal(accepted.body.accepted, true);
+    let row = null;
+    for (let i = 0; i < 50; i += 1) {
+      const status = await (await fetch(`${base}/tasks/status`)).json();
+      row = status.runs.find((r) => r.run_id === 'mv1');
+      if (row && row.state === 'finished') break;
+      await wait(10);
+    }
+    assert.equal(row.state, 'finished');
+    assert.equal(row.result_status, 'succeeded');
+    assert.deepEqual(pos, { x: 2, y: 64, z: 1 });
+
+    const woodcut = await post(base, '/tasks/run', {
+      run_id: 'wc1', task: 'woodcut.gather', params: { region: 'home_yard' },
+    });
+    assert.equal(woodcut.status, 400);
+    assert.equal(woodcut.body.error, 'missing_capability');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('未注入任务内核时 /tasks/* 仍为未知路径', async () => {
   const server = createServer(fakeSession());
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

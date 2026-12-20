@@ -37,6 +37,21 @@ function makeHarness() {
     blockAt(p) {
       return blocks.get(key(p.x, p.y, p.z)) || null;
     },
+    findBlocks({ point, matching, maxDistance, count }) {
+      const found = [];
+      for (const b of blocks.values()) {
+        if (!b || b.name === 'air') continue;
+        if (typeof matching === 'function' && !matching(b)) continue;
+        const d = Math.hypot(
+          b.position.x + 0.5 - point.x,
+          b.position.y + 0.5 - point.y,
+          b.position.z + 0.5 - point.z,
+        );
+        if (d <= maxDistance + 1e-6) found.push({ b, d });
+      }
+      found.sort((a, b) => a.d - b.d);
+      return found.slice(0, count).map(({ b }) => ({ x: b.position.x, y: b.position.y, z: b.position.z }));
+    },
     async dig(b) {
       set(b.position.x, b.position.y, b.position.z, 'air');
     },
@@ -243,6 +258,55 @@ test('toss 未授权不得丢弃，授权后核对数量；move 取消会停止�
   setTimeout(() => { ac.abort('preempted'); release({ result: 'stopped' }); }, 10);
   await assert.rejects(() => pending, (e) => e.code === 'preempted');
   assert.ok(session.calls.some((c) => c[0] === 'stop' && c[1] === undefined) || session.calls.filter((c) => c[0] === 'stop').length >= 1);
+});
+
+test('scan 只在授权区域内按方块名/正则扫描，拒绝无区域、越界、过大与取消', async () => {
+  const { exec, set } = makeHarness();
+  set(2, 64, 1, 'oak_log');
+  set(3, 64, 1, 'birch_log');
+  set(8, 64, 0, 'oak_log'); // 超出 SCOPE 的 x<=5
+  const box = { min: { x: -4, y: 63, z: -4 }, max: { x: 4, y: 65, z: 4 } };
+
+  const named = await exec.act('scan', { ...box, blocks: ['oak_log'] }, meta());
+  assert.deepEqual(
+    named.blocks.map((b) => [b.x, b.y, b.z, b.name]).sort(),
+    [[1, 64, 0, 'oak_log'], [2, 64, 1, 'oak_log']].sort(),
+  );
+  assert.equal(named.complete, true);
+
+  const patterned = await exec.act('scan', { ...box, pattern: '^(oak|birch)_log$' }, meta());
+  assert.deepEqual(
+    patterned.blocks.map((b) => b.name).sort(),
+    ['birch_log', 'oak_log', 'oak_log'],
+  );
+
+  await assert.rejects(
+    () => exec.act('scan', { ...box, blocks: ['oak_log'] }, meta(undefined, null)),
+    (e) => e.code === 'out_of_scope',
+  );
+  await assert.rejects(
+    () => exec.act('scan', { min: { x: 0, y: 63, z: 0 }, max: { x: 8, y: 65, z: 4 }, blocks: ['oak_log'] }, meta()),
+    (e) => e.code === 'out_of_scope',
+  );
+  const hugeScope = { regions: [{ id: 'huge', min: { x: -100, y: 0, z: -100 }, max: { x: 100, y: 100, z: 100 } }] };
+  await assert.rejects(
+    () => exec.act('scan', { min: { x: -60, y: 60, z: -60 }, max: { x: 60, y: 70, z: 60 }, blocks: ['oak_log'] }, meta(undefined, hugeScope)),
+    (e) => e.code === 'region_too_large',
+  );
+  await assert.rejects(
+    () => exec.act('scan', { ...box, blocks: [] }, meta()),
+    (e) => e.code === 'invalid_params',
+  );
+  await assert.rejects(
+    () => exec.act('scan', { ...box, pattern: '(' }, meta()),
+    (e) => e.code === 'invalid_params',
+  );
+  const ac = new AbortController();
+  ac.abort('cancelled');
+  await assert.rejects(
+    () => exec.act('scan', { ...box, blocks: ['oak_log'] }, meta(ac.signal)),
+    (e) => e.code === 'cancelled',
+  );
 });
 
 test('interact 校验区域与触及范围；observer 汇总状态与背包', async () => {
