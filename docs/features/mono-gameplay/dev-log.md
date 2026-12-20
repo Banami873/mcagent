@@ -614,3 +614,12 @@
 - **参数形态说明**：选 `action` + `args(object)` 而非 17 个平铺参数，因 AstrBot `@filter.llm_tool` 按函数 docstring 固定生成一份 schema，无法按 action 动态换 schema；折中为一个工具 + 自校验分发，模型只在描述里读一次动作表，失败返回明确拒绝原因。未启用 AstrBot `tool_schema_mode=skills_like`（需改运行配置），未引入 MineAstr 的 WorldMind DSL。
 - **未验证 / 阻塞**：未在运行中 AstrBot 重载验证（`on_llm_request` 中 `req.func_tool.remove_tool` 在真实 ProviderRequest 上的对象类型与执行顺序仅按本机 AstrBot 源码 `builder.py` 确认，未实跑）；未做真实模型对话观察工具选择/参数格式（尤其 `args` object 与 JSON 字符串的模型输出差异）；实机探针仍待服主批准隔离环境；正式验收由验收助手独立复核。
 - **回退**：插件仓 `git checkout HEAD~1 -- main.py mcagent/context.py tests/test_context.py tests/test_wake_flow.py && rm tests/test_tools.py`；根仓 `git checkout HEAD~1 -- docs/features/mono-gameplay/dev-log.md`。
+
+### 重载后真实对话冒烟（2026-12-20 10:16 重载，10:20 发消息，只查日志）
+
+- 服主操作：重载运行中 AstrBot 插件。日志 10:16:31 旧 21 个工具 handler 全部移除，10:16:38 新插件只注册 `mc_status`/`mc_character`/`mc_command_exec`；链路 `mc-isolated-test (127.0.0.1:18765)` 已连、sidecar `/health` `connected`；无加载报错与 `注入会话上下文失败`。
+- 测试消息（QQ 私聊）：“帮我看下服务器状态，还有你现在在哪、血量和饥饿各是多少”。
+- 实际调用（10:21:13–10:21:19）：
+  - 模型首轮同时调 `mc_status{}`（成功，返回【服务器】【在线玩家】【你的角色】三段）与旧名 `mc_character_status{}` → AstrBot `未找到指定的工具: mc_character_status，将跳过`（旧名已不存在，代码与上下文/注册表均无残留，属模型沿用历史称呼）；下一轮自动改用 `mc_character{action:'status'}` 成功返回角色状态，模型自纠正常，最终回复已于 10:21:42 发送（中间 429 限流后切 fallback `glm-5.3`，与本改动无关）。
+- 结论：真实链路下 3 工具注册/裁剪生效、`mc_status` 默认 overview 与 `mc_character(action, args)` 参数形态可用；`mc_character` 的 `args` 本轮模型用对象或省略均正常。未改代码、未额外提交（本条仅记录）。观察到输出里 `queries.py` 对 `is_bot=true` 的身份说明仍有冗余长句，可后续瘦身（未动）。
+- 待验：普通成员视角工具列表（应无 `mc_command_exec`）、下线 60 秒不重连 + QQ 叫醒真实链路、`mc_character` 带 `args` 的写操作（go/say/commission 等）。
