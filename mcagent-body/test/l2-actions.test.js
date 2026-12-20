@@ -425,6 +425,36 @@ test('go_to / dig_block / place_block：成功回执与 scope 拒绝原因', asy
   assert.equal(protectedPlace.reason, 'target_occupied'); // 该位置刚放了圆石
 });
 
+test('go_to 按真实移动结果判失败：no_path/timeout/stopped/disconnected/died 不谎报到达', async () => {
+  const h = makeHarness();
+  const original = h.session.move;
+  const cases = [
+    ['no_path', 'no_path'],
+    ['timeout', 'timeout'],
+    ['stopped', 'interrupted'],
+    ['hazard', 'interrupted'],
+    ['disconnected', 'not_connected'],
+    ['died', 'dead'],
+    ['stuck', 'no_path'],
+  ];
+  for (const [outcome, reason] of cases) {
+    h.session.move = async () => ({ result: outcome, distance: 3 });
+    const res = await h.l2.run('go_to', { x: 2, y: 64, z: 0 });
+    assert.equal(res.ok, false, `outcome=${outcome}`);
+    assert.equal(res.status, 'failed', `outcome=${outcome}`);
+    assert.equal(res.reason, reason, `outcome=${outcome}`);
+  }
+  h.session.move = async (opts) => {
+    h.session.bot.entity.position = { x: opts.x, y: opts.y, z: opts.z };
+    return { result: 'arrived', distance: 0.5, elapsed_ms: 12 };
+  };
+  const moved = await ok(h.l2.run('go_to', { x: 2, y: 64, z: 0 }));
+  assert.equal(moved.status, 'succeeded');
+  assert.equal(moved.data.distance, 0.5);
+  assert.equal(moved.data.elapsed_ms, 12);
+  h.session.move = original;
+});
+
 test('open / take / put / close：窗口摘要、数量核对与失败原因', async () => {
   const h = makeHarness();
   const opened = await ok(h.l2.run('open', { x: 1, y: 64, z: 0 }));

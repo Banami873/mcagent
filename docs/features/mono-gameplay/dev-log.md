@@ -814,3 +814,31 @@
   1. 插件原生元工具 `mc_actions/mc_do/mc_observe/mc_task` 对接 `/l2/actions`、`/l2/run`、`/tasks/*`，替换 `mc_character`（让 LLM 真正可调用 L2；M3）。
   2. 启用 `MCAGENT_CAPABILITIES` 后跑 `woodcut.gather` 任务级实机，覆盖 `scan/dig/select_tool/collect`；`attack/look_at` 仍无 HTTP/任务入口待定（M1 剩余）。
   3. M3：`build_platform`/`clear_area`、熔炉 `smelt` 原语、mc_claw 配方树按需移植；M4 任务模板。
+
+## ADR 0002 M3（暴露部分）：LLM 到 Bot 接通——元工具对接 L2 与任务（2026-12-20 16:15–）
+
+- **验收号/事项**：ADR 0002 §7 / M3 的“LLM 暴露”部分（服主指示先做第一步，平地任务稍后）：新增 AstrBot 原生元工具 `mc_actions / mc_do / mc_observe / mc_task`，让对话模型真正可调用 `mcagent-body` 的 L2 基本动作（`/l2/actions`、`/l2/run`）与已注册任务（`/tasks/*`）；`mc_character` 过渡期保留。不改 SPEC/PRD/PLAN 验收标准，不改协议副本，不连正式服、不重载 AstrBot。
+- **复用清单（动手前核对）**：
+  - 已有实现与可复用符号：`astrbot-plugin/mcagent/player_client.py` 的 `_LoopbackClient._request/_request_sync` 白名单传输、`McagentBodyClient` 任务路由；`mcagent/skills.py` 的 `CharacterSkills` 与 `TaskManager` 根任务状态机（`submit/start/mark_step/mark_unknown/complete/fail`）、`submit_task/_resolve_task_scope/_verify_unknown/stop/task_status/task_catalog`、`all_places`、`format_status/format_inventory`、`connection_state/self_position/distance`；`main.py` 的 `_authorize_tool`、`_parse_tool_args`、`_check_tool_arg_keys`、`_tool_*_arg`、按角色裁剪 `func_tool.remove_tool`；`mcagent/context.py` 的 `build_llm_context`。sidecar `server.js` 已有白名单 `GET /l2/actions`、`POST /l2/run`（含 `timeout_ms` 中止信号、`scope`）与 `/tasks/*`；`src/skills/l2/index.js` 已有 11 个 L2 动作与统一回执；`capabilities/scope.js` 的 `normalizeScope/assertWritable` 不变。
+  - 现有测试（基线）：插件 `pytest tests` **302 passed**；执行层 `npm test` **141 passed**。
+  - 上游版本与许可：不引入新依赖（沿用锁定 `@wp2508/mineflayer@4.42.10` 等）；无外部代码复制。
+  - 选择：薄适配/新写胶水（Python 授权外壳 + AstrBot 工具注册）；不能直接用的证据：Python 客户端无 `/l2/*` 方法，插件无 L2 scope 解析与工具入口；`_request_sync` 把 `ok:false` 回执一律当异常抛出，会吞掉 L2 失败原因。
+  - 最小改动：`player_client.py` 增 `l2_actions/l2_run` 与可选 `raise_on_error=False`；`skills.py` 增 `l2_actions_text/actions_catalog/run_do/observe` 与区域 scope 解析（写方块/开容器/用工作台按目标坐标取最小覆盖区域，越界在 Python 拒绝；`go_to` 支持 `place` 已登记地点与距离上限；L2 动作占唯一根任务槽串行，`observe` 只读不占槽；回执/超时/不可达映射到根任务状态，未知结果不重发）；`main.py` 增 4 个原生工具与按角色/开关裁剪；`context.py` 补一句元工具用法；`skills/l2/index.js` 修 `go_to` 在 `no_path/timeout/stopped/disconnected/died/stuck` 时不再回报成功（对齐“不谎报完成”）。
+- **实现要点（插件 `astrbot-plugin`）**：
+  - `player_client.py`：`McagentBodyClient.l2_actions()`（`GET /l2/actions`）、`l2_run(action, params, scope?, timeout_ms?, timeout?)`（`POST /l2/run`，`raise_on_error=False` 让 `ok:false` 回执作为正常结果返回，失败原因不被吞掉；HTTP 4xx 仍抛 `PlayerClientError`）；`_request/_request_sync` 新增仅关键字参数 `raise_on_error`（默认 True，旧调用不变）。
+  - `skills.py`：`SKILL_VERSIONS["l2"]="character.l2@1"`；`l2_actions_text()`、`actions_catalog(category)`（all/actions/tasks）；`run_do(action, params, requester)` 统一入口——带点任务名先查 `/tasks/catalog` 是否已注册/启用再走既有 `submit_task`（未注册不创建根任务）；无点动作名查 `/l2/actions`，`observe` 走只读 `observe()` 不占根任务槽；其余动作预检在线/未死亡→`_prepare_l2_call`（`go_to` 支持 `place` 解析为登记地点坐标+半径并沿用 `max_move_distance`、默认超时取 `nav_timeout_seconds`；`dig_block/place_block/open` 与带 `station` 的 `craft` 按目标方块坐标取最小覆盖的 `player_client.regions` 作为最小 scope，无覆盖/缺坐标/非数字在调用后端前拒绝）→根任务 `submit/start/mark_step(intent:l2.<action>, intent_emitted=1)` 占唯一槽串行→`l2_run`（默认 60s，HTTP 超时留 5s 余量）→回执映射：`ok:true` 完成任务并输出摘要+紧凑 data；`ok:false` 按 reason 失败；写类动作遇到 `timeout/interrupted` 或 HTTP 超时/不可达记 `unknown_result` 且不自动重发；`go_to` 超时/不可达复用 `_verify_unknown` 核对位置；停止信号已把根任务置 `stopped` 时不覆盖状态。`observe(radius)` 校验 0<r≤32，调 `/l2/run observe`，用既有 `format_status/format_inventory` 加附近实体列表输出，审计 `character.observe`；L2 全程审计 `character.l2.started/completed/failed/unknown/interrupted/stopped`（不含完整参数）。
+  - `main.py`：新增原生工具 `mc_actions(category)`、`mc_do(action, params)`、`mc_observe(radius)`、`mc_task(action, task_id)`（status/cancel，取消复用 `skills.stop` 并等待 `_last_stop_task`）；均走 `_authorize_tool` 与 `features.tools` 门控；`on_llm_request` 的移除列表覆盖 8 个工具（tools 关闭全移除；无角色控制移除 `mc_character/mc_place` + 4 个元工具；非管理员移除 `mc_command_exec`）；`_parse_tool_args` 增可选 `label`（默认 `args`，mc_do 用 `params`）。`mc_character` 与既有 `task_*` 保留过渡。
+  - `context.py`：embodiment 提示补“先用 mc_actions 看可用基本动作与任务，再用 mc_do 执行（只填语义参数，不填逐块坐标）；mc_observe 只读观察；mc_task 查看或叫停任务”。
+- **实现要点（执行层 `mcagent-body`）**：`src/skills/l2/index.js` 的 `go_to` 解析 `act('move')` 返回的真实 `result`：`no_path→no_path`、`timeout→timeout`、`stopped/hazard→interrupted`、`disconnected→not_connected`、`died/dead→dead`、`stuck→no_path`、其他→`unknown_error`，并返回 `distance/elapsed_ms`；到达才报成功。未改路由、内核或其他动作。
+- **附带修复**：`astrbot-plugin/_conf_schema.json` 在 `891894e` 提交时带了 UTF-8 BOM，导致 `tests/test_config.py::test_conf_schema_defaults_load` 用 `json.loads(read_text("utf-8"))` 解析失败（全量基线实际 301 passed/1 failed，与 dev-log 15:05 记录的 302 passed 不一致）；已移除文件头 BOM（纯 ASCII JSON，无内容改动），属数据编码修复，不改测试预期。
+- **测试**：
+  - 执行层：`test/l2-actions.test.js` 新增 1 项（`go_to` 7 种失败结果映射与成功返回 `distance/elapsed_ms`）；`cd E:/mcagent/mcagent-body && npm test` → **142 passed / 0 failed / 0 cancelled**（原 141 + 1）。
+  - 插件：`test_player_client.py` 更新白名单路由/载荷并新增 `ok:false` 回执不抛异常、HTTP 400 仍报错（共 +1）；`test_tools.py` 更新工具注册/schema/按角色裁剪断言并新增 `mc_actions/mc_do/mc_observe/mc_task` 分发、参数校验、门控（+5）；`test_context.py` 补元工具提示断言；`test_skills.py` 新增 L2 目录、最小区域 scope 与根任务/审计、越界/缺参/未登记/过大拒绝、`go_to` place 与距离上限、唯一根任务串行、回执失败/未知/不可达/超时核对、`observe` 格式化、任务名分派与未知任务（+9）。
+  - 复跑：`cd E:/mcagent/astrbot-plugin && E:/miniforge3/python.exe -m py_compile main.py mcagent/*.py tests/*.py` 通过；`E:/miniforge3/python.exe -m pytest -p no:cacheprovider tests` → **317 passed / 3 warnings**（原基线 301 + 1 修复 + 15 新增；预期 317，实际 317）；专项 `test_tools/test_context/test_player_client/test_skills` 103 passed。
+  - 预期/实际：工具按角色/开关裁剪、参数校验与分发、scope 最小化与 fail-closed、回执映射、`go_to` 不谎报成功均通过；实际全过。
+- **耗时/模型用量**：约 50 分钟；编码/单测属工程会话，不占 mono 自主 Token 预算；未调用游戏模型。
+- **未验证 / 阻塞**：
+  - 未重载 AstrBot、未连真实 QQ/游戏服务器、未实机验证（`mc_actions/mc_do/mc_observe/mc_task` 需重载后由真实模型试用：工具参数形态、真实对话中“观察/去某地/挖脚边/开箱”等调用质量与 token 占用）。
+  - 实际运行配置 `player_client.regions` 仍为空；`dig_block/place_block/open/craft(station)` 在配置登记区域前会被 Python 按设计拒绝（`go_to` 与 `observe` 不受限）。
+  - 取消动作（L2 写动作）是否免审批口径仍待服主确认（本步未另加审批层，沿用 `mc_character` 现有门槛）。
+- **回退**：根仓 revert 本轮提交（还原 `src/skills/l2/index.js` 与 `test/l2-actions.test.js`）；插件仓 revert 本轮提交（还原 `main.py`、`mcagent/context.py`、`mcagent/player_client.py`、`mcagent/skills.py`、`_conf_schema.json` 与测试）；post-commit 已同步运行目录，未重载前旧进程不加载新工具。

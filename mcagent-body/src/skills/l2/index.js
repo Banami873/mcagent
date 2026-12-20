@@ -85,7 +85,36 @@ function createL2Actions(options = {}) {
       const range = params.range === undefined ? 1 : params.range;
       if (!Number.isInteger(range) || range < 0) throw new TaskError('invalid_params', 'range 必须为非负整数');
       const res = await act('move', { x: pos.x, y: pos.y, z: pos.z, range }, meta);
-      return { moved: pos, range, result: res && res.result };
+      const detail = res && typeof res.result === 'object' && res.result !== null ? res.result : {};
+      const outcome = typeof detail.result === 'string' ? detail.result : '';
+      // session.move 在未到达时也是 resolve（result=no_path/timeout/stopped/...），必须按真实结果判失败，不能一律报成功。
+      if (outcome && outcome !== 'arrived') {
+        if (outcome === 'stopped' || outcome === 'hazard') {
+          throw new TaskError('interrupted', `移动被中断：${outcome}`, { outcome, target: pos });
+        }
+        if (outcome === 'timeout') {
+          throw new TaskError('timeout', '移动到目标超时', { outcome, distance: detail.distance });
+        }
+        if (outcome === 'died' || outcome === 'dead') {
+          throw new TaskError('dead', '角色死亡，移动中止', { outcome, target: pos });
+        }
+        if (outcome === 'disconnected') {
+          throw new TaskError('not_connected', '移动中角色断线', { outcome, target: pos });
+        }
+        if (outcome === 'no_path') {
+          throw new TaskError('no_path', '没有可行路径', { outcome, distance: detail.distance });
+        }
+        if (outcome === 'stuck') {
+          throw new TaskError('no_path', '移动卡住，无法到达', { outcome, replans: detail.replans });
+        }
+        throw new TaskError('unknown_error', `移动未到达：${outcome}`, { outcome, target: pos });
+      }
+      return {
+        moved: pos,
+        range,
+        distance: detail.distance === undefined ? null : detail.distance,
+        elapsed_ms: detail.elapsed_ms === undefined ? null : detail.elapsed_ms,
+      };
     },
 
     async dig_block(params, meta) {
