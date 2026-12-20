@@ -1,0 +1,10 @@
+{
+  "started_at": "2026-12-20T07:54:56.686Z",
+  "finished_at": "2026-12-20T07:55:39.590Z",
+  "total_ms": 42904,
+  "total": 42,
+  "passed": 37,
+  "failed": 1,
+  "blocked": 0,
+  "unverified": 4
+}

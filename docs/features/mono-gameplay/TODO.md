@@ -53,7 +53,7 @@
 
 ## F. ADR 0002 自底向上里程碑（2026-12-20 起；详见 ADR 0002）
 
-- [ ] **M1 原语导入**（代码与单测完成；**隔离服逐项冒烟待做，未验证**）：安装锁定 `mineflayer-tool@1.2.0`/`collectblock@1.6.0`/`pvp@1.3.2`/`auto-eat@5.0.3`/`armor-manager@2.0.1`（MIT）；新增 `src/primitives/*` 薄包装，`dig/place/attack/select_tool/collect/eat` 接入生态包并保留 scope/写后核对/取消/失败原因；新增 `look_at` 原语；`/tasks/status` 暴露 `result_reason`。单测 135 通过；**未连隔离服、未实机**。
-- [ ] **M2 L2 核心动作**（代码与单测完成；**隔离服闭环待做，未验证**）：`src/skills/l2/` 落地 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe` 与统一回执、`/l2/actions`、`/l2/run`；`craft` 含缺料清单与工作台需求；未移植 mc_claw 配方树、未封装 `smelt`。
+- [ ] **M1 原语导入**（代码与单测完成；**隔离服已冒烟，剩 `attack/select_tool/collect/look_at` 无独立 HTTP 入口未实机**）：安装锁定 `mineflayer-tool@1.2.0`/`collectblock@1.6.0`/`pvp@1.3.2`/`auto-eat@5.0.3`/`armor-manager@2.0.1`（MIT）；新增 `src/primitives/*` 薄包装，`dig/place/attack/select_tool/collect/eat` 接入生态包并保留 scope/写后核对/取消/失败原因；新增 `look_at` 原语；`/tasks/status` 暴露 `result_reason`。单测 141 通过；L2 批量冒烟 37/42（证据 `evidence/l2-smoke-2026-12-20/`），`eat` 成功路径已复测通过；待通过启用能力的 `woodcut.gather` 等任务覆盖 `collect/select_tool/scan/dig` 与 `attack`。
+- [ ] **M2 L2 核心动作**（代码与单测完成；**隔离服 11 动作已冒烟通过**）：`src/skills/l2/` 落地 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe/close` 与统一回执、`/l2/actions`、`/l2/run`；`craft` 改为窗口点击逐次合成并含缺料清单与工作台需求；容器存取改读窗口背包区；26.3 组件物品 legacy nbt 清理（`item_compat.js`）；未移植 mc_claw 配方树、未封装 `smelt`。
 - [ ] **M3 L2 扩展与暴露**：`build_platform`/`clear_area`（拆 Blockhead terrain/building）；插件原生元工具 `mc_actions/mc_do/mc_task/mc_observe` 替换 `mc_character`。
 - [ ] **M4 任务模板**：`woodcut.gather` 底层改 `collectblock`，按需移植 Blockhead/MineAstr 技能。

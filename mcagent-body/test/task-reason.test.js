@@ -47,7 +47,7 @@ test('任务状态暴露 result_reason，便于上层按统一原因决策', asy
 
     // 同一个运行时也自动带 l2 路由
     const cat = await (await fetch(`${base}/l2/actions`)).json();
-    assert.equal(cat.actions.length, 10);
+    assert.equal(cat.actions.length, 11);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

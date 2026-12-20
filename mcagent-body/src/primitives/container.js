@@ -5,6 +5,7 @@
 // window.withdraw/deposit。
 
 const { TaskError } = require('../tasks/errors');
+const { sanitizeContainer } = require('./item_compat');
 
 const CONTAINER_BLOCKS = new Set([
   'chest', 'trapped_chest', 'barrel', 'ender_chest', 'hopper', 'dispenser', 'dropper',
@@ -68,6 +69,49 @@ async function openBlockWindow(bot, block, position) {
   throw new TaskError('unsupported_target', `方块 ${name} 不是可打开的容器或站点`, { position });
 }
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 容器打开期间，服务端的背包变更只同步到当前窗口的背包槽位（window.slots[inventoryStart..]），
+// bot.inventory 快照要关窗后才刷新；因此存取核对都读当前窗口的背包区，并短暂轮询等网络包。
+function windowInventoryRange(window) {
+  if (!window || !Array.isArray(window.slots)) return null;
+  if (!Number.isInteger(window.inventoryStart)) return null;
+  const start = window.inventoryStart;
+  const end = Number.isInteger(window.inventoryEnd) ? window.inventoryEnd : window.slots.length;
+  return { start, end };
+}
+
+function countInWindowInventory(window, itemName) {
+  const range = windowInventoryRange(window);
+  if (!range) return 0;
+  let sum = 0;
+  for (let i = range.start; i < range.end; i += 1) {
+    const it = window.slots[i];
+    if (it && it.name === itemName && it.count > 0) sum += it.count;
+  }
+  return sum;
+}
+
+function firstStackInWindowInventory(window, itemName) {
+  const range = windowInventoryRange(window);
+  if (!range) return null;
+  for (let i = range.start; i < range.end; i += 1) {
+    const it = window.slots[i];
+    if (it && it.name === itemName && it.count > 0) return it;
+  }
+  return null;
+}
+
+async function waitForWindowInventoryCount(window, itemName, expected, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  let actual = countInWindowInventory(window, itemName);
+  while (actual !== expected && Date.now() < deadline) {
+    await sleep(50);
+    actual = countInWindowInventory(window, itemName);
+  }
+  return actual;
+}
+
 function countInInventory(inventory, itemName) {
   const items = (inventory && inventory.items) || [];
   return items.filter((it) => it && it.name === itemName)
@@ -103,7 +147,12 @@ async function takeFromWindow(bot, session, window, itemName, count) {
   const n = Math.min(count, have);
   const stack = firstWindowStack(window, itemName);
   if (!stack) throw new TaskError('item_not_found', `容器中没有 ${itemName}`, { item: itemName });
-  const before = countInInventory(session.inventory(), itemName);
+  const useWindow = Boolean(windowInventoryRange(window));
+  sanitizeContainer(window);
+  sanitizeContainer(bot.inventory);
+  const before = useWindow
+    ? countInWindowInventory(window, itemName)
+    : countInInventory(session.inventory(), itemName);
   try {
     await window.withdraw(stack.type, stack.metadata ?? null, n);
   } catch (err) {
@@ -111,7 +160,9 @@ async function takeFromWindow(bot, session, window, itemName, count) {
     if (/full/i.test(msg)) throw new TaskError('inventory_full', '背包已满，无法取出');
     throw new TaskError('verification_failed', `取出失败: ${msg}`);
   }
-  const after = countInInventory(session.inventory(), itemName);
+  const after = useWindow
+    ? await waitForWindowInventoryCount(window, itemName, before + n)
+    : countInInventory(session.inventory(), itemName);
   if (after !== before + n) {
     throw new TaskError('verification_failed', '取出后背包数量与预期不符', {
       item: itemName, expected: before + n, actual: after,
@@ -125,17 +176,29 @@ async function putToWindow(bot, session, window, itemName, count) {
   if (typeof window.deposit !== 'function') {
     throw new TaskError('capability_unavailable', '当前窗口不支持存入物品');
   }
-  const have = countInInventory(session.inventory(), itemName);
+  const useWindow = Boolean(windowInventoryRange(window));
+  sanitizeContainer(window);
+  sanitizeContainer(bot.inventory);
+  const have = useWindow
+    ? countInWindowInventory(window, itemName)
+    : countInInventory(session.inventory(), itemName);
   if (have <= 0) throw new TaskError('item_not_found', `背包中没有 ${itemName}`, { item: itemName });
   const n = Math.min(count, have);
-  const stack = firstInventoryStack(session.inventory(), itemName);
-  if (!stack) throw new TaskError('item_not_found', `背包中没有 ${itemName}`, { item: itemName });
+  // 必须用原始物品对象（含 type/metadata）；session.inventory() 的精简视图没有 type，deposit 会报 Invalid itemType。
+  const stack = useWindow
+    ? firstStackInWindowInventory(window, itemName)
+    : firstInventoryStack(session.inventory(), itemName);
+  if (!stack || stack.type === undefined) {
+    throw new TaskError('item_not_found', `背包中没有 ${itemName}`, { item: itemName });
+  }
   try {
     await window.deposit(stack.type, stack.metadata ?? null, n);
   } catch (err) {
     throw new TaskError('verification_failed', `存入失败: ${err && err.message ? err.message : 'unknown'}`);
   }
-  const after = countInInventory(session.inventory(), itemName);
+  const after = useWindow
+    ? await waitForWindowInventoryCount(window, itemName, have - n)
+    : countInInventory(session.inventory(), itemName);
   if (after !== have - n) {
     throw new TaskError('verification_failed', '存入后背包数量与预期不符', {
       item: itemName, expected: have - n, actual: after,

@@ -3,6 +3,8 @@
 // mcagent-body 会话层：mineflayer 连接、状态、发言、导航与停止。
 // 只被 src/server.js 调用；不暴露给模型，也不接受任意命令或路径。
 
+const { sanitizeContainer } = require('./primitives/item_compat');
+
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
 
@@ -460,6 +462,7 @@ class Session {
   // 背包整理（G04）：只做同物品、同 metadata 的散叠合并；点击序列全在脚本内确定执行。
   async sortInventory() {
     const bot = this._requireBot();
+    sanitizeContainer(bot.inventory);
     const inv = bot.inventory || {};
     const raw = typeof inv.items === 'function' ? inv.items() : [];
     // 主背包 9–35 + 快捷栏 36–44；不动合成格/护甲/副手槽。
@@ -514,14 +517,32 @@ class Session {
   async equip(itemName, destination) {
     const bot = this._requireBot();
     const name = String(itemName == null ? '' : itemName).trim();
-    const dest = String(destination == null ? 'hand' : destination).trim().toLowerCase();
-    const allowed = ['hand', 'head', 'torso', 'legs', 'feet', 'offhand'];
+    let dest = String(destination == null ? 'hand' : destination).trim().toLowerCase();
+    const allowed = ['hand', 'head', 'torso', 'legs', 'feet', 'off-hand', 'offhand'];
     if (!name) throw Object.assign(new Error('invalid_item'), { code: 'invalid_item' });
     if (!allowed.includes(dest)) throw Object.assign(new Error('invalid_destination'), { code: 'invalid_destination' });
+    // L2 目录写 off-hand，mineflayer 的 armorSlots 也是 off-hand；兼容两种写法。
+    if (dest === 'offhand') dest = 'off-hand';
+    sanitizeContainer(bot.inventory);
     const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
     const item = items.find((it) => it.name === name);
     if (!item) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
     await bot.equip(item, dest);
+    // 写后核对：服务端会拒绝把非护甲放进护甲槽并回滚（如 apple→head），此时客户端预测已落空。
+    // 同步一次背包窗口再核对目标槽位，未落入则如实返回 wrong_item。
+    if (typeof bot._syncWindow === 'function') {
+      try { await bot._syncWindow(bot.inventory); } catch (_) { /* 核对失败按未装备处理 */ }
+    }
+    const destSlot = typeof bot.getEquipmentDestSlot === 'function' ? bot.getEquipmentDestSlot(dest) : null;
+    if (Number.isInteger(destSlot) && Array.isArray(bot.inventory && bot.inventory.slots)) {
+      const landed = bot.inventory.slots[destSlot];
+      if (!landed || landed.name !== name) {
+        throw Object.assign(new Error('wrong_item'), {
+          code: 'wrong_item',
+          detail: { item: name, destination: dest, actual: landed ? landed.name : null },
+        });
+      }
+    }
     return { equipped: { name, destination: dest }, inventory: this.inventory() };
   }
 
@@ -564,6 +585,7 @@ class Session {
       throw Object.assign(new Error('food_full'), { code: 'food_full' });
     }
     const before = num(bot.food);
+    sanitizeContainer(bot.inventory);
     await bot.equip(item, 'hand');
     await bot.consume();
     return { ate: { name: item.name, count: 1 }, food_before: before, food_after: num(bot.food) };

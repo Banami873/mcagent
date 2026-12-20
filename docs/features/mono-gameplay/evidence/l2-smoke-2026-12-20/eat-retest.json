@@ -1,0 +1,30 @@
+{
+  "case": "eat_success_retest",
+  "at": "2026-12-20T08:02:54Z",
+  "setup": [
+    "effect clear Mono_official",
+    "effect give Mono_official minecraft:saturation 1 40 (food=20)",
+    "difficulty normal",
+    "effect give Mono_official minecraft:hunger 20 255",
+    "轮询 foodLevel 至 18 后立即 effect clear + difficulty peaceful（避免持续掉血/死亡）",
+    "give Mono_official minecraft:bread 2"
+  ],
+  "inventory_before": {"bread": 2, "food": 20},
+  "request": {"method": "POST", "path": "/l2/run", "body": {"action": "eat", "params": {"item": "bread"}}},
+  "http_status": 200,
+  "response": {
+    "ok": true,
+    "action": "eat",
+    "status": "succeeded",
+    "summary": "已进食 bread",
+    "reason": null,
+    "at": 1797753774255,
+    "data": {"ate": {"name": "bread", "count": 1}, "via": "auto-eat", "food_before": 19, "food_after": 20}
+  },
+  "server_evidence": {
+    "inventory_after": {"bread": 1, "food": 20},
+    "note": "bread 2 -> 1，food_before=19 -> food_after=20；/inventory 显示 food=20"
+  },
+  "result": "通过",
+  "notes": "首轮 eat_success 失败是因为施加饥饿效果后立即进食，此时 foodLevel 仍为 20（饱和度 20 先被消耗，/data merge 对玩家无效），food_full 回执正确；饱食度真正未满时 eat 成功。复测期间 Mono_official 在 Normal 难度被幻翼杀死一次，已由服主切回 Peaceful 并清理恢复。"
+}

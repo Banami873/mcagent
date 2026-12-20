@@ -11,6 +11,16 @@ const { openBlockWindow, summarizeWindow, takeFromWindow, putToWindow, normalize
 const { craftItem } = require('../../primitives/craft');
 const { equipArmor } = require('../../primitives/armor');
 
+let Vec3 = null;
+try {
+  ({ Vec3 } = require('vec3'));
+} catch (_) {
+  Vec3 = null;
+}
+function toVec(pos) {
+  return Vec3 ? new Vec3(pos.x, pos.y, pos.z) : pos;
+}
+
 const ACTION_CATALOG = Object.freeze([
   { name: 'go_to', summary: '走到一个位置', params: { x: 'number', y: 'number', z: 'number', range: 'number?' } },
   { name: 'dig_block', summary: '挖掉指定坐标的一个方块', params: { x: 'number', y: 'number', z: 'number' } },
@@ -21,6 +31,7 @@ const ACTION_CATALOG = Object.freeze([
   { name: 'craft', summary: '合成物品（缺料返回 missing_materials）', params: { item: 'string', count: 'int?', station: '{x,y,z}?' } },
   { name: 'equip', summary: '装备物品或一键穿甲', params: { item: 'string?', destination: 'hand|off-hand|head|torso|legs|feet?' } },
   { name: 'eat', summary: '进食', params: { item: 'string?' } },
+  { name: 'close', summary: '关闭当前打开的容器/站点窗口', params: {} },
   { name: 'observe', summary: '观察自身状态、背包与附近实体', params: { radius: 'number?' } },
 ]);
 
@@ -106,7 +117,7 @@ function createL2Actions(options = {}) {
         throw new TaskError('out_of_range', '容器/站点超出触及范围', { target: pos });
       }
       assertWritable(scope, pos, '打开');
-      const block = typeof bot.blockAt === 'function' ? bot.blockAt(pos) : null;
+      const block = typeof bot.blockAt === 'function' ? bot.blockAt(toVec(pos)) : null;
       if (!block) throw new TaskError('target_not_found', '目标方块不存在或未加载', { target: pos });
       assertBlockWritable(scope, pos, String(block.name || ''), '打开');
       const name = normalizeBlockName(block.name);
@@ -152,7 +163,7 @@ function createL2Actions(options = {}) {
         assertWritable(scope, station, '使用工作台');
       }
       const res = await craftItem(bot, session, {
-        item, count, station, station_radius: params.station_radius,
+        item, count, station, station_radius: params.station_radius, signal: meta.signal,
       });
       return res;
     },
@@ -174,7 +185,27 @@ function createL2Actions(options = {}) {
     async eat(params, meta) {
       const item = typeof params.item === 'string' && params.item.trim() ? params.item.trim() : null;
       const res = await act('eat', item ? { item } : {}, meta);
-      return { ate: res.ate || { name: item }, via: res.via || 'session' };
+      const out = { ate: res.ate || { name: item }, via: res.via || 'session' };
+      if (res.food_before !== undefined) out.food_before = res.food_before;
+      if (res.food_after !== undefined) out.food_after = res.food_after;
+      return out;
+    },
+
+    async close(_params, _meta) {
+      const bot = requireBot(session);
+      const win = bot.currentWindow || state.window;
+      if (!win) return { closed: false, note: '当前没有打开的窗口' };
+      const type = win.type || null;
+      if (typeof bot.closeWindow === 'function') {
+        await bot.closeWindow(win);
+      } else if (typeof win.close === 'function') {
+        win.close();
+      } else {
+        throw new TaskError('capability_unavailable', '执行器不支持关闭窗口');
+      }
+      state.window = null;
+      state.openedAt = null;
+      return { closed: true, window_type: type };
     },
 
     async observe(params, meta) {
@@ -268,6 +299,7 @@ function createL2Actions(options = {}) {
     if (name === 'craft') return `合成 ${data.item} x${data.crafted}`;
     if (name === 'equip') return `已装备 ${data.equipped ? data.equipped.name : (data.destination || '护甲')}`;
     if (name === 'eat') return `已进食 ${data.ate ? data.ate.name || '食物' : '食物'}`;
+    if (name === 'close') return data && data.closed ? '已关闭窗口' : '当前没有打开的窗口';
     if (name === 'observe') return `观察到 ${data.entities.length} 个附近实体`;
     return name;
   }

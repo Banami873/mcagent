@@ -785,3 +785,23 @@
   - `smelt` 未单独封装（先用 `open`+`take/put` 操作熔炉窗口，M2 实机闭环时再按需加）；`mc_claw` 配方树未移植（缺料只按 `recipesAll` 当前候选计算，不含递归依赖树）。
   - 插件侧（AstrBot 元工具 `mc_actions/mc_do/mc_task/mc_observe`）属 M3，未开始；`mc_character` 保留。
 - **回退**：根仓 revert 本提交并 `git checkout -- mcagent-body/package.json mcagent-body/package-lock.json`（`node_modules` 新增 5 包可保留不影响旧代码）；旧 `capabilities` 在无对应插件字段时自动走回退路径。
+
+## ADR 0002 M1/M2 实机冒烟排障与 L2 批量冒烟（2026-12-20 15:00–16:05）
+
+- **事项**：修复 L1/L2 隔离服实测暴露的问题并在测试服 127.0.0.1:25575（控制台 25576）实机批量冒烟；不改 SPEC/PRD 验收标准，未连正式服、未重载 AstrBot。
+- **排障修复（mcagent-body，均单测覆盖）**：
+  - `l2/index.js`、`craft.js`：`bot.blockAt` 传入 `Vec3`（原普通对象报 `pos.floored is not a function`）；新增 L2 `close` 动作（`bot.closeWindow`）；`eat` 回执带 `food_before/food_after`。
+  - `container.js`：容器打开期间 `bot.inventory` 不刷新、`session.inventory()` 条目无 `type`；改为读取当前窗口背包区并轮询核对，`deposit` 用窗口内原始物品对象。
+  - 新增 `primitives/item_compat.js`：26.3 组件物品被 fork 误挂 legacy nbt，点击/装备时报 `Cannot hash legacy item NBT as a modern component patch`；对带 `components` 的物品在打开/点击/装备前清 `nbt`，不改语义数据（`armor.js`、`session.js`、`container.js`、`craft.js` 调用）。
+  - `craft.js` 重写执行层：不走 `bot.craft`，改为逐次窗口点击合成（2x2 背包 / 3x3 工作台），每次用 `_syncWindow` 同步再核对产物数量（`via=window-clicks`），修连续合成丢产物；缺料按 `entry.id` 反查物品名；支持 `signal` 中止。
+  - `food.js`：先校验食物存在/是食物/饱食度未满再调 `autoEat.eat({food: chosen})`，吃后核对数量减少；`ALWAYS_CONSUMABLES`（potion/milk_bucket/金苹果）不受满饱食限制。
+  - `session.js` `equip`：兼容 `offhand/off-hand`，装备后同步窗口核对目标槽位，服务端拒绝返回 `wrong_item`。
+  - 单测：`npm test` → **141 passed**（新增 `test/equip-item-compat.test.js`，更新 `primitives/l2-actions/task-reason`）。
+- **L2 批量冒烟（testkit/cases/l2.js，证据 `evidence/l2-smoke-2026-12-20/`）**：
+  - 最终轮 42 条：**37 通过 / 1 失败 / 0 阻塞 / 4 未验证**。observe(1)、go_to(5)、block(5)、container(6)、craft(8)、equip(4)、eat(3)、error(3)、task(2)。
+  - 唯一失败 `eat_success`：施加 `hunger` 后立即进食，此时 foodLevel 仍为 20（满饱和度先被消耗，`/data merge` 对玩家无效），`food_full` 是正确回执；16:02 复测将饱食度实际降到 18 后 `eat bread` 成功（`food_before=19 → food_after=20`、bread 2→1，`eat-retest.json`）。按约定 `results.jsonl` 保留原始判定不重写。
+  - 未验证 4 项：`attack/collect/select_tool/look_at` 属 L1 capabilities，无独立 HTTP 路由，`/l2/actions` 与默认 `/tasks/catalog` 不暴露；后续通过启用能力的 `woodcut.gather` 等任务做任务级实机覆盖。
+  - 复测期间 Normal 难度下 Mono_official 被幻翼杀死一次，服主已切回 Peaceful；角色已恢复和平、饱食度 20、空背包；Banami873 未被 tp/攻击/影响。
+  - 测试脚本 `results.jsonl` 前两轮失败均系脚本自身问题（普通方块不适用 `data get block`、箱内无 apple 判空、固定 run_id 重跑冲突），只改脚本，未改产品源码/单测/预期。
+- **已知限制**：`smelt` 未单独封装（`open/take/put` 操作熔炉窗口可覆盖）；mc_claw 配方树未移植；L2 写入的 `eat` 成功路径依赖非满饱食度前置。`testkit/cases/l1.js` 的 `follow_arrives_and_stops` 用例为更早遗留未提交改动，未纳入本提交。
+- **回退**：根仓 revert 本提交即可（`item_compat.js` 及调用、`craft/food/container/armor/session/l2`、测试、testkit/cases/l2.js、证据目录）。

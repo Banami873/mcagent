@@ -12,8 +12,9 @@ const SCOPE = {
 
 const ITEM_IDS = {
   dirt: 1, stone: 2, oak_log: 3, oak_planks: 4, stick: 5, coal: 6, cobblestone: 7,
-  torch: 8, iron_pickaxe: 9, bread: 10, iron_helmet: 11,
+  torch: 8, iron_pickaxe: 9, bread: 10, iron_helmet: 11, crafting_table: 12,
 };
+const UNSTACKABLE = new Set(['iron_pickaxe', 'iron_helmet']);
 
 function makeHarness() {
   const blocks = new Map();
@@ -28,94 +29,223 @@ function makeHarness() {
   set(3, 64, 0, 'bedrock');
   set(4, 64, 0, 'air');
   set(4, 63, 0, 'stone');
+  set(0, 64, 1, 'crafting_table');
 
-  let items = [
-    { name: 'dirt', type: ITEM_IDS.dirt, count: 3, metadata: 0 },
-    { name: 'cobblestone', type: ITEM_IDS.cobblestone, count: 4, metadata: 0 },
-    { name: 'oak_log', type: ITEM_IDS.oak_log, count: 2, metadata: 0 },
-  ];
+  const calls = [];
+  const stackSizeOf = (name) => (UNSTACKABLE.has(name) ? 1 : 64);
+  const makeStack = (name, count, slot) => ({
+    name, type: ITEM_IDS[name] || 99, count, metadata: 0, stackSize: stackSizeOf(name), slot,
+  });
 
+  // 玩家背包窗口（id 0）：0 结果格；1–4 合成格；5–8 护甲；9–35 主背包；36–44 快捷栏；45 副手
+  const invSlots = new Array(46).fill(null);
+  const putIntoInventory = (name, count) => {
+    let left = count;
+    for (let i = 9; i < 45 && left > 0; i += 1) {
+      const st = invSlots[i];
+      if (st && st.name === name && st.count < st.stackSize) {
+        const add = Math.min(left, st.stackSize - st.count);
+        st.count += add;
+        left -= add;
+      }
+    }
+    for (let i = 9; i < 45 && left > 0; i += 1) {
+      if (!invSlots[i]) {
+        const add = Math.min(left, stackSizeOf(name));
+        invSlots[i] = makeStack(name, add, i);
+        left -= add;
+      }
+    }
+    if (left > 0) throw new Error('inventory full in test harness');
+  };
+  const stackOf = (predicate) => {
+    for (let i = 9; i < 45; i += 1) if (invSlots[i] && predicate(invSlots[i])) return invSlots[i];
+    return null;
+  };
+  putIntoInventory('dirt', 3);
+  putIntoInventory('cobblestone', 4);
+  putIntoInventory('oak_log', 2);
+
+  // 配方：inShape / ingredients 与真实 prismarine-recipe 结构一致（空格为 id -1）
+  const R = (name) => ({ id: ITEM_IDS[name] || 99, metadata: null, count: 1 });
+  const E = { id: -1, metadata: null, count: 1 };
   const recipes = [
     {
       id: 1, requiresTable: false,
-      delta: [{ name: 'oak_log', count: -1 }],
+      ingredients: [R('oak_log')],
+      delta: [{ id: ITEM_IDS.oak_log, count: -1 }, { id: ITEM_IDS.oak_planks, count: 4 }],
       result: { id: ITEM_IDS.oak_planks, name: 'oak_planks', count: 4 },
     },
     {
       id: 2, requiresTable: true,
-      delta: [{ name: 'oak_planks', count: -3 }, { name: 'stick', count: -2 }],
+      inShape: [[R('oak_planks'), R('oak_planks'), R('oak_planks')], [E, R('stick'), E], [E, R('stick'), E]],
+      delta: [{ id: ITEM_IDS.oak_planks, count: -3 }, { id: ITEM_IDS.stick, count: -2 }, { id: ITEM_IDS.iron_pickaxe, count: 1 }],
       result: { id: ITEM_IDS.iron_pickaxe, name: 'iron_pickaxe', count: 1 },
     },
     {
       id: 3, requiresTable: false,
-      delta: [{ name: 'stick', count: -1 }, { name: 'coal', count: -1 }],
+      ingredients: [R('stick'), R('coal')],
+      delta: [{ id: ITEM_IDS.stick, count: -1 }, { id: ITEM_IDS.coal, count: -1 }, { id: ITEM_IDS.torch, count: 4 }],
       result: { id: ITEM_IDS.torch, name: 'torch', count: 4 },
+    },
+    {
+      id: 4, requiresTable: false,
+      inShape: [[R('oak_planks'), R('oak_planks')], [R('oak_planks'), R('oak_planks')]],
+      delta: [{ id: ITEM_IDS.oak_planks, count: -4 }, { id: ITEM_IDS.crafting_table, count: 1 }],
+      result: { id: ITEM_IDS.crafting_table, name: 'crafting_table', count: 1 },
     },
   ];
 
-  const countOf = (name) => items.filter((it) => it.name === name).reduce((s, it) => s + it.count, 0);
-  const addItem = (name, count) => {
-    const existing = items.find((it) => it.name === name);
-    if (existing) existing.count += count;
-    else items.push({ name, type: ITEM_IDS[name] || 99, count, metadata: 0 });
-  };
-  const removeItem = (name, count) => {
-    let left = count;
-    for (const it of [...items]) {
-      if (left <= 0) break;
-      if (it.name !== name) continue;
-      const take = Math.min(it.count, left);
-      it.count -= take;
-      left -= take;
-      if (it.count === 0) items = items.filter((x) => x !== it);
+  const countOf = (name) => {
+    let sum = 0;
+    for (let i = 9; i < 45; i += 1) {
+      if (invSlots[i] && invSlots[i].name === name) sum += invSlots[i].count;
     }
+    return sum;
   };
-  const canCraft = (recipe, count, table) => {
+  const deltaName = (d) => Object.keys(ITEM_IDS).find((n) => ITEM_IDS[n] === d.id);
+  const canCraft = (recipe, table) => {
     if (recipe.requiresTable && !table) return false;
-    return recipe.delta.every((d) => d.count >= 0 || countOf(d.name) >= -d.count * count);
+    return recipe.delta.every((d) => d.count >= 0 || countOf(deltaName(d)) >= -d.count);
   };
 
-  // 容器窗口：27 格容器 + 36 格玩家背包
-  const chestStacks = [{ name: 'dirt', type: ITEM_IDS.dirt, count: 5, metadata: 0 }];
-  const window = {
-    type: 'minecraft:chest',
-    title: 'Chest',
-    inventoryStart: 27,
-    get slots() {
-      const arr = new Array(36).fill(null);
-      chestStacks.forEach((s, i) => { arr[i] = s.count > 0 ? s : null; });
-      return arr;
+  function gridMatches(recipe, grid, w) {
+    const nonEmpty = grid.filter(Boolean);
+    if (Array.isArray(recipe.inShape)) {
+      if (recipe.inShape.length > w) return false;
+      for (let y = 0; y < w; y += 1) {
+        for (let x = 0; x < w; x += 1) {
+          const cell = grid[x + w * y];
+          const need = (recipe.inShape[y] && recipe.inShape[y][x]) || E;
+          if (!need || need.id === -1) {
+            if (cell) return false;
+          } else if (!cell || cell.type !== need.id) return false;
+        }
+      }
+      return true;
+    }
+    if (Array.isArray(recipe.ingredients)) {
+      if (nonEmpty.length !== recipe.ingredients.length) return false;
+      const pool = recipe.ingredients.map((i) => i.id).sort();
+      const have = nonEmpty.map((c) => c.type).sort();
+      return pool.every((id, i) => id === have[i]);
+    }
+    return false;
+  }
+
+  function recomputeResult(win, w) {
+    const grid = [];
+    for (let i = 1; i <= w * w; i += 1) grid.push(win.slots[i]);
+    const found = recipes.find((r) => (!r.requiresTable || w === 3) && gridMatches(r, grid, w));
+    win.slots[0] = found ? makeStack(found.result.name, found.result.count, 0) : null;
+  }
+
+  function consumeGrid(win, w) {
+    for (let i = 1; i <= w * w; i += 1) {
+      const st = win.slots[i];
+      if (!st) continue;
+      st.count -= 1;
+      if (st.count <= 0) setSlot(win, i, null);
+    }
+  }
+
+  const invWindow = {
+    id: 0,
+    type: 'minecraft:inventory',
+    inventoryStart: 9,
+    inventoryEnd: 45,
+    slots: invSlots,
+    selectedItem: null,
+    get craftingResultSlot() { return 0; },
+    findInventoryItem(type, metadata) {
+      for (let i = this.inventoryStart; i < this.inventoryEnd; i += 1) {
+        const st = this.slots[i];
+        if (st && st.type === type && (metadata == null || st.metadata === metadata)) return st;
+      }
+      return null;
     },
-    async withdraw(type, metadata, count) {
-      const s = chestStacks.find((x) => x.type === type && x.count > 0);
-      if (!s || s.count < count) throw new Error('not enough in window');
-      s.count -= count;
-      addItem(s.name, count);
+    findItemRange(start, end, type, metadata, notFull) {
+      for (let i = start; i < end; i += 1) {
+        const st = this.slots[i];
+        if (st && st.type === type && (metadata == null || st.metadata === metadata)
+          && (!notFull || st.count < st.stackSize)) return st;
+      }
+      return null;
     },
-    async deposit(type, metadata, count) {
-      const inv = items.find((x) => x.type === type && x.count > 0);
-      if (!inv || inv.count < count) throw new Error('not enough in inventory');
-      inv.count -= count;
-      if (inv.count === 0) items = items.filter((x) => x !== inv);
-      const slot = chestStacks.find((x) => x.type === type);
-      if (slot) slot.count += count;
-      else chestStacks.push({ name: inv.name, type, count, metadata: 0 });
+    firstEmptySlotRange(start, end) {
+      for (let i = start; i < end; i += 1) if (!this.slots[i]) return i;
+      return null;
     },
   };
+
+  // 与真实 Window.updateSlot 一致：入槽的物品带上真实槽位号
+  const setSlot = (win, index, stack) => {
+    if (stack) stack.slot = index;
+    win.slots[index] = stack || null;
+  };
+
+  let tableWindow = null;
+  function fakeClick(win, slot, button, mode, w) {
+    const sel = win.selectedItem;
+    if (mode === 0 && button === 0) {
+      if (slot === 0) {
+        if (win.slots[0] && !sel) {
+          win.selectedItem = win.slots[0];
+          setSlot(win, 0, null);
+          consumeGrid(win, w);
+          recomputeResult(win, w);
+        }
+        return;
+      }
+      if (sel) {
+        const target = win.slots[slot];
+        if (target && target.type === sel.type && target.count < target.stackSize) {
+          const add = Math.min(sel.count, target.stackSize - target.count);
+          target.count += add;
+          sel.count -= add;
+          if (sel.count <= 0) win.selectedItem = null;
+        } else {
+          setSlot(win, slot, sel);
+          win.selectedItem = target || null;
+        }
+      } else if (win.slots[slot]) {
+        win.selectedItem = win.slots[slot];
+        setSlot(win, slot, null);
+      }
+      if (slot >= 1 && slot <= w * w) recomputeResult(win, w);
+      return;
+    }
+    if (mode === 0 && button === 1) {
+      if (!sel) return;
+      const target = win.slots[slot];
+      if (!target) {
+        setSlot(win, slot, { ...sel, count: 1 });
+        sel.count -= 1;
+        if (sel.count <= 0) win.selectedItem = null;
+      } else if (target.type === sel.type && target.count < target.stackSize) {
+        target.count += 1;
+        sel.count -= 1;
+        if (sel.count <= 0) win.selectedItem = null;
+      }
+      if (slot >= 1 && slot <= w * w) recomputeResult(win, w);
+    }
+  }
 
   const entities = {
     9: { id: 9, name: 'zombie', type: 'mob', position: { x: 1, y: 64, z: 0 }, health: 20 },
     10: { id: 10, name: 'cow', type: 'mob', position: { x: 2, y: 64, z: 0 }, health: 10 },
   };
 
-  const calls = [];
   const bot = {
     version: '1.20.1',
     entity: { position: { x: 0, y: 64, z: 0 } },
     heldItem: null,
     entities,
-    registry: { itemsByName: Object.fromEntries(Object.entries(ITEM_IDS).map(([name, id]) => [name, { id, name }])) },
-    inventory: { items: () => items.map((it) => ({ ...it })) },
+    inventory: invWindow,
+    registry: {
+      itemsByName: Object.fromEntries(Object.entries(ITEM_IDS).map(([name, id]) => [name, { id, name }])),
+      items: Object.fromEntries(Object.entries(ITEM_IDS).map(([name, id]) => [id, { id, name }])),
+    },
     blockAt(p) { return blocks.get(key(p.x, p.y, p.z)) || null; },
     findBlock() { return null; },
     async dig(b) { set(b.position.x, b.position.y, b.position.z, 'air'); },
@@ -126,24 +256,86 @@ function makeHarness() {
       calls.push(['openContainer', block.name]);
       return window;
     },
+    async openBlock(block) {
+      calls.push(['openBlock', block.name]);
+      const slots = new Array(46).fill(null);
+      for (let i = 9; i < 45; i += 1) if (invSlots[i]) slots[i + 1] = { ...invSlots[i], slot: i + 1 };
+      const win = {
+        id: 7,
+        type: 'minecraft:crafting',
+        inventoryStart: 10,
+        inventoryEnd: 46,
+        slots,
+        selectedItem: null,
+        findInventoryItem: invWindow.findInventoryItem,
+        findItemRange: invWindow.findItemRange,
+        firstEmptySlotRange: invWindow.firstEmptySlotRange,
+      };
+      tableWindow = win;
+      bot.currentWindow = win;
+      return win;
+    },
+    async closeWindow(win) {
+      calls.push(['closeWindow', win && win.type]);
+      if (win === tableWindow) {
+        for (let i = 10; i < 46; i += 1) invSlots[i - 1] = win.slots[i] ? { ...win.slots[i], slot: i - 1 } : null;
+        tableWindow = null;
+      }
+      bot.currentWindow = null;
+    },
+    async clickWindow(slot, mouseButton, mode) {
+      const win = bot.currentWindow || bot.inventory;
+      const w = win === tableWindow ? 3 : 2;
+      fakeClick(win, slot, mouseButton, mode, w);
+      calls.push(['click', win.type, slot, mouseButton, mode]);
+    },
     recipesFor(id, meta, min, table) {
-      return recipes.filter((r) => r.result.id === id && canCraft(r, 1, table));
+      return recipes.filter((r) => r.result.id === id && canCraft(r, table));
     },
     recipesAll(id, meta, table) {
       return recipes.filter((r) => r.result.id === id && (!r.requiresTable || table));
-    },
-    async craft(recipe, count, table) {
-      if (!canCraft(recipe, count, table)) throw new Error('missing materials');
-      for (const d of recipe.delta) {
-        if (d.count < 0) removeItem(d.name, -d.count * count);
-      }
-      addItem(recipe.result.name, recipe.result.count * count);
-      calls.push(['craft', recipe.id, count, Boolean(table)]);
     },
     armorManager: {
       async equipAll() { calls.push(['equipAll']); },
     },
     lookAt: async () => {},
+  };
+
+  // 容器（箱子）窗口：27 格容器 + 36 格玩家背包（背包区读窗口槽位，与真实服务端一致）
+  const chestStacks = [{ name: 'dirt', type: ITEM_IDS.dirt, count: 5, metadata: 0 }];
+  const invList = () => {
+    const out = [];
+    // 窗口背包区顺序：快捷栏(36–44) 在前，主背包(9–35) 在后
+    for (let i = 36; i < 45; i += 1) if (invSlots[i]) out.push(invSlots[i]);
+    for (let i = 9; i < 36; i += 1) if (invSlots[i]) out.push(invSlots[i]);
+    return out;
+  };
+  const window = {
+    type: 'minecraft:chest',
+    title: 'Chest',
+    inventoryStart: 27,
+    inventoryEnd: 63,
+    get slots() {
+      const arr = new Array(63).fill(null);
+      chestStacks.forEach((s, i) => { if (s.count > 0) arr[i] = s; });
+      invList().forEach((s, i) => { arr[27 + i] = s; });
+      return arr;
+    },
+    async withdraw(type, metadata, count) {
+      const s = chestStacks.find((x) => x.type === type && x.count > 0);
+      if (!s || s.count < count) throw new Error('not enough in window');
+      s.count -= count;
+      putIntoInventory(s.name, count);
+    },
+    async deposit(type, metadata, count) {
+      const inv = invList().find((x) => x.type === type && x.count > 0);
+      if (!inv || inv.count < count) throw new Error('not enough in inventory');
+      inv.count -= count;
+      if (inv.count <= 0) invSlots[inv.slot] = null;
+      const slot = chestStacks.find((x) => x.type === type);
+      if (slot) slot.count += count;
+      else chestStacks.push({ name: inv.name, type, count, metadata: 0 });
+    },
   };
 
   const session = {
@@ -154,11 +346,11 @@ function makeHarness() {
       bot.entity.position = { x: opts.x, y: opts.y, z: opts.z };
       return { result: 'arrived' };
     },
-    inventory() { return { items: items.map((it) => ({ ...it })), food: 18 }; },
+    inventory() { return { items: invList().map((it) => ({ name: it.name, count: it.count, slot: it.slot })), food: 18 }; },
     async equip(item, destination) {
       calls.push(['equip', item, destination]);
       bot.heldItem = { name: item, count: 1 };
-      return { equipped: { name: item, destination }, inventory: { items: items.map((it) => ({ ...it })) } };
+      return { equipped: { name: item, destination }, inventory: { items: invList().map((it) => ({ ...it })) } };
     },
     async eat(item) { calls.push(['eat', item]); return { ate: { name: item || 'bread' } }; },
     status() { return { state: 'connected', self: { x: bot.entity.position.x, y: bot.entity.position.y, z: bot.entity.position.z } }; },
@@ -179,8 +371,10 @@ function makeHarness() {
   };
   const withWindow = () => { bot.currentWindow = window; return window; };
   return {
-    bot, session, l2, window, chestStacks, calls, set, blocks,
-    items: () => items,
+    bot, session, l2, window, chestStacks, calls, set, blocks, invSlots,
+    items: () => invList(),
+    addItem: putIntoInventory,
+    countOf,
     setScope(scope) { currentScope = scope; },
     setSignal(s) { signal = s; },
     withWindow,
@@ -193,11 +387,11 @@ const ok = async (p) => {
   return r;
 };
 
-test('L2 目录列出 10 个核心动作并带语义参数说明', () => {
+test('L2 目录列出 11 个核心动作（含 close）并带语义参数说明', () => {
   const { l2 } = makeHarness();
   const names = l2.catalog().map((a) => a.name).sort();
   assert.deepEqual(names, [
-    'craft', 'dig_block', 'eat', 'equip', 'go_to', 'observe', 'open', 'place_block', 'put', 'take',
+    'close', 'craft', 'dig_block', 'eat', 'equip', 'go_to', 'observe', 'open', 'place_block', 'put', 'take',
   ]);
   const goTo = l2.catalog().find((a) => a.name === 'go_to');
   assert.equal(goTo.params.x, 'number');
@@ -231,7 +425,7 @@ test('go_to / dig_block / place_block：成功回执与 scope 拒绝原因', asy
   assert.equal(protectedPlace.reason, 'target_occupied'); // 该位置刚放了圆石
 });
 
-test('open / take / put：窗口摘要、数量核对与失败原因', async () => {
+test('open / take / put / close：窗口摘要、数量核对与失败原因', async () => {
   const h = makeHarness();
   const opened = await ok(h.l2.run('open', { x: 1, y: 64, z: 0 }));
   assert.equal(opened.data.window.type, 'minecraft:chest');
@@ -253,11 +447,18 @@ test('open / take / put：窗口摘要、数量核对与失败原因', async () 
   const tooMany = await ok(h.l2.run('take', { item: 'dirt', count: 99 }));
   assert.equal(tooMany.data.taken, 4);
 
+  const closed = await ok(h.l2.run('close', {}));
+  assert.equal(closed.data.closed, true);
+  assert.equal(h.bot.currentWindow, null);
+
   h.bot.currentWindow = undefined;
   h.l2.state.window = null;
   const noWindow = await h.l2.run('take', { item: 'dirt' });
   assert.equal(noWindow.ok, false);
   assert.equal(noWindow.reason, 'no_open_window');
+
+  const closeAgain = await ok(h.l2.run('close', {}));
+  assert.equal(closeAgain.data.closed, false);
 
   const outOfReach = await h.l2.run('open', { x: 30, y: 64, z: 0 });
   assert.equal(outOfReach.ok, false);
@@ -274,7 +475,15 @@ test('craft：合成成功核对产出，缺料返回 missing_materials 与清�
   assert.equal(crafted.data.item, 'oak_planks');
   assert.equal(crafted.data.crafted, 1);
   assert.equal(crafted.data.produced, 4);
-  assert.equal(h.session.inventory().items.find((i) => i.name === 'oak_log').count, 1);
+  assert.equal(h.countOf('oak_log'), 1);
+
+  // 连续合成 count>1：每次只合成一次，2 个原木应得到 8 木板且不丢原料/产物
+  h.addItem('oak_log', 2);
+  const twice = await ok(h.l2.run('craft', { item: 'oak_planks', count: 2 }));
+  assert.equal(twice.data.crafted, 2);
+  assert.equal(twice.data.produced, 8);
+  assert.equal(h.countOf('oak_log'), 1); // 2+2-1-2
+  assert.equal(h.countOf('oak_planks'), 12); // 4 + 8
 
   const missing = await h.l2.run('craft', { item: 'torch', count: 1 });
   assert.equal(missing.ok, false);
@@ -292,6 +501,51 @@ test('craft：合成成功核对产出，缺料返回 missing_materials 与清�
   const badCount = await h.l2.run('craft', { item: 'oak_planks', count: 0 });
   assert.equal(badCount.ok, false);
   assert.equal(badCount.reason, 'invalid_params');
+});
+
+test('craft：带 station 时缺料按 count 缩放，station 非法报错', async () => {
+  const h = makeHarness();
+  h.bot.entity.position = { x: 0.5, y: 64, z: 0.5 };
+  // 背包里只有 2 原木（→最多 8 木板），没有木棍：合成 2 把铁镐应缺 6 木板与 4 木棍
+  const lacking = await h.l2.run('craft', { item: 'iron_pickaxe', count: 2, station: { x: 0, y: 64, z: 1 } });
+  assert.equal(lacking.ok, false);
+  assert.equal(lacking.reason, 'missing_materials');
+  const plankNeed = lacking.data.extra.missing.find((m) => m.item === 'oak_planks');
+  const stickNeed = lacking.data.extra.missing.find((m) => m.item === 'stick');
+  assert.equal(plankNeed.required, 6); // 3 木板/次 × 2
+  assert.equal(stickNeed.required, 4); // 2 木棍/次 × 2
+
+  const wrongStation = await h.l2.run('craft', { item: 'iron_pickaxe', count: 1, station: { x: 0, y: 63, z: 0 } });
+  assert.equal(wrongStation.ok, false);
+  assert.equal(wrongStation.reason, 'station_not_found');
+});
+
+test('craft：工作台 3x3 连续合成 2 次（服务端窗口背包区核对数量）', async () => {
+  const h = makeHarness();
+  h.bot.entity.position = { x: 0.5, y: 64, z: 0.5 };
+  const put = (name, n) => {
+    let left = n;
+    for (let i = 9; i < 45 && left > 0; i += 1) {
+      if (!h.invSlots[i]) {
+        const add = Math.min(left, name === 'iron_pickaxe' ? 1 : 64);
+        h.invSlots[i] = { name, type: ITEM_IDS[name], count: add, metadata: 0, stackSize: 64, slot: i };
+        left -= add;
+      }
+    }
+  };
+  await ok(h.l2.run('craft', { item: 'oak_planks', count: 2 })); // 2 原木 → 8 木板
+  put('stick', 4);
+  const crafted = await ok(h.l2.run('craft', {
+    item: 'iron_pickaxe', count: 2, station: { x: 0, y: 64, z: 1 },
+  }));
+  assert.equal(crafted.data.crafted, 2);
+  assert.equal(crafted.data.produced, 2);
+  assert.equal(h.countOf('iron_pickaxe'), 2);
+  assert.equal(h.countOf('oak_planks'), 2); // 8 - 3*2
+  assert.equal(h.countOf('stick'), 0); // 4 - 2*2
+  assert.equal(h.bot.currentWindow, null); // 合成结束必须关窗
+  assert.ok(h.calls.some((c) => c[0] === 'openBlock' && c[1] === 'crafting_table'));
+  assert.ok(h.calls.some((c) => c[0] === 'closeWindow'));
 });
 
 test('equip / eat / observe：护甲走 armor-manager，进食回退 session，观察按距离列出实体', async () => {
@@ -332,7 +586,7 @@ test('L2 HTTP 白名单路由：actions 目录、run 回执、未知动作 400�
     const catRes = await fetch(`${base}/l2/actions`);
     assert.equal(catRes.status, 200);
     const cat = await catRes.json();
-    assert.equal(cat.actions.length, 10);
+    assert.equal(cat.actions.length, 11);
 
     const runRes = await fetch(`${base}/l2/run`, {
       method: 'POST',
