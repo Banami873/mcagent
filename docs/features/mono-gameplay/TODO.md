@@ -20,7 +20,7 @@
 - [ ] 验证 `CharacterWakeFilter` 真实链路：`is_at_or_wake_command`、`set_extra("mcagent_wake")` 跨 `on_llm_request` 注入是否生效。
 - [ ] 验证“主动下线 → 60 秒不重连 → QQ 呼叫上线”的真实会话行为。
 - [ ] 记录阶段二前后每轮系统提示与工具 schema 的 Token 占用对比。
-- [ ] **以后改进（服主 17:04 决定，暂缓）**：方块感知与语义目标——`mc_observe` 补脚边/周围方块摘要；动作目标支持相对位置/区域语义（脚边、面前、某区域），由执行层解析坐标，模型不填坐标（T5 平地任务只报区域名）；顺带把 `go_to` 内层 30 秒超时对齐到 `nav_timeout_seconds`，并解决 `paused` 任务占根任务槽需先叫停的问题。
+- [ ] **高层工具优先（服主 18:01 决定，见 [HIGH-LEVEL-TOOLS-PLAN.md](HIGH-LEVEL-TOOLS-PLAN.md)）**：先不写 L2 语义目标（脚边/面前等），按 Blockhead 方式直接上高层任务（`terrain.flatten`、`build.structure`、`craft.item`、`collect.resource` 等，经 `mc_actions/mc_do` 暴露，不新增 LLM 工具）；先保证整体任务闭环，再回头补底层。观察仍做：移植 harness 感知函数补 `mc_observe` 脚边、可见方块摘要、地标与上限。顺带把 `go_to` 内层 30 秒超时对齐到 `nav_timeout_seconds`，并解决 `paused` 任务占根任务槽需先叫停的问题。
 
 ## C. 实机与验收缺口
 
