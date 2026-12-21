@@ -1,0 +1,1211 @@
+'use strict';
+
+// 高层任务 terrain.flatten：按基准面把登记区域整平。
+// 分阶段：P0 勘察与报价（只读）→ P1 按层挖高 → P2 排水（层挖优先于排水）→ P3 二次挖 + 填低 → P4 复核。
+// 勘察/规划是纯函数（src/terrain/survey.js）；写操作全部走 ctx.act 原子能力；
+// 备货不在这里做：任务只给出各方案报价（src/tasks/provision.js），由 LLM 决定方案并备料。
+
+const { TaskError } = require('../errors');
+const { normalizeScope } = require('../../capabilities');
+const { createFrozenTerrainPlan } = require('../../terrain/schema');
+const { verifyFlattenArea } = require('../../terrain/verification');
+const { FILL_PREFERENCE } = require('../../terrain/flatten');
+const {
+  surveyArea,
+  orderCutByLayer,
+  waterStats,
+  columnSurface,
+  bare,
+} = require('../../terrain/survey');
+const { quoteOptions, missingOf, inventoryMap, formatQuote } = require('../provision');
+const {
+  INVENTORY_SLOTS,
+  usedInventorySlots,
+  observedPosition,
+  inventoryCount,
+  inspectBox,
+  isAbortCode,
+  sleepAbortable,
+  blockKey,
+  approachTarget,
+} = require('./common');
+
+const MAX_REGION_SPAN = 32;
+const MAX_ITERATIONS = 4096;
+const BLOCK_ID_RE = /^(?:minecraft:)?[a-z0-9_]+$/;
+const FLUID_NAMES = new Set(['water', 'flowing_water', 'lava', 'flowing_lava']);
+const GRAVEL_CANDIDATES = ['gravel', 'sand', 'red_sand'];
+const ORDINARY_CANDIDATES = FILL_PREFERENCE;
+const OPTION_IDS = ['auto', 'gravel', 'sponge', 'hand'];
+const OPTION_PRIORITY = ['gravel', 'sponge', 'hand'];
+const EYE_HEIGHT = 1.62;
+const REACH = 5.3;
+const DIG_REACH = 4.2;
+const REFRESH_EVERY = 24;
+const COLLECT_BATCH = 8;
+const OXYGEN_MIN = 80;
+const NEIGHBOR_FACES = [
+  ['down', 0, -1, 0],
+  ['north', 0, 0, -1],
+  ['south', 0, 0, 1],
+  ['west', -1, 0, 0],
+  ['east', 1, 0, 0],
+  ['up', 0, 1, 0],
+];
+const AIR = { name: 'air', boundingBox: 'empty', diggable: false };
+
+function errorReason(code) {
+  const text = String(code || '').toLowerCase();
+  return text || 'unknown';
+}
+
+function validateFlatten(params) {
+  if (params.fill !== undefined && !BLOCK_ID_RE.test(params.fill)) {
+    throw new TaskError('invalid_params', 'fill 必须是方块 ID（如 dirt）', { param: 'fill', value: params.fill });
+  }
+  if (params.fill !== undefined && FLUID_NAMES.has(bare(params.fill))) {
+    throw new TaskError('invalid_params', 'fill 不能是流体方块', { param: 'fill', value: params.fill });
+  }
+  if (params.height !== undefined && !Number.isInteger(params.height)) {
+    throw new TaskError('invalid_params', 'height 必须是整数', { param: 'height', value: params.height });
+  }
+  if (params.option !== undefined && !OPTION_IDS.includes(params.option)) {
+    throw new TaskError('invalid_params', `option 必须是 ${OPTION_IDS.join('/')}`, { param: 'option', value: params.option });
+  }
+  if (params.dry_run !== undefined && typeof params.dry_run !== 'boolean') {
+    throw new TaskError('invalid_params', 'dry_run 必须为布尔值', { param: 'dry_run', value: params.dry_run });
+  }
+}
+
+// 可变方块表：以 inspect 结果初始化，动作成功后局部更新，定期整区重查。
+function createGrid(bounds) {
+  const cells = new Map();
+  const unobserved = new Set();
+  const inBox = (key, b) => {
+    if (!b) return false;
+    const [x, y, z] = key.split(',').map(Number);
+    return x >= b.min.x && x <= b.max.x && y >= b.min.y && y <= b.max.y && z >= b.min.z && z <= b.max.z;
+  };
+  return {
+    bounds,
+    applyInspection(inspected) {
+      if (!inspected) return;
+      const b = inspected.bounds;
+      for (const key of [...cells.keys()]) if (inBox(key, b)) cells.delete(key);
+      for (const key of [...unobserved]) if (inBox(key, b)) unobserved.delete(key);
+      for (const cell of inspected.cells || []) {
+        if (!cell) continue;
+        const view = {
+          name: String(cell.name || 'air'),
+          boundingBox: typeof cell.boundingBox === 'string' ? cell.boundingBox : 'block',
+        };
+        if (cell.diggable === false) view.diggable = false;
+        if (cell.waterlogged === true) view.waterlogged = true;
+        cells.set(blockKey(cell), view);
+        unobserved.delete(blockKey(cell));
+      }
+      for (const cell of inspected.unobserved || []) if (cell) unobserved.add(blockKey(cell));
+    },
+    set(pos, name) {
+      cells.set(blockKey(pos), { name, boundingBox: name === 'air' ? 'empty' : 'block' });
+      unobserved.delete(blockKey(pos));
+    },
+    blockAt(pos) {
+      const key = blockKey(pos);
+      if (unobserved.has(key)) return null;
+      return cells.get(key) || AIR;
+    },
+  };
+}
+
+// 单格四态：solid / passable / water / lava / unobserved。
+function cellInfo(grid, x, y, z) {
+  const block = grid.blockAt({ x, y, z });
+  if (!block) return 'unobserved';
+  const name = bare(block.name);
+  if (name === 'water' || name === 'flowing_water') return 'water';
+  if (name === 'lava' || name === 'flowing_lava') return 'lava';
+  if (name === 'air' || name === 'cave_air' || name === 'void_air') return 'passable';
+  if (block.boundingBox === 'empty') return 'passable';
+  return 'solid';
+}
+
+function eyeDistance(eye, pos) {
+  return Math.hypot(eye.x - (pos.x + 0.5), eye.y - (pos.y + 0.5), eye.z - (pos.z + 0.5));
+}
+
+function footDistance(pos, blockPos) {
+  return Math.hypot(pos.x - (blockPos.x + 0.5), pos.y - (blockPos.y + 0.5), pos.z - (blockPos.z + 0.5));
+}
+
+function eyeOf(pos) {
+  return pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : null;
+}
+
+// 挖格站位：相邻列同层（脚底与目标同高，站在 y-1 的实心地上）优先，其次站到相邻列的目标层上方。
+function findDigPose(grid, bounds, target, selfPos) {
+  const candidates = [];
+  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const px = target.x + dx;
+    const pz = target.z + dz;
+    if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
+    for (const feetY of [target.y, target.y + 1]) {
+      const floor = cellInfo(grid, px, feetY - 1, pz);
+      const feet = cellInfo(grid, px, feetY, pz);
+      const head = cellInfo(grid, px, feetY + 1, pz);
+      if (floor !== 'solid' || feet !== 'passable' || head !== 'passable') continue;
+      const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
+      candidates.push({ x: px, y: feetY, z: pz, sameLevel: feetY === target.y, dist });
+    }
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => (Number(b.sameLevel) - Number(a.sameLevel)) || (a.dist - b.dist));
+  const best = candidates[0];
+  return { x: best.x, y: best.y, z: best.z };
+}
+
+// 放置站位：首选行走面（脚底 walkingY）上的干燥格，其次目标同层/上一层的相邻干燥格。
+function findPlacePose(grid, bounds, target, selfPos, walkingY) {
+  const dirs = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+  const collect = (levels) => {
+    const out = [];
+    for (const [dx, dz] of dirs) {
+      const px = target.x + dx;
+      const pz = target.z + dz;
+      if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
+      for (const feetY of levels) {
+        const floor = cellInfo(grid, px, feetY - 1, pz);
+        const feet = cellInfo(grid, px, feetY, pz);
+        const head = cellInfo(grid, px, feetY + 1, pz);
+        if (floor !== 'solid' || feet !== 'passable' || head !== 'passable') continue;
+        const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
+        out.push({ x: px, y: feetY, z: pz, dist });
+      }
+    }
+    return out;
+  };
+  let candidates = collect([walkingY]);
+  if (candidates.length === 0) candidates = collect([target.y, target.y + 1]);
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => a.dist - b.dist);
+  const best = candidates[0];
+  return { x: best.x, y: best.y, z: best.z };
+}
+
+// 目标格四周可作依托的实心面（顺序：下、四侧、上）。
+function solidNeighborFaces(grid, target) {
+  const faces = [];
+  for (const [face, dx, dy, dz] of NEIGHBOR_FACES) {
+    const support = { x: target.x + dx, y: target.y + dy, z: target.z + dz };
+    if (cellInfo(grid, support.x, support.y, support.z) === 'solid') faces.push({ face, support });
+  }
+  return faces;
+}
+
+function sortFacesByEye(faces, eye) {
+  if (!eye) return faces.slice();
+  return faces.slice().sort((a, b) => eyeDistance(eye, a.support) - eyeDistance(eye, b.support));
+}
+
+function pickItem(inventory, accepts, preferred) {
+  if (preferred) return preferred;
+  let best = null;
+  let bestCount = 0;
+  for (const name of accepts) {
+    const count = inventoryCount(inventory, name);
+    if (count > bestCount) {
+      best = name;
+      bestCount = count;
+    }
+  }
+  return best || accepts[0];
+}
+
+function isBoundaryColumn(x, z, bounds) {
+  return x === bounds.minX || x === bounds.maxX || z === bounds.minZ || z === bounds.maxZ;
+}
+
+// 目标格是否正被角色自己占着（脚或头所在格）。
+function occupies(selfPos, cell) {
+  if (!selfPos) return false;
+  return Math.floor(selfPos.x) === cell.x
+    && Math.floor(selfPos.z) === cell.z
+    && (cell.y === Math.floor(selfPos.y) || cell.y === Math.floor(selfPos.y) + 1);
+}
+
+// 方案报价：gravel（砂砾/沙子 + 普通方块，优先）→ sponge（海绵 + 围堰/回填）→ hand（纯手填，水深均 ≤ 4）。
+function buildOptions(survey, stats, ordinaryAccepts, gravelAccepts = GRAVEL_CANDIDATES) {
+  const fillCount = survey.fill.length;
+  const handNeed = stats.hand + fillCount;
+  const gravelNeed = stats.deep;
+  const spongeNeed = stats.total > 0 ? Math.max(1, Math.ceil(stats.total / 45)) : 0;
+  const spongeOrdinaryNeed = fillCount + stats.below_w;
+  const ordinaryNeed = (count) => (count > 0
+    ? [{ item: ordinaryAccepts[0], accepts: ordinaryAccepts, count }]
+    : []);
+  return [
+    {
+      id: 'gravel',
+      label: '砂砾/沙子填深水 + 普通方块手填（优先）',
+      needs: [
+        ...(gravelNeed > 0 ? [{ item: gravelAccepts[0], accepts: gravelAccepts, count: gravelNeed }] : []),
+        ...ordinaryNeed(handNeed),
+      ],
+    },
+    {
+      id: 'sponge',
+      label: '海绵吸水 + 围堰/回填',
+      needs: [
+        ...(spongeNeed > 0 ? [{ item: 'sponge', accepts: ['sponge'], count: spongeNeed }] : []),
+        ...ordinaryNeed(spongeOrdinaryNeed),
+      ],
+      note: '海绵数量为估算（每块最多吸 65 格，按 45 格估）；湿海绵可用共享 smelt 能力烘干',
+    },
+    {
+      id: 'hand',
+      label: '普通方块手填（水深均不超过 4）',
+      applicable: stats.max_depth <= 4,
+      ...(stats.max_depth > 4 ? { note: `存在深度 ${stats.max_depth} 的水，手够不到底` } : {}),
+      needs: ordinaryNeed(handNeed),
+    },
+  ];
+}
+
+function registerTerrainFlatten(registry) {
+  return registry.define({
+    name: 'terrain.flatten',
+    version: 2,
+    title: '整平区域（按层挖高、排水、填低并复核）',
+    params: {
+      region: 'region_id',
+      height: 'int?',
+      fill: 'block_id?',
+      option: 'enum:auto|gravel|sponge|hand?',
+      dry_run: 'bool?',
+    },
+    validate: validateFlatten,
+    priority: 500,
+    preempt: 'restart-step',
+    timeoutMs: 600000,
+    requires: ['move', 'inspect', 'dig', 'place', 'select_tool', 'collect', 'equip', 'inventory'],
+    async run(ctx, params) {
+      const scope = normalizeScope(ctx.scope);
+      const region = (scope.regions || []).find((r) => r.id === params.region);
+      if (!region) {
+        return { status: 'blocked', reason: 'region_not_authorized', data: { region: params.region } };
+      }
+      const bounds = {
+        minX: Math.floor(Math.min(region.min.x, region.max.x)),
+        maxX: Math.floor(Math.max(region.min.x, region.max.x)),
+        minY: Math.floor(Math.min(region.min.y, region.max.y)),
+        maxY: Math.floor(Math.max(region.min.y, region.max.y)),
+        minZ: Math.floor(Math.min(region.min.z, region.max.z)),
+        maxZ: Math.floor(Math.max(region.min.z, region.max.z)),
+      };
+      const width = bounds.maxX - bounds.minX + 1;
+      const length = bounds.maxZ - bounds.minZ + 1;
+      if (width > MAX_REGION_SPAN || length > MAX_REGION_SPAN) {
+        return {
+          status: 'blocked',
+          reason: 'region_too_large',
+          data: { region: region.id, width, length, max: MAX_REGION_SPAN },
+        };
+      }
+
+      const state = ctx.shared;
+      if (!state.placed) state.placed = { gravel: 0, hand: 0, sponge: 0 };
+      if (!Array.isArray(state.pendingDrops)) state.pendingDrops = [];
+      if (!state.phase) state.phase = 'survey';
+      if (!Number.isInteger(state.cut)) state.cut = 0;
+      if (!Number.isInteger(state.filled)) state.filled = 0;
+      if (!Number.isInteger(state.drained)) state.drained = 0;
+      if (!Number.isInteger(state.wet_sponge)) state.wet_sponge = 0;
+      if (!Number.isInteger(state.actionsSinceRefresh)) state.actionsSinceRefresh = 0;
+      if (!state.ready) state.stale = true;
+
+      const box = { min: { x: bounds.minX, y: bounds.minY, z: bounds.minZ }, max: { x: bounds.maxX, y: bounds.maxY, z: bounds.maxZ } };
+      const grid = createGrid(bounds);
+
+      const dataOf = () => ({
+        region: region.id,
+        walking_y: Number.isInteger(state.walkingY) ? state.walkingY : null,
+        option: state.option || null,
+        phase: state.phase,
+        cut: state.cut,
+        filled: state.filled,
+        drained: state.drained,
+        placed: { ...state.placed },
+        wet_sponge: state.wet_sponge,
+      });
+      const withData = (failed, extra) => ({
+        ...failed,
+        data: { ...dataOf(), ...(extra || {}), ...(failed.data || {}) },
+      });
+
+      const refresh = async () => {
+        const res = await inspectBox(ctx, box, { attempts: 5, intervalMs: 250 });
+        if (!res.ok) return res.result;
+        grid.applyInspection(res.inspected);
+        state.actionsSinceRefresh = 0;
+        state.stale = false;
+        return null;
+      };
+      const refreshColumn = async (x, z) => {
+        const res = await inspectBox(ctx, { min: { x, y: bounds.minY, z }, max: { x, y: bounds.maxY, z } }, { attempts: 3, intervalMs: 150 });
+        if (!res.ok) return res.result;
+        grid.applyInspection(res.inspected);
+        return null;
+      };
+      const refreshCube = async (center, radius) => {
+        const cube = {
+          min: { x: Math.max(bounds.minX, center.x - radius), y: Math.max(bounds.minY, center.y - radius), z: Math.max(bounds.minZ, center.z - radius) },
+          max: { x: Math.min(bounds.maxX, center.x + radius), y: Math.min(bounds.maxY, center.y + radius), z: Math.min(bounds.maxZ, center.z + radius) },
+        };
+        const res = await inspectBox(ctx, cube, { attempts: 3, intervalMs: 150 });
+        if (!res.ok) return res.result;
+        grid.applyInspection(res.inspected);
+        return null;
+      };
+
+      const stockDelta = (inventory) => {
+        const after = inventoryMap(inventory);
+        const before = state.stockBefore || {};
+        const names = new Set([...Object.keys(before), ...after.keys()]);
+        const out = {};
+        for (const name of names) {
+          const b = before[name] || 0;
+          const a = after.get(name) || 0;
+          if (a !== b) out[name] = a - b;
+        }
+        return out;
+      };
+
+      const collectBatch = async () => {
+        const drops = state.pendingDrops.splice(0);
+        if (drops.length === 0) return;
+        const cx = Math.round(drops.reduce((sum, d) => sum + d.x, 0) / drops.length);
+        const cy = Math.round(drops.reduce((sum, d) => sum + d.y, 0) / drops.length);
+        const cz = Math.round(drops.reduce((sum, d) => sum + d.z, 0) / drops.length);
+        try {
+          await ctx.act('collect', { x: cx, y: cy, z: cz, radius: 5, count: 24, timeout_ms: 4000 });
+        } catch (err) {
+          if (err && isAbortCode(err.code)) throw err;
+          state.collect_errors = (state.collect_errors || 0) + 1;
+        }
+      };
+
+      const equipItem = async (item) => {
+        try {
+          const eq = await ctx.act('equip', { item, destination: 'hand' });
+          const held = eq && eq.equipped && eq.equipped.name ? eq.equipped.name : item;
+          state.held = bare(held);
+          if (state.held !== bare(item)) {
+            return withData({ status: 'blocked', reason: 'wrong_item', data: { item, held: state.held } });
+          }
+          return null;
+        } catch (err) {
+          if (err && isAbortCode(err.code)) throw err;
+          if (err && err.code === 'item_not_found') {
+            return withData({
+              status: 'blocked',
+              reason: 'missing_materials',
+              data: { option: state.option, item, missing: [{ item, need: 1, have: 0, shortfall: 1 }] },
+            });
+          }
+          if (err && ['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable', 'invalid_params'].includes(err.code)) {
+            return withData({ status: 'blocked', reason: err.code, data: { item } });
+          }
+          throw err;
+        }
+      };
+
+      // 挖一格：够不到就先走到作业位；每格核对成功后更新快照与计数。
+      const digTarget = async (target, obs, guard, opts = {}) => {
+        const pos = { x: target.x, y: target.y, z: target.z };
+        const key = blockKey(pos);
+        const countCut = opts.countCut !== false;
+        const current = cellInfo(grid, pos.x, pos.y, pos.z);
+        if (current === 'passable') {
+          return { done: true, skipped: true };
+        }
+        const selfPos = observedPosition(obs);
+        if (!selfPos || footDistance(selfPos, pos) > DIG_REACH) {
+          const pose = findDigPose(grid, bounds, pos, selfPos);
+          if (!pose) {
+            return { blocked: withData({ status: 'blocked', reason: 'no_work_pose', data: { at: pos } }) };
+          }
+          const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
+            range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+          });
+          if (moved) return { blocked: moved };
+          return { moved: true };
+        }
+        const name = bare((grid.blockAt(pos) || {}).name || '');
+        ctx.progress({ step: 'intent', action: 'dig', at: pos, block: name || null, cut: state.cut, phase: state.phase });
+        try {
+          await ctx.act('select_tool', pos);
+          await ctx.act('dig', pos);
+        } catch (err) {
+          if (err && isAbortCode(err.code)) throw err;
+          const code = err && err.code;
+          if (code === 'block_missing') {
+            state.stale = true;
+            guard.checkpoint(`gone:${key}:${state.cut}`);
+            return { done: true, skipped: true };
+          }
+          if (code === 'out_of_range') {
+            state.stale = true;
+            guard.checkpoint(`oor:${key}:${state.cut}`);
+            return { done: true, skipped: true };
+          }
+          if (['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable'].includes(code)) {
+            return { blocked: withData({ status: 'blocked', reason: code, data: { at: pos } }) };
+          }
+          throw err;
+        }
+        grid.set(pos, 'air');
+        state.held = null;
+        if (target.waterlogged) state.stale = true; // 挖开含水方块会放水，下一轮先整区重查
+        if (countCut) state.cut += 1;
+        state.actionsSinceRefresh += 1;
+        state.pendingDrops.push(pos);
+        ctx.progress({ step: 'cut', at: pos, block: name || null, cut: state.cut, phase: state.phase });
+        guard.checkpoint(`cut:${key}:${state.cut}:${state.filled}:${state.drained}`);
+        return { done: true };
+      };
+
+      // 单格放方块（排水/围堰/填低共用）：先够着放，够不着就走到放置站位。
+      const placeCell = async (cell, faces, item, obs, guard, opts = {}) => {
+        const selfPos = observedPosition(obs);
+        const eye = eyeOf(selfPos);
+        const ordered = sortFacesByEye(faces, eye);
+        const best = ordered[0];
+        if (!eye || eyeDistance(eye, best.support) > REACH) {
+          const pose = findPlacePose(grid, bounds, cell, selfPos, state.walkingY);
+          if (!pose) return { blocked: withData({ status: 'blocked', reason: 'no_work_pose', data: { at: cell } }) };
+          const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
+            range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+          });
+          if (moved) return { blocked: moved };
+          guard.checkpoint(`pose:${blockKey(cell)}:${state.drained}:${state.filled}:${state.placed.gravel}:${state.placed.hand}:${state.placed.sponge}`);
+          return { moved: true };
+        }
+        if (state.held !== item) {
+          const eq = await equipItem(item);
+          if (eq) return { blocked: eq };
+        }
+        ctx.progress({
+          step: 'intent', action: 'place', at: cell, block: item,
+          mode: opts.mode || 'hand', drained: state.drained, filled: state.filled,
+        });
+        try {
+          const res = await ctx.act('place', {
+            x: cell.x, y: cell.y, z: cell.z,
+            against: ordered.map((f) => f.face),
+            allow_fluid: true,
+            item,
+          });
+          return { placed: res };
+        } catch (err) {
+          if (err && isAbortCode(err.code)) throw err;
+          const code = err && err.code;
+          if (code === 'target_occupied' || code === 'block_missing') {
+            state.stale = true;
+            guard.checkpoint(`stale:${code}:${state.drained}:${state.filled}`);
+            return { done: true, skipped: true };
+          }
+          if (code === 'wrong_item' || code === 'no_held_item') {
+            state.held = null;
+            guard.checkpoint(`rehold:${state.drained}:${state.filled}:${state.cut}`);
+            return { done: true, skipped: true };
+          }
+          if (code === 'invalid_support' || code === 'out_of_range') {
+            state.stale = true;
+            guard.checkpoint(`retry:${code}:${blockKey(cell)}:${state.drained}:${state.filled}`);
+            return { done: true, skipped: true };
+          }
+          if (code === 'item_not_found') {
+            state.held = null;
+            return { blocked: withData({ status: 'blocked', reason: 'missing_materials', data: { option: state.option, item } }) };
+          }
+          if (['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable', 'verification_failed'].includes(code)) {
+            return { blocked: withData({ status: 'blocked', reason: code, data: { at: cell } }) };
+          }
+          throw err;
+        }
+      };
+
+      // 用普通方块/重力方块把水填实（围堰与填水同一流程）。
+      // 重力方块：放在水柱最上层，落到底部；普通方块：浅水从底往上，深水/围堰从上往下（靠侧壁或上方方块）。
+      const drainBlocks = async (survey, stats, obs, guard) => {
+        const selfPos = observedPosition(obs);
+        const eye = eyeOf(selfPos);
+        const runs = survey.waterRuns.slice().sort((a, b) => (b.depth - a.depth) || (a.x - b.x) || (a.z - b.z));
+        for (const run of runs) {
+          const useGravity = state.option === 'gravel' && run.depth > 4;
+          const targets = [];
+          if (useGravity) {
+            targets.push({ target: { x: run.x, y: run.top, z: run.z }, useGravity: true });
+          } else {
+            if (run.depth <= 4) targets.push({ target: { x: run.x, y: run.bottom, z: run.z }, useGravity: false });
+            targets.push({ target: { x: run.x, y: run.top, z: run.z }, useGravity: false });
+          }
+          for (const candidate of targets) {
+            const { target, useGravity: gravity } = candidate;
+            if (occupies(selfPos, target)) continue;
+            const faces = solidNeighborFaces(grid, target);
+            if (faces.length === 0) continue;
+            const item = gravity
+              ? pickItem(obs.inventory, state.gravelAccepts || GRAVEL_CANDIDATES, state.fixedGravel)
+              : pickItem(obs.inventory, state.ordinaryAccepts, state.fixedFill);
+            if (!item || inventoryCount(obs.inventory, item) <= 0) {
+              return withData({
+                status: 'blocked',
+                reason: 'missing_materials',
+                data: {
+                  option: state.option,
+                  water: stats,
+                  missing: [{ item: item || 'gravel', need: 1, have: 0, shortfall: 1 }],
+                },
+              });
+            }
+            const ordered = sortFacesByEye(faces, eye);
+            let reachable = Boolean(eye) && eyeDistance(eye, ordered[0].support) <= REACH;
+            let pose = null;
+            if (!reachable) {
+              pose = findPlacePose(grid, bounds, target, selfPos, state.walkingY);
+              if (pose) {
+                const poseEye = { x: pose.x + 0.5, y: pose.y + EYE_HEIGHT, z: pose.z + 0.5 };
+                const poseFaces = sortFacesByEye(faces, poseEye);
+                reachable = eyeDistance(poseEye, poseFaces[0].support) <= REACH;
+              }
+            }
+            if (!reachable) continue;
+            const outcome = await placeCell(target, faces, item, obs, guard, { mode: gravity ? 'gravity' : 'hand' });
+            if (outcome.blocked) return outcome.blocked;
+            if (outcome.moved || outcome.skipped) return undefined;
+            if (gravity) {
+              const failed = await refreshColumn(run.x, run.z);
+              if (failed) return withData(failed);
+              state.placed.gravel += 1;
+            } else {
+              grid.set(target, item);
+              state.placed.hand += 1;
+            }
+            state.drained += 1;
+            state.actionsSinceRefresh += 1;
+            ctx.progress({
+              step: 'drained', at: target, block: item,
+              mode: gravity ? 'gravity' : 'hand', drained: state.drained,
+            });
+            guard.checkpoint(`drain:${blockKey(target)}:${state.drained}:${state.placed.gravel}:${state.placed.hand}`);
+            return undefined;
+          }
+        }
+        return withData({
+          status: 'blocked',
+          reason: 'no_support_for_fill',
+          data: { option: state.option, water: stats, remaining_runs: runs.length },
+        });
+      };
+
+      // 把放置过的海绵挖回来（吸收成功的变湿海绵；没吸到水的还是干海绵）。
+      const digBackSponge = async (obs, guard) => {
+        const target = state.spongeToDig;
+        const name = bare((grid.blockAt(target) || {}).name || '');
+        if (name === 'air') {
+          state.spongeToDig = null;
+          return undefined;
+        }
+        const back = await digTarget(target, obs, guard, { countCut: false });
+        if (back.blocked) return back.blocked;
+        if (back.moved) return undefined;
+        state.spongeToDig = null;
+        if (name === 'wet_sponge') {
+          state.wet_sponge += 1;
+          state.drained += Math.max(1, state.spongeAbsorbed || 0);
+          ctx.progress({
+            step: 'drained', at: target, block: 'wet_sponge', mode: 'sponge',
+            absorbed: state.spongeAbsorbed || 0, drained: state.drained,
+          });
+          guard.checkpoint(`sponge_dig:${blockKey(target)}:${state.drained}:${state.wet_sponge}:${state.placed.sponge}`);
+        } else {
+          state.placed.sponge = Math.max(0, state.placed.sponge - 1);
+          guard.checkpoint(`sponge_back:${blockKey(target)}:${state.placed.sponge}:${state.drained}`);
+        }
+        state.spongeAbsorbed = 0;
+        return undefined;
+      };
+
+      const drainSponge = async (survey, stats, obs, guard) => {
+        if (state.spongeToDig) return digBackSponge(obs, guard);
+        // 开放水域（水贴到授权区边界）：先用普通方块把边界列的水封住（围堰 = 填水同一流程）。
+        if (stats.boundary) {
+          const boundarySurvey = {
+            ...survey,
+            waterRuns: survey.waterRuns.filter((r) => isBoundaryColumn(r.x, r.z, bounds)),
+            waterCells: survey.waterCells.filter((c) => isBoundaryColumn(c.x, c.z, bounds)),
+          };
+          if (boundarySurvey.waterRuns.length > 0) {
+            return drainBlocks(boundarySurvey, waterStats(boundarySurvey, bounds), obs, guard);
+          }
+        }
+        const selfPos = observedPosition(obs);
+        const eye = eyeOf(selfPos);
+        if (state.held !== 'sponge' && inventoryCount(obs.inventory, 'sponge') <= 0) {
+          return withData({
+            status: 'blocked',
+            reason: 'missing_materials',
+            data: { option: 'sponge', water: stats, missing: [{ item: 'sponge', need: 1, have: 0, shortfall: 1 }] },
+          });
+        }
+        const runs = survey.waterRuns.slice().sort((a, b) => (b.depth - a.depth) || (a.x - b.x) || (a.z - b.z));
+        let chosen = null;
+        for (const run of runs) {
+          const target = { x: run.x, y: run.top, z: run.z };
+          if (occupies(selfPos, target)) continue;
+          const faces = solidNeighborFaces(grid, target);
+          if (faces.length === 0) continue;
+          const ordered = sortFacesByEye(faces, eye);
+          let reachable = Boolean(eye) && eyeDistance(eye, ordered[0].support) <= REACH;
+          if (!reachable) {
+            const pose = findPlacePose(grid, bounds, target, selfPos, state.walkingY);
+            if (pose) {
+              const poseEye = { x: pose.x + 0.5, y: pose.y + EYE_HEIGHT, z: pose.z + 0.5 };
+              reachable = eyeDistance(poseEye, sortFacesByEye(faces, poseEye)[0].support) <= REACH;
+            }
+          }
+          if (!reachable) continue;
+          chosen = { run, target, faces };
+          break;
+        }
+        if (!chosen) {
+          return withData({ status: 'blocked', reason: 'no_support_for_fill', data: { option: 'sponge', water: stats, remaining_runs: runs.length } });
+        }
+        const { target, faces } = chosen;
+        const before = survey.waterCells
+          .filter((c) => Math.max(Math.abs(c.x - target.x), Math.abs(c.y - target.y), Math.abs(c.z - target.z)) <= 6)
+          .length;
+        const outcome = await placeCell(target, faces, 'sponge', obs, guard, { mode: 'sponge' });
+        if (outcome.blocked) return outcome.blocked;
+        if (outcome.moved || outcome.skipped) return undefined;
+        state.placed.sponge += 1;
+        state.actionsSinceRefresh += 1;
+        await sleepAbortable(ctx, 150);
+        const failed = await refreshCube(target, 6);
+        if (failed) return withData(failed);
+        let remaining = 0;
+        for (let x = target.x - 6; x <= target.x + 6; x += 1) {
+          for (let z = target.z - 6; z <= target.z + 6; z += 1) {
+            for (let y = target.y - 6; y <= target.y + 6; y += 1) {
+              if (x < bounds.minX || x > bounds.maxX || z < bounds.minZ || z > bounds.maxZ || y < bounds.minY || y > bounds.maxY) continue;
+              if (cellInfo(grid, x, y, z) === 'water') remaining += 1;
+            }
+          }
+        }
+        state.spongeAbsorbed = Math.max(0, before - remaining);
+        state.spongeToDig = target;
+        guard.checkpoint(`sponge_place:${blockKey(target)}:${state.placed.sponge}:${state.spongeAbsorbed}:${state.drained}`);
+        return undefined;
+      };
+
+      const phaseDrain = async (survey, stats, obs, guard) => {
+        const ordinaryAccepts = state.ordinaryAccepts || ORDINARY_CANDIDATES;
+        const quoted = quoteOptions(buildOptions(survey, stats, ordinaryAccepts, state.gravelAccepts || GRAVEL_CANDIDATES), obs.inventory);
+        const option = quoted.options.find((o) => o.id === state.option);
+        if (option && option.applicable === false) {
+          return withData({
+            status: 'blocked',
+            reason: 'option_not_applicable',
+            data: { option: state.option, note: option.note, water: stats, options: quoted.options, quote_text: formatQuote(quoted) },
+          });
+        }
+        if (!option || option.satisfied !== true) {
+          const focus = option || quoted.options.find((o) => o.id === quoted.closest) || quoted.options[0];
+          return withData({
+            status: 'blocked',
+            reason: 'missing_materials',
+            data: {
+              option: state.option,
+              water: stats,
+              missing: missingOf(focus),
+              options: quoted.options,
+              recommended: quoted.recommended,
+              closest: quoted.closest,
+              quote_text: formatQuote(quoted),
+            },
+          });
+        }
+        if (state.option === 'sponge') return drainSponge(survey, stats, obs, guard);
+        return drainBlocks(survey, stats, obs, guard);
+      };
+
+      return ctx.loop({
+        maxIterations: MAX_ITERATIONS,
+        noProgressLimit: 8,
+        maxConsecutiveFailures: 3,
+      }, async ({ guard }) => {
+        const obs = await ctx.observe();
+        if (obs && obs.status && obs.status.dead === true) {
+          return { status: 'failed', reason: 'dead', data: dataOf() };
+        }
+        const oxygen = obs && obs.status && obs.status.self ? obs.status.self.oxygen : null;
+        if (typeof oxygen === 'number' && oxygen < OXYGEN_MIN) {
+          return { status: 'blocked', reason: 'drowning_risk', data: { ...dataOf(), oxygen } };
+        }
+        if (usedInventorySlots(obs.inventory) >= INVENTORY_SLOTS) {
+          return { status: 'blocked', reason: 'inventory_full', data: dataOf() };
+        }
+        if (state.stale || state.actionsSinceRefresh >= REFRESH_EVERY) {
+          const failed = await refresh();
+          if (failed) return withData(failed);
+        }
+
+        // ---------- P0 勘察与报价 ----------
+        if (!state.ready) {
+          if (!Number.isInteger(state.walkingY)) {
+            if (params.height !== undefined) {
+              state.walkingY = params.height;
+            } else {
+              let lowest = null;
+              for (let z = bounds.minZ; z <= bounds.maxZ; z += 1) {
+                for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
+                  const surface = columnSurface(grid, bounds, x, z);
+                  if (surface === null) {
+                    return withData({
+                      status: 'blocked',
+                      reason: 'unsafe_geometry',
+                      data: { detail: `column (${x}, ${z}) has no observed solid ground` },
+                    });
+                  }
+                  if (lowest === null || surface < lowest) lowest = surface;
+                }
+              }
+              state.walkingY = lowest;
+            }
+            const W = state.walkingY;
+            if (
+              !Number.isInteger(W)
+              || W < bounds.minY
+              || W > bounds.maxY
+              || W - 1 < bounds.minY
+              || W + 2 > bounds.maxY
+            ) {
+              return withData({
+                status: 'blocked',
+                reason: 'unsafe_geometry',
+                data: { detail: 'walking plane is outside the authorized bounds or lacks support/headroom', bounds },
+              });
+            }
+          }
+          const W = state.walkingY;
+          if (!state.planHash) {
+            try {
+              const plan = createFrozenTerrainPlan({
+                world: 'server',
+                dimension: 'overworld',
+                anchor: {
+                  x: Math.floor((bounds.minX + bounds.maxX) / 2),
+                  y: W,
+                  z: Math.floor((bounds.minZ + bounds.maxZ) / 2),
+                  dimension: 'overworld',
+                },
+                bounds,
+                specification: { kind: 'flatten', anchor: 'current', width, length },
+              });
+              state.planHash = plan.geometryHash;
+            } catch (err) {
+              return withData({
+                status: 'blocked',
+                reason: 'unsafe_geometry',
+                data: { detail: err && err.message ? err.message : 'invalid flatten plan' },
+              });
+            }
+          }
+          const survey = surveyArea(grid, bounds, W);
+          if (!survey.ok) {
+            return withData({
+              status: 'blocked',
+              reason: errorReason(survey.errorCode),
+              data: { error_code: survey.errorCode, detail: survey.message },
+            });
+          }
+          const stats = waterStats(survey, bounds);
+          const fixedFill = params.fill !== undefined ? bare(params.fill) : null;
+          const allowedName = (name) => (!scope.allowedBlocks || scope.allowedBlocks.has(name))
+            && !(scope.protectedBlocks && scope.protectedBlocks.has(name));
+          if (fixedFill && !allowedName(fixedFill)) {
+            return {
+              status: 'blocked',
+              reason: scope.allowedBlocks && !scope.allowedBlocks.has(fixedFill) ? 'block_not_allowed' : 'protected_block',
+              data: { ...dataOf(), item: fixedFill },
+            };
+          }
+          const ordinaryBase = fixedFill ? [fixedFill] : ORDINARY_CANDIDATES.slice();
+          const ordinaryAccepts = ordinaryBase.filter(allowedName);
+          const gravelAccepts = GRAVEL_CANDIDATES.filter(allowedName);
+          if (ordinaryAccepts.length === 0 && (stats.total > 0 || survey.fill.length > 0)) {
+            return {
+              status: 'blocked',
+              reason: 'block_not_allowed',
+              data: { ...dataOf(), item: ordinaryBase[0], candidates: ordinaryBase },
+            };
+          }
+          const quoted = quoteOptions(buildOptions(survey, stats, ordinaryAccepts.length > 0 ? ordinaryAccepts : ordinaryBase, gravelAccepts.length > 0 ? gravelAccepts : GRAVEL_CANDIDATES), obs.inventory);
+          state.stats = stats;
+          state.fixedFill = fixedFill;
+          state.ordinaryAccepts = ordinaryAccepts.length > 0 ? ordinaryAccepts : ordinaryBase;
+          state.gravelAccepts = gravelAccepts.length > 0 ? gravelAccepts : GRAVEL_CANDIDATES;
+          state.quoted = quoted;
+          state.cutCells = survey.cut.length;
+          state.fillCells = survey.fill.length;
+
+          if (params.dry_run === true) {
+            return {
+              status: 'succeeded',
+              data: {
+                region: region.id,
+                dry_run: true,
+                walking_y: W,
+                bounds,
+                cut_cells: survey.cut.length,
+                fill_cells: survey.fill.length,
+                water: stats,
+                options: quoted.options,
+                recommended: quoted.recommended,
+                closest: quoted.closest,
+                quote_text: formatQuote(quoted),
+                geometry_hash: state.planHash,
+              },
+            };
+          }
+
+          const requested = params.option || 'auto';
+          let chosen = null;
+          if (requested === 'auto') {
+            for (const id of OPTION_PRIORITY) {
+              const opt = quoted.options.find((o) => o.id === id);
+              if (opt && opt.satisfied) {
+                chosen = opt;
+                break;
+              }
+            }
+            if (!chosen) {
+              const focus = quoted.options.find((o) => o.id === quoted.closest) || quoted.options[0];
+              return {
+                status: 'blocked',
+                reason: 'missing_materials',
+                data: {
+                  ...dataOf(),
+                  water: stats,
+                  cut_cells: survey.cut.length,
+                  fill_cells: survey.fill.length,
+                  missing: missingOf(focus),
+                  options: quoted.options,
+                  recommended: quoted.recommended,
+                  closest: quoted.closest,
+                  quote_text: formatQuote(quoted),
+                },
+              };
+            }
+          } else {
+            const opt = quoted.options.find((o) => o.id === requested);
+            if (!opt) {
+              return {
+                status: 'blocked',
+                reason: 'invalid_option',
+                data: { ...dataOf(), options: quoted.options, quote_text: formatQuote(quoted) },
+              };
+            }
+            if (opt.applicable === false) {
+              return {
+                status: 'blocked',
+                reason: 'option_not_applicable',
+                data: { ...dataOf(), option: requested, note: opt.note, options: quoted.options, quote_text: formatQuote(quoted) },
+              };
+            }
+            if (!opt.satisfied) {
+              return {
+                status: 'blocked',
+                reason: 'missing_materials',
+                data: {
+                  ...dataOf(),
+                  option: requested,
+                  water: stats,
+                  cut_cells: survey.cut.length,
+                  fill_cells: survey.fill.length,
+                  missing: missingOf(opt),
+                  options: quoted.options,
+                  recommended: quoted.recommended,
+                  closest: quoted.closest,
+                  quote_text: formatQuote(quoted),
+                },
+              };
+            }
+            chosen = opt;
+          }
+          state.option = chosen.id;
+          state.stockBefore = Object.fromEntries(inventoryMap(obs.inventory));
+          if (chosen.id === 'sponge' && !allowedName('sponge')) {
+            return {
+              status: 'blocked',
+              reason: scope.allowedBlocks && !scope.allowedBlocks.has('sponge') ? 'block_not_allowed' : 'protected_block',
+              data: { ...dataOf(), item: 'sponge' },
+            };
+          }
+          state.ready = true;
+          state.phase = 'dig';
+          guard.checkpoint(`survey:${W}:${state.cutCells}:${state.fillCells}:${stats.total}:${state.option}`);
+          return undefined;
+        }
+
+        // ---------- P1 按层挖高 ----------
+        if (state.phase === 'dig') {
+          const W = state.walkingY;
+          const survey = surveyArea(grid, bounds, W);
+          if (!survey.ok) {
+            return withData({
+              status: 'blocked',
+              reason: errorReason(survey.errorCode),
+              data: { error_code: survey.errorCode, detail: survey.message },
+            });
+          }
+          const cut = orderCutByLayer(survey.cut);
+          if (cut.length === 0) {
+            if (state.pendingDrops.length > 0) {
+              await collectBatch();
+              guard.checkpoint(`collect:${state.cut}:${state.collect_errors || 0}:dig`);
+              return undefined;
+            }
+            state.phase = 'drain';
+            guard.checkpoint(`phase:drain:${state.cut}:${state.filled}:${state.drained}`);
+            return undefined;
+          }
+          const res = await digTarget(cut[0], obs, guard);
+          if (res.blocked) return res.blocked;
+          if (res.done && !res.skipped && state.pendingDrops.length >= COLLECT_BATCH) {
+            await collectBatch();
+          }
+          return undefined;
+        }
+
+        // ---------- P2 排水 ----------
+        if (state.phase === 'drain') {
+          const W = state.walkingY;
+          const survey = surveyArea(grid, bounds, W);
+          if (!survey.ok) {
+            return withData({
+              status: 'blocked',
+              reason: errorReason(survey.errorCode),
+              data: { error_code: survey.errorCode, detail: survey.message },
+            });
+          }
+          if (state.spongeToDig) {
+            const back = await digBackSponge(obs, guard);
+            if (back) return back;
+            return undefined;
+          }
+          if (survey.waterCells.length === 0) {
+            state.phase = 'fill';
+            guard.checkpoint(`phase:fill:${state.cut}:${state.filled}:${state.drained}`);
+            return undefined;
+          }
+          const stats = waterStats(survey, bounds);
+          const outcome = await phaseDrain(survey, stats, obs, guard);
+          if (outcome && outcome.status) return outcome;
+          return undefined;
+        }
+
+        // ---------- P3 二次挖 + 填低 ----------
+        if (state.phase === 'fill') {
+          const W = state.walkingY;
+          const survey = surveyArea(grid, bounds, W);
+          if (!survey.ok) {
+            return withData({
+              status: 'blocked',
+              reason: errorReason(survey.errorCode),
+              data: { error_code: survey.errorCode, detail: survey.message },
+            });
+          }
+          const above = orderCutByLayer(survey.cut);
+          if (above.length > 0) {
+            const res = await digTarget(above[0], obs, guard);
+            if (res.blocked) return res.blocked;
+            if (res.done && !res.skipped && state.pendingDrops.length >= COLLECT_BATCH) {
+              await collectBatch();
+            }
+            return undefined;
+          }
+          if (state.pendingDrops.length > 0) {
+            await collectBatch();
+            guard.checkpoint(`collect:${state.cut}:${state.filled}:fill`);
+            return undefined;
+          }
+          if (survey.fill.length === 0) {
+            state.phase = 'verify';
+            guard.checkpoint(`phase:verify:${state.cut}:${state.filled}:${state.drained}`);
+            return undefined;
+          }
+          const stats = waterStats(survey, bounds);
+          const quoted = quoteOptions(buildOptions(survey, stats, state.ordinaryAccepts || ORDINARY_CANDIDATES, state.gravelAccepts || GRAVEL_CANDIDATES), obs.inventory);
+          const option = quoted.options.find((o) => o.id === state.option);
+          if (!option || option.satisfied !== true) {
+            const focus = option || quoted.options.find((o) => o.id === quoted.closest) || quoted.options[0];
+            return withData({
+              status: 'blocked',
+              reason: 'missing_materials',
+              data: {
+                option: state.option,
+                missing: missingOf(focus),
+                options: quoted.options,
+                recommended: quoted.recommended,
+                closest: quoted.closest,
+                quote_text: formatQuote(quoted),
+              },
+            });
+          }
+          const selfPos = observedPosition(obs);
+          const eye = eyeOf(selfPos);
+          const sorted = survey.fill.slice().sort((a, b) => (a.y - b.y) || (a.x - b.x) || (a.z - b.z));
+          let chosen = null;
+          const selfBlocked = [];
+          for (const cell of sorted) {
+            if (selfPos
+              && Math.floor(selfPos.x) === cell.x
+              && Math.floor(selfPos.z) === cell.z
+              && (cell.y === Math.floor(selfPos.y) || cell.y === Math.floor(selfPos.y) + 1)) {
+              selfBlocked.push(cell);
+              continue;
+            }
+            const faces = solidNeighborFaces(grid, cell);
+            if (faces.length === 0) continue;
+            const item = pickItem(obs.inventory, state.ordinaryAccepts || ORDINARY_CANDIDATES, state.fixedFill);
+            if (!item || inventoryCount(obs.inventory, item) <= 0) {
+              return withData({
+                status: 'blocked',
+                reason: 'missing_materials',
+                data: { option: state.option, missing: [{ item: item || 'dirt', need: 1, have: 0, shortfall: 1 }] },
+              });
+            }
+            const ordered = sortFacesByEye(faces, eye);
+            let reachable = Boolean(eye) && eyeDistance(eye, ordered[0].support) <= REACH;
+            if (!reachable) {
+              const pose = findPlacePose(grid, bounds, cell, selfPos, W);
+              if (pose) {
+                const poseEye = { x: pose.x + 0.5, y: pose.y + EYE_HEIGHT, z: pose.z + 0.5 };
+                reachable = eyeDistance(poseEye, sortFacesByEye(faces, poseEye)[0].support) <= REACH;
+              }
+            }
+            if (!reachable) continue;
+            chosen = { cell, faces, item };
+            break;
+          }
+          if (!chosen && selfBlocked.length > 0) {
+            // 唯一能填的格被自己占着（脚/头）：先挪到旁边的干燥站位
+            const cell = selfBlocked[0];
+            const pose = findPlacePose(grid, bounds, cell, selfPos, W);
+            const standingHere = selfPos
+              && pose
+              && Math.floor(selfPos.x) === pose.x
+              && Math.floor(selfPos.z) === pose.z
+              && Math.floor(selfPos.y) === pose.y;
+            if (pose && !standingHere) {
+              const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
+                range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+              });
+              if (moved) return moved;
+              guard.checkpoint(`step_aside:${blockKey(cell)}:${pose.x},${pose.y},${pose.z}:${state.filled}:${state.cut}`);
+              return undefined;
+            }
+          }
+          if (!chosen) {
+            return withData({ status: 'blocked', reason: 'no_support_for_fill', data: { remaining: survey.fill.length } });
+          }
+          const outcome = await placeCell(chosen.cell, chosen.faces, chosen.item, obs, guard, { mode: 'fill' });
+          if (outcome.blocked) return outcome.blocked;
+          if (outcome.moved || outcome.skipped) return undefined;
+          grid.set(chosen.cell, chosen.item);
+          state.filled += 1;
+          state.actionsSinceRefresh += 1;
+          ctx.progress({
+            step: 'filled', at: chosen.cell, block: chosen.item,
+            filled: state.filled, remaining: survey.fill.length - 1,
+          });
+          guard.checkpoint(`fill:${blockKey(chosen.cell)}:${state.filled}:${state.cut}`);
+          return undefined;
+        }
+
+        // ---------- P4 复核 ----------
+        if (state.phase === 'verify') {
+          const W = state.walkingY;
+          if (state.stale || state.actionsSinceRefresh > 0) {
+            const failed = await refresh();
+            if (failed) return withData(failed);
+          }
+          if (state.pendingDrops.length > 0) {
+            await collectBatch();
+            guard.checkpoint(`collect:${state.cut}:${state.filled}:verify`);
+            return undefined;
+          }
+          const survey = surveyArea(grid, bounds, W);
+          if (!survey.ok) {
+            return withData({
+              status: 'blocked',
+              reason: errorReason(survey.errorCode),
+              data: { error_code: survey.errorCode, detail: survey.message },
+            });
+          }
+          if (survey.waterCells.length > 0 || survey.cut.length > 0 || survey.fill.length > 0) {
+            state.phase = survey.waterCells.length > 0 ? 'drain' : (survey.cut.length > 0 ? 'dig' : 'fill');
+            guard.checkpoint(`rework:${state.phase}:${survey.waterCells.length}:${survey.cut.length}:${survey.fill.length}:${state.cut}:${state.filled}:${state.drained}`);
+            return undefined;
+          }
+          const verify = verifyFlattenArea(grid, bounds, W);
+          if (!verify.ok) {
+            const reason = errorReason(verify.errorCode);
+            return withData({
+              status: 'blocked',
+              reason: reason === 'unknown' ? 'verification_failed' : reason,
+              data: {
+                detail: verify.message,
+                mismatches: (verify.data && Array.isArray(verify.data.mismatches) ? verify.data.mismatches : []).slice(0, 5),
+                inspected: verify.data ? verify.data.inspected : null,
+                verified: verify.data ? verify.data.verified : null,
+              },
+            });
+          }
+          return {
+            status: 'succeeded',
+            data: {
+              region: region.id,
+              walking_y: W,
+              bounds,
+              option: state.option,
+              cut: state.cut,
+              filled: state.filled,
+              drained: state.drained,
+              placed: { ...state.placed },
+              wet_sponge: state.wet_sponge,
+              columns: width * length,
+              inspected: verify.data ? verify.data.inspected : null,
+              verified: verify.data ? verify.data.verified : null,
+              geometry_hash: state.planHash,
+              verified_result: 'flatten_area_verified',
+              stock_delta: stockDelta(obs.inventory),
+            },
+          };
+        }
+
+        return { status: 'blocked', reason: 'invalid_state', data: dataOf() };
+      });
+    },
+  });
+}
+
+module.exports = {
+  registerTerrainFlatten,
+  validateFlatten,
+  findDigPose,
+  findPlacePose,
+  buildOptions,
+};

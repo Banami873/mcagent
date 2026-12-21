@@ -30,7 +30,16 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
   - `src/skills/{skill-library,terrain-project,reasons,utility,collect-resource,ensure-item,field-craft,gather-food,sleep,farm,light-home,night-shelter,organize-storage,delivery,defense,armor,death-recovery,branch-mine,develop-land,ensure-torches,expedition,tidy-home,bootstrap-survival}.ts`
   - `src/policy/{safety,action-boundary,combat,destructive-authorization,item-policy,protection}.ts`（仅作对照，权限判定仍以本项目 scope/审批/审计为准）
 - 不纳入：`src/agent`、`src/llm`、`src/memory`、`src/tools`、`src/dashboard`、`src/status`、`src/tui`、`src/observer`、`src/scorecard`、`src/triage`、`src/trace`、`src/index.ts`、`docs/`、`eval/`、`scripts/`。
-- 已纳入文件：**暂无**（M1/M2 的 `mcagent-body/src/primitives/*.js` 与 `src/skills/l2/index.js` 为依据生态包 API 与 Blockhead 模块划分**自行编写**的薄包装，未逐行复制 Blockhead 源码；其设计参照已在 `ABSTRACT-ACTION-RESEARCH.md` / ADR 0002 致谢。后续 M3 拆解 `terrain/*`、`building/*` 时再按文件登记）。
+- 已纳入文件：
+  - `mcagent-body/src/terrain/classification.js`（`src/terrain/classification.ts`）、`mcagent-body/test/terrain-classification.test.js`
+  - `mcagent-body/src/terrain/geometry.js`（`src/terrain/geometry.ts`，删 owner/owner_front 锚点辅助）、`mcagent-body/test/terrain-geometry.test.js`
+  - `mcagent-body/src/terrain/schema.js`（`src/terrain/schema.ts`）、`mcagent-body/test/terrain-schema.test.js`
+  - `mcagent-body/src/terrain/verification.js`（`src/terrain/verification.ts`）、`mcagent-body/test/terrain-verification.test.js`
+  - `mcagent-body/src/building/schema.js`（`src/building/schema.ts`）、`mcagent-body/src/building/validation.js`（`src/building/validation.ts`）、`mcagent-body/test/building-schema.test.js`
+  - `mcagent-body/src/building/compiler.js`（`src/building/compiler.ts`）、`mcagent-body/test/building-compiler.test.js`
+  - `mcagent-body/src/building/simple.js`（`src/tools/base.ts` 的 `simpleStructureDesign`/`preferredPlank`；金字塔层由空心环改为实心层，适配能力的实心依托规则）
+  - `mcagent-body/src/terrain/flatten.js`（`src/skills/terrain-project.ts` 的整平预检与规划；支撑搜索只到授权区域下界）
+  - 其余 M1/M2 的 `mcagent-body/src/primitives/*.js`、`src/skills/l2/index.js` 与 C3 的 `src/tasks/builtins/{terrain,build,craft}.js` 为依据生态包 API 与 Blockhead 模块划分**自行编写**的薄包装/任务外壳，未逐行复制 Blockhead 源码。
 
 ### 2.2 MC Claw（MIT，复制/改写）
 
@@ -93,8 +102,21 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 | `mineflayer-auto-eat` | 安装时锁定（参考 `5.0.3`） | MIT | 自动进食 |
 | `mineflayer-armor-manager` | 安装时锁定（参考 `2.0.1`） | MIT | 自动穿甲 |
 | `prismarine-viewer` | 安装时锁定（参考 `1.33.0`） | MIT | 画面/截图（验收另认定） |
+| `zod` | `3.25.76` | MIT | 运行时 schema 校验（`terrain/schema.js`、`building/schema.js`） |
+| `vec3` | `0.1.10` | BSD-3-Clause | 向量类型（mineflayer 与 `perception.js`、`verification.js` 直接使用） |
+| `prismarine-world` | `3.7.0` | MIT | `perception.js` 的 `RaycastIterator` 直接使用 |
 
 安装时以 `npm view <pkg> license version` 复核并写入 `package-lock.json`；`node_modules` 不入库，包内 `LICENSE` 保持原样。
+
+### 2.7 minecraft-agent-harness（MIT，复制/改写）
+
+- 仓库：https://github.com/yc-software/minecraft-agent-harness
+- 锁定提交：`775d558689f5e4eaa0f1d0d7a320035190b1fce6`
+- 作者/版权：Copyright (c) 2026 Y Combinator
+- 许可：MIT License
+- 用途：视线/可见性感知函数（C2 的 L2 `observe` 可见方块、地标与可见实体）。
+- 已纳入文件：`mcagent-body/src/skills/l2/perception.js`（`src/skills/perception.js`，ESM → CommonJS，逻辑未改）；测试 `mcagent-body/test/l2-perception.test.js` 为自行编写。
+- 不纳入：其 agent 循环、LLM 技能、世界快照与记忆模块。
 
 ## 3. 署名与改动标注规则
 

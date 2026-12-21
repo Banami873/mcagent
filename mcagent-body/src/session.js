@@ -29,6 +29,54 @@ const HAZARD_BLOCKS = new Set([
   'powder_snow', 'sweet_berry_bush', 'wither_rose',
 ]);
 
+const WATER_BLOCK_NAMES = ['water', 'flowing_water', 'bubble_column'];
+
+// 临时让寻路避开/重罚水格：抬高 liquidCost，并把水方块加入 blocksToAvoid；返回恢复函数。
+function applyWaterAvoidance(bot, movements) {
+  const byName = bot && bot.registry && bot.registry.blocksByName ? bot.registry.blocksByName : null;
+  const prevLiquidCost = movements.liquidCost;
+  movements.liquidCost = 200;
+  const added = [];
+  if (byName && movements.blocksToAvoid instanceof Set) {
+    for (const name of WATER_BLOCK_NAMES) {
+      const def = byName[name];
+      if (!def || def.id === undefined) continue;
+      if (!movements.blocksToAvoid.has(def.id)) {
+        movements.blocksToAvoid.add(def.id);
+        added.push(def.id);
+      }
+    }
+  }
+  return () => {
+    movements.liquidCost = prevLiquidCost;
+    for (const id of added) movements.blocksToAvoid.delete(id);
+  };
+}
+
+function positionInWater(bot) {
+  const p = bot && bot.entity && bot.entity.position;
+  if (!p || typeof bot.blockAt !== 'function') return null;
+  let Vec3 = null;
+  try {
+    ({ Vec3 } = require('vec3'));
+  } catch (_) {
+    return null;
+  }
+  const isWater = (x, y, z) => {
+    try {
+      const b = bot.blockAt(new Vec3(x, y, z));
+      if (!b) return false;
+      const name = String(b.name || '').replace(/^minecraft:/, '');
+      return WATER_BLOCK_NAMES.includes(name);
+    } catch (_) {
+      return false;
+    }
+  };
+  const fx = Math.floor(p.x);
+  const fz = Math.floor(p.z);
+  return isWater(fx, Math.floor(p.y), fz) || isWater(fx, Math.floor(p.y + 1.62), fz);
+}
+
 // 与 mineflayer inventory 插件一致：这些物品在饱食度满时仍可食用。
 const ALWAYS_CONSUMABLES = new Set(['potion', 'milk_bucket', 'enchanted_golden_apple', 'golden_apple']);
 
@@ -361,6 +409,7 @@ class Session {
       sneak: control('sneak'),
       sprinting: control('sprint'),
       in_water: typeof bot.entity.isInWater === 'boolean' ? bot.entity.isInWater : null,
+      oxygen: num(bot.oxygenLevel),
       blocking: Boolean(bot.usingHeldItem || (bot.entity && bot.entity.usingItem)),
       yaw_deg: bot.entity.yaw === undefined ? null : deg(bot.entity.yaw),
       pitch_deg: bot.entity.pitch === undefined ? null : deg(bot.entity.pitch),
@@ -740,6 +789,10 @@ class Session {
       throw Object.assign(new Error('invalid_option'), { code: 'invalid_option' });
     }
     const sneak = opts.sneak === true;
+    if (opts.avoid_water !== undefined && typeof opts.avoid_water !== 'boolean') {
+      throw Object.assign(new Error('invalid_option'), { code: 'invalid_option' });
+    }
+    const avoidWater = opts.avoid_water === true;
 
     const range = num(opts.range) ?? 1;
     const timeoutMs = num(opts.timeout_ms) ?? DEFAULT_MOVE_TIMEOUT_MS;
@@ -754,8 +807,12 @@ class Session {
       startedAt: Date.now(),
     };
     const pfMovements = this.movements || (bot.pathfinder && bot.pathfinder.movements) || null;
+    const restoreAvoid = avoidWater && pfMovements ? applyWaterAvoidance(bot, pfMovements) : null;
     this.motion = motion;
-    if (typeof bot.on !== 'function') return Promise.reject(new Error('bot.on is required'));
+    if (typeof bot.on !== 'function') {
+      if (restoreAvoid) restoreAvoid();
+      return Promise.reject(new Error('bot.on is required'));
+    }
 
     const tuning = this.tuning;
     const trueDistance = () => {
@@ -805,6 +862,7 @@ class Session {
         settled = true;
         clearTimers();
         releaseSneak();
+        if (restoreAvoid) restoreAvoid();
         if (this.motion === motion) this.motion = null;
         if (process.env.MCAGENT_DEBUG) this.log(`DBG finish result=${result} pos=${JSON.stringify(bot.entity && bot.entity.position)}`);
         resolve({
@@ -812,6 +870,7 @@ class Session {
           result,
           target: motion.target,
           elapsed_ms: Date.now() - motion.startedAt,
+          ...(avoidWater ? { in_water: positionInWater(bot) } : {}),
           ...extra,
         });
       };
@@ -949,6 +1008,7 @@ class Session {
         settled = true;
         clearTimers();
         releaseSneak();
+        if (restoreAvoid) restoreAvoid();
         if (this.motion === motion) this.motion = null;
         const e = new Error(`pathfinder_failed:${err.message}`);
         e.code = 'pathfinder_failed';

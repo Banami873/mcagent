@@ -616,3 +616,28 @@ test('退出后 login 清零重连计数并立即可用，不等旧退避定时�
   assert.equal(bots.length, 2, '旧退避定时器不得再次建连');
   t.mock.timers.reset();
 });
+
+test('move avoid_water 临时提高液体代价并在收口后恢复；status 暴露氧气值', async () => {
+  const { session, bots } = makeSession({ oxygenLevel: 120 });
+  session.start();
+  bots[0].emit('spawn');
+  session.movements = { liquidCost: 1, blocksToAvoid: new Set() };
+  bots[0].registry = { blocksByName: { water: { id: 9 }, flowing_water: { id: 10 }, bubble_column: { id: 11 } } };
+  assert.equal(session.status().self.oxygen, 120);
+
+  const p = session.move({ x: 100, y: 64, z: 100, avoid_water: true, request_id: 'aw' });
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.equal(session.movements.liquidCost, 200);
+  assert.ok(session.movements.blocksToAvoid.has(9));
+  assert.ok(session.movements.blocksToAvoid.has(10));
+  session.stop();
+  const res = await p;
+  assert.equal(res.result, 'stopped');
+  assert.equal(session.movements.liquidCost, 1);
+  assert.equal(session.movements.blocksToAvoid.size, 0);
+
+  await assert.rejects(
+    () => session.move({ x: 1, y: 64, z: 1, avoid_water: 'yes' }),
+    (err) => err.code === 'invalid_option',
+  );
+});

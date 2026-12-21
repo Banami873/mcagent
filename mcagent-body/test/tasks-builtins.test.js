@@ -444,3 +444,19 @@ test('woodcut.gather 取消：在途移动停止，取消后不再挖掘', async
   assert.equal(w.world.blocks.get(keyOf(1, 64, 0)).name, 'oak_log');
   assert.ok(w.world.calls.some((c) => c[0] === 'stop'));
 });
+
+test('catalog 在启用 inspect/place/equip/craft 等能力后暴露全部内置任务', () => {
+  const w = createWorld();
+  const runtime = w.transport({
+    capabilities: [
+      'move', 'scan', 'dig', 'place', 'select_tool', 'collect',
+      'inventory', 'toss', 'inspect', 'equip', 'craft',
+    ],
+  });
+  assert.deepEqual(
+    runtime.kernel.catalog().map((t) => t.name).sort(),
+    ['build.structure', 'craft.item', 'inventory.unload', 'move.to', 'terrain.flatten', 'woodcut.gather'],
+  );
+  const build = runtime.kernel.catalog().find((t) => t.name === 'build.structure');
+  assert.deepEqual(Object.keys(build.params), ['region', 'shape', 'width', 'height', 'length', 'material', 'anchor']);
+});

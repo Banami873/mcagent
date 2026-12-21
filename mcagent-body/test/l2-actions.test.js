@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const { Vec3 } = require('vec3');
 const { createL2Actions } = require('../src/skills/l2');
 const { createCapabilityExecutor } = require('../src/capabilities');
 const { createServer } = require('../src/server');
@@ -19,8 +20,12 @@ const UNSTACKABLE = new Set(['iron_pickaxe', 'iron_helmet']);
 function makeHarness() {
   const blocks = new Map();
   const key = (x, y, z) => `${x},${y},${z}`;
+  const airBlock = (x, y, z) => ({ name: 'air', position: new Vec3(x, y, z), boundingBox: 'empty', shapes: [] });
   const set = (x, y, z, name) => blocks.set(key(x, y, z), {
-    name, position: { x, y, z }, boundingBox: name === 'air' ? 'empty' : 'block',
+    name,
+    position: new Vec3(x, y, z),
+    boundingBox: name === 'air' ? 'empty' : 'block',
+    shapes: name === 'air' ? [] : [[0, 0, 0, 1, 1, 1]],
   });
   set(0, 63, 0, 'stone');
   set(0, 64, 0, 'air');
@@ -232,21 +237,40 @@ function makeHarness() {
   }
 
   const entities = {
-    9: { id: 9, name: 'zombie', type: 'mob', position: { x: 1, y: 64, z: 0 }, health: 20 },
-    10: { id: 10, name: 'cow', type: 'mob', position: { x: 2, y: 64, z: 0 }, health: 10 },
+    9: { id: 9, name: 'zombie', type: 'mob', position: new Vec3(1.5, 64, -1.5), health: 20 },
+    10: { id: 10, name: 'cow', type: 'mob', position: new Vec3(2.5, 64, -1.5), health: 10 },
   };
 
   const bot = {
     version: '1.20.1',
-    entity: { position: { x: 0, y: 64, z: 0 } },
+    entity: { position: new Vec3(0, 64, 0), eyeHeight: 1.62 },
     heldItem: null,
     entities,
     inventory: invWindow,
+    world: {
+      getBlock(p) {
+        const x = Math.floor(p.x);
+        const y = Math.floor(p.y);
+        const z = Math.floor(p.z);
+        return blocks.get(key(x, y, z)) || airBlock(x, y, z);
+      },
+    },
     registry: {
       itemsByName: Object.fromEntries(Object.entries(ITEM_IDS).map(([name, id]) => [name, { id, name }])),
       items: Object.fromEntries(Object.entries(ITEM_IDS).map(([name, id]) => [id, { id, name }])),
     },
-    blockAt(p) { return blocks.get(key(p.x, p.y, p.z)) || null; },
+    blockAt(p) { return blocks.get(key(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z))) || airBlock(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)); },
+    findBlocks({ point, matching, maxDistance = 16, count = 1 } = {}) {
+      const origin = point || bot.entity.position;
+      const found = [];
+      for (const b of blocks.values()) {
+        if (!b || typeof matching !== 'function' || !matching(b)) continue;
+        const d = b.position.distanceTo(origin);
+        if (d <= maxDistance) found.push({ pos: b.position, d });
+      }
+      found.sort((a, b) => a.d - b.d);
+      return found.slice(0, count).map((item) => item.pos.clone());
+    },
     findBlock() { return null; },
     async dig(b) { set(b.position.x, b.position.y, b.position.z, 'air'); },
     async placeBlock(ref, face) {
@@ -343,7 +367,7 @@ function makeHarness() {
     state: 'connected',
     async move(opts) {
       calls.push(['move', opts]);
-      bot.entity.position = { x: opts.x, y: opts.y, z: opts.z };
+      bot.entity.position = new Vec3(opts.x, opts.y, opts.z);
       return { result: 'arrived' };
     },
     inventory() { return { items: invList().map((it) => ({ name: it.name, count: it.count, slot: it.slot })), food: 18 }; },
@@ -363,6 +387,7 @@ function makeHarness() {
   const act = (name, params, meta = {}) => executor.act(name, params, {
     signal: meta.signal || signal,
     scope: meta.scope === undefined ? currentScope : meta.scope,
+    ...(meta.timeout_ms === undefined ? {} : { timeout_ms: meta.timeout_ms }),
   });
   const rawL2 = createL2Actions({ session, act });
   const l2 = {
@@ -663,6 +688,46 @@ test('L2 HTTP 白名单路由：actions 目录、run 回执、未知动作 400�
     const receipt2 = await hangingL2.run('go_to', { x: 1, y: 64, z: 0 }, { signal: ac.signal, scope: SCOPE });
     assert.equal(receipt2.ok, false);
     assert.equal(receipt2.reason, 'timeout');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test('go_to 的时限：/l2/run 的 timeout_ms 经 meta 传到 move，未传时不下发', async () => {
+  const h = makeHarness();
+  const seen = [];
+  const realMove = h.session.move.bind(h.session);
+  h.session.move = (opts) => { seen.push(opts); return realMove(opts); };
+
+  await ok(h.l2.run('go_to', { x: 1, y: 64, z: 0 }, { timeout_ms: 65000 }));
+  assert.equal(seen[0].timeout_ms, 65000);
+  assert.equal(h.calls.filter((c) => c[0] === 'move').length, 1);
+
+  await ok(h.l2.run('go_to', { x: 1, y: 64, z: 0 }));
+  assert.equal(seen[1].timeout_ms, undefined);
+
+  const server = createServer(h.session, { l2: h.l2 });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const withTimeout = await fetch(`${base}/l2/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'go_to', params: { x: 1, y: 64, z: 0 }, scope: SCOPE, timeout_ms: 65000 }),
+    });
+    assert.equal(withTimeout.status, 200);
+    const receipt = await withTimeout.json();
+    assert.equal(receipt.ok, true);
+    assert.equal(seen[2].timeout_ms, 65000);
+
+    const without = await fetch(`${base}/l2/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'go_to', params: { x: 1, y: 64, z: 0 }, scope: SCOPE }),
+    });
+    assert.equal(without.status, 200);
+    await without.json();
+    assert.equal(seen[3].timeout_ms, undefined);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

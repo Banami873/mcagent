@@ -9,6 +9,43 @@ function heldName(bot) {
   return bot && bot.heldItem && bot.heldItem.name ? String(bot.heldItem.name) : '';
 }
 
+const TOOL_ORDER = {
+  shovel: ['diamond_shovel', 'iron_shovel', 'stone_shovel', 'wooden_shovel'],
+  pickaxe: ['diamond_pickaxe', 'iron_pickaxe', 'stone_pickaxe', 'wooden_pickaxe'],
+  axe: ['diamond_axe', 'iron_axe', 'stone_axe', 'wooden_axe'],
+};
+
+function toolKindFor(blockName) {
+  const name = String(blockName || '');
+  if (/grass_block|dirt|sand|gravel|clay|snow|farmland|podzol|mycelium|mud/.test(name)) return 'shovel';
+  if (/log|wood|planks?|leaves|stem|fungus/.test(name)) return 'axe';
+  if (/stone|cobble|deepslate|ore|bricks?|concrete|andesite|granite|diorite|basalt/.test(name)) return 'pickaxe';
+  return null;
+}
+
+async function manualEquip(session, block) {
+  const kind = toolKindFor(block && block.name);
+  if (!kind || !session || typeof session.equip !== 'function') return null;
+  let items = [];
+  try {
+    const inv = await session.inventory();
+    items = (inv && inv.items) || [];
+  } catch (_) {
+    return null;
+  }
+  const owned = new Set(items.map((it) => String((it && it.name) || '').replace(/^minecraft:/, '')));
+  for (const name of TOOL_ORDER[kind]) {
+    if (!owned.has(name)) continue;
+    try {
+      const res = await session.equip(name, 'hand');
+      return { name, res };
+    } catch (_) {
+      continue;
+    }
+  }
+  return null;
+}
+
 async function selectTool(bot, session, block, options = {}) {
   if (!block) throw new TaskError('block_missing', '目标方块不存在或未加载');
   const before = heldName(bot);
@@ -25,7 +62,22 @@ async function selectTool(bot, session, block, options = {}) {
       if (err && (err.code === 'NoItem' || /NoItem/.test(String(err.message || '')))) {
         return { tool: null, changed: false, block: String(block.name || ''), reason: 'no_tool' };
       }
-      throw new TaskError('capability_unavailable', `工具选择失败: ${err && err.message ? err.message : 'unknown'}`);
+      // mineflayer-tool 在 26.3 带 components 的物品上可能失败；按方块类型手动选一把。
+      const manual = await manualEquip(session, block);
+      if (manual) {
+        return {
+          tool: manual.name,
+          changed: manual.name !== before,
+          block: String(block.name || ''),
+          inventory: manual.res && manual.res.inventory,
+        };
+      }
+      return {
+        tool: null,
+        changed: false,
+        block: String(block.name || ''),
+        reason: `tool_error: ${err && err.message ? err.message : 'unknown'}`,
+      };
     }
     const after = heldName(bot);
     return {
@@ -37,7 +89,16 @@ async function selectTool(bot, session, block, options = {}) {
 
   // 回退：pathfinder.bestHarvestTool（与 T2 旧实现一致）
   if (!bot.pathfinder || typeof bot.pathfinder.bestHarvestTool !== 'function') {
-    throw new TaskError('capability_unavailable', '上游寻路插件未提供 bestHarvestTool');
+    const manual = await manualEquip(session, block);
+    if (manual) {
+      return {
+        tool: manual.name,
+        changed: manual.name !== before,
+        block: String(block.name || ''),
+        inventory: manual.res && manual.res.inventory,
+      };
+    }
+    return { tool: null, changed: false, block: String(block.name || ''), reason: 'no_tool' };
   }
   const tool = bot.pathfinder.bestHarvestTool(block);
   if (!tool || !tool.name) {

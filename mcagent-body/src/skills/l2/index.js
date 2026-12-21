@@ -10,6 +10,7 @@ const { reasonOf } = require('../../primitives/reasons');
 const { openBlockWindow, summarizeWindow, takeFromWindow, putToWindow, normalizeBlockName } = require('../../primitives/container');
 const { craftItem } = require('../../primitives/craft');
 const { equipArmor } = require('../../primitives/armor');
+const { observeWorld } = require('./observe');
 
 let Vec3 = null;
 try {
@@ -32,7 +33,7 @@ const ACTION_CATALOG = Object.freeze([
   { name: 'equip', summary: '装备物品或一键穿甲', params: { item: 'string?', destination: 'hand|off-hand|head|torso|legs|feet?' } },
   { name: 'eat', summary: '进食', params: { item: 'string?' } },
   { name: 'close', summary: '关闭当前打开的容器/站点窗口', params: {} },
-  { name: 'observe', summary: '观察自身状态、背包与附近实体', params: { radius: 'number?' } },
+  { name: 'observe', summary: '观察自身状态、背包、脚边与周围可见方块、地标和附近实体', params: { radius: 'number?', block: 'string?' } },
 ]);
 
 const DESTINATIONS = new Set(['hand', 'off-hand', 'head', 'torso', 'legs', 'feet']);
@@ -242,31 +243,29 @@ function createL2Actions(options = {}) {
       if (typeof radius !== 'number' || !Number.isFinite(radius) || radius <= 0 || radius > 32) {
         throw new TaskError('invalid_params', 'radius 必须为 0–32 的数字');
       }
+      let blockFilter = null;
+      if (params.block !== undefined && params.block !== null && params.block !== '') {
+        if (typeof params.block !== 'string') {
+          throw new TaskError('invalid_params', 'block 必须为方块名字符串（如 oak_log）');
+        }
+        blockFilter = params.block.trim().toLowerCase();
+        if (!blockFilter || blockFilter.length > 64 || !/^[a-z0-9_]+$/.test(blockFilter)) {
+          throw new TaskError('invalid_params', 'block 必须为方块名字符串（如 oak_log）');
+        }
+      }
       const status = typeof session.status === 'function' ? session.status() : {};
       const inventory = typeof session.inventory === 'function' ? session.inventory() : null;
       const bot = session.bot || null;
-      const selfPos = bot && bot.entity && bot.entity.position ? bot.entity.position : null;
-      const entities = [];
-      if (bot && bot.entities && selfPos) {
-        for (const e of Object.values(bot.entities)) {
-          if (!e || !e.position || e === bot.entity) continue;
-          const d = distanceBetween(selfPos, e.position);
-          if (d <= radius) {
-            entities.push({
-              id: e.id,
-              name: e.name || e.username || e.displayName || 'unknown',
-              type: e.type || null,
-              distance: Number(d.toFixed(2)),
-              ...(typeof e.health === 'number' ? { health: e.health } : {}),
-            });
-          }
-        }
-        entities.sort((a, b) => a.distance - b.distance);
-      }
+      const world = observeWorld(bot, radius, blockFilter);
       return {
         status,
         inventory,
-        entities: entities.slice(0, 32),
+        near: world.near,
+        visible_blocks: world.visible_blocks,
+        visible_kinds: world.visible_kinds,
+        landmarks: world.landmarks,
+        entities: world.entities,
+        truncated: world.truncated,
         radius,
       };
     },

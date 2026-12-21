@@ -23,7 +23,8 @@ function parseCapabilities(raw) {
   return out;
 }
 
-// 默认任务运行时：注册内置任务（move.to / inventory.unload / woodcut.gather），原语按启用集合交给内核。
+// 默认任务运行时：注册内置任务（move.to / inventory.unload / woodcut.gather /
+// terrain.flatten / build.structure / craft.item），原语按启用集合交给内核。
 function createTaskRuntime(options = {}) {
   const session = options.session;
   if (!session) throw new Error('createTaskRuntime requires session');

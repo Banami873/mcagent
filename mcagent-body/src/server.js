@@ -168,6 +168,7 @@ function createHandler(session, options = {}) {
           scope: body.scope,
           signal: controller.signal,
           run_id: body.run_id,
+          ...(timeoutMs === null ? {} : { timeout_ms: timeoutMs }),
         });
       } finally {
         if (timer) clearTimeout(timer);

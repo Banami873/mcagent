@@ -6,6 +6,7 @@ const { runLoop, createGuard, normalizeSignature, abortResult, RESULT_STATUSES }
 
 const MAX_ESCALATE_OPTIONS = 4;
 const MAX_RETAINED_RUNS = 256;
+const MAX_RESULT_DATA_CHARS = 12000;
 
 function abortErrorFor(signal, fallback = 'cancelled') {
   const reason = signal && signal.aborted ? signal.reason : fallback;
@@ -678,6 +679,22 @@ function createKernel(options = {}) {
     });
   }
 
+  // 任务结果里的结构化数据（备货报价、勘察摘要等）随状态暴露给上层；
+  // 超过上限时退化为截断预览，避免长时间运行的多次结果把状态响应撑大。
+  function viewResultData(entry) {
+    if (!entry.result || entry.result.data === undefined || entry.result.data === null) return null;
+    const data = entry.result.data;
+    try {
+      const text = JSON.stringify(data);
+      if (typeof text === 'string' && text.length > MAX_RESULT_DATA_CHARS) {
+        return { truncated: true, preview: text.slice(0, 2000) };
+      }
+    } catch (_) {
+      return null;
+    }
+    return data;
+  }
+
   function entryView(entry) {
     return {
       run_id: entry.run_id,
@@ -693,6 +710,7 @@ function createKernel(options = {}) {
       cancelled: entry.cancelled ? entry.cancelled.reason : null,
       result_status: entry.result ? entry.result.status : null,
       result_reason: entry.result && entry.result.reason !== undefined ? entry.result.reason : null,
+      result_data: viewResultData(entry),
     };
   }
 

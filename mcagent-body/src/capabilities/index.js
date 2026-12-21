@@ -10,6 +10,9 @@ const { attack: attackPrimitive } = require('../primitives/combat');
 const { collectDrops } = require('../primitives/collect');
 const { eat: eatPrimitive } = require('../primitives/food');
 const { lookAt } = require('../primitives/look');
+const { craftItem } = require('../primitives/craft');
+const { smeltInFurnace } = require('../primitives/smelt');
+const { normalizeBlockName, FURNACE_BLOCKS } = require('../primitives/container');
 
 let Vec3 = null;
 try {
@@ -27,7 +30,9 @@ const BASE_CAPABILITIES = Object.freeze([
   'inventory', 'sort', 'equip', 'toss', 'eat',
 ]);
 // 新原语默认关闭（fail-closed），需在隔离服逐项冒烟后通过 MCAGENT_CAPABILITIES 显式启用。
-const NEW_CAPABILITIES = Object.freeze(['scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at']);
+// inspect 是只读方块表读取（限授权区域内、有格数上限）；craft 复用 primitives/craft 的窗口点击合成；
+// smelt 用熔炉烧炼（湿海绵→海绵等），复用 mineflayer 的熔炉窗口。
+const NEW_CAPABILITIES = Object.freeze(['scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt']);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
 
@@ -37,6 +42,11 @@ const HOSTILE_MOBS = new Set([
   'ravager', 'vex', 'blaze', 'ghast', 'magma_cube', 'slime', 'phantom', 'silverfish',
   'guardian', 'elder_guardian', 'shulker', 'piglin_brute', 'hoglin', 'zoglin', 'warden',
 ]);
+
+const MAX_INSPECT_CELLS = 65536;
+
+// 受重力影响、放入水中会下沉的方块（放置后目标格可能被水回填，需要向下核对落点）。
+const GRAVITY_BLOCKS = new Set(['gravel', 'sand', 'red_sand', 'anvil', 'chipped_anvil', 'damaged_anvil']);
 
 const FACES = Object.freeze({
   down: { support: [0, -1, 0], face: [0, 1, 0] },
@@ -161,6 +171,27 @@ function distanceToBlock(bot, pos) {
   return Math.sqrt(dx * dx + dy * dy + dz * dz);
 }
 
+// 服务端放置校验用的是“眼睛→被点击的依托方块中心”；眼高 1.62。
+const EYE_HEIGHT = 1.62;
+
+function eyePosition(bot) {
+  const p = selfPosition(bot);
+  return { x: p.x, y: p.y + EYE_HEIGHT, z: p.z };
+}
+
+function eyeDistanceToBlock(bot, pos) {
+  const e = eyePosition(bot);
+  const dx = e.x - (pos.x + 0.5);
+  const dy = e.y - (pos.y + 0.5);
+  const dz = e.z - (pos.z + 0.5);
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+function roundTo(value, digits = 2) {
+  const p = 10 ** digits;
+  return Math.round(value * p) / p;
+}
+
 function distanceBetween(a, b) {
   return Math.sqrt((a.x - b.x) ** 2 + (a.y - b.y) ** 2 + (a.z - b.z) ** 2);
 }
@@ -194,9 +225,10 @@ function pointInBox(pos, box, pad = 0) {
 
 function isReplaceable(block) {
   if (!block) return false;
-  const name = String(block.name || '');
+  const name = normalizeBlockName(block.name);
   if (name === 'air' || name === 'cave_air' || name === 'void_air') return true;
-  return block.boundingBox === 'empty' && name !== 'lava' && name !== 'water';
+  if (name === 'water' || name === 'flowing_water' || name === 'lava' || name === 'flowing_lava') return false;
+  return block.boundingBox === 'empty';
 }
 
 function isSolid(block) {
@@ -215,6 +247,8 @@ function createCapabilityExecutor(options = {}) {
   const session = options.session;
   if (!session) throw new TaskError('invalid_kernel', 'createCapabilityExecutor 需要 session');
   const reach = options.reach === undefined ? 4.5 : options.reach;
+  // 放置按“眼睛→依托方块中心”校验；服务端上限 4.5+1 格容差，留 0.2 余量。
+  const placeReach = options.placeReach === undefined ? 5.3 : options.placeReach;
   const attackIntervalMs = options.attackIntervalMs === undefined ? 600 : options.attackIntervalMs;
   const capOptions = { ...options, session };
 
@@ -224,13 +258,21 @@ function createCapabilityExecutor(options = {}) {
       const range = params.range === undefined ? 1 : params.range;
       if (!Number.isInteger(range) || range < 0) throw invalid('range 必须为非负整数');
       if (params.sneak !== undefined && typeof params.sneak !== 'boolean') throw invalid('sneak 必须为布尔值');
-      if (meta.scope && meta.scope.regions && meta.scope.regions.length > 0
-        && !regionsContain(meta.scope.regions, t)) {
-        throw new TaskError('out_of_scope', '移动目标超出授权区域', { target: t });
+      if (params.avoid_water !== undefined && typeof params.avoid_water !== 'boolean') throw invalid('avoid_water 必须为布尔值');
+      if (meta.scope && meta.scope.regions && meta.scope.regions.length > 0) {
+        // 目标可以给方块中心（如 x+0.5），按所在方块格判断是否在授权区域内。
+        const cell = { x: Math.floor(t.x), y: Math.floor(t.y), z: Math.floor(t.z) };
+        if (!regionsContain(meta.scope.regions, cell)) {
+          throw new TaskError('out_of_scope', '移动目标超出授权区域', { target: t });
+        }
       }
-      const timeoutMs = params.timeout_ms === undefined
+      // 调用方（如 /l2/run）可在 meta.timeout_ms 给出本次动作的总时限；参数显式给定时以参数为准。
+      const requestedTimeout = params.timeout_ms === undefined
+        ? (meta ? meta.timeout_ms : undefined)
+        : params.timeout_ms;
+      const timeoutMs = requestedTimeout === undefined
         ? undefined
-        : readPositive(params, 'timeout_ms', 30000, 600000);
+        : readPositive({ timeout_ms: requestedTimeout }, 'timeout_ms', 30000, 600000);
       return abortable(meta, async () => {
         const res = await session.move({
           x: t.x,
@@ -238,6 +280,7 @@ function createCapabilityExecutor(options = {}) {
           z: t.z,
           range,
           sneak: params.sneak === true,
+          ...(params.avoid_water === true ? { avoid_water: true } : {}),
           ...(timeoutMs === undefined ? {} : { timeout_ms: timeoutMs }),
           ...(params.request_id ? { request_id: String(params.request_id) } : {}),
         });
@@ -534,32 +577,69 @@ function createCapabilityExecutor(options = {}) {
 
     async place(params, meta) {
       const pos = readBlockPos(params, '放置');
-      const against = params.against === undefined ? 'down' : String(params.against).toLowerCase();
-      const dir = FACES[against];
-      if (!dir) throw invalid('against 必须为 down/up/north/south/east/west');
+      let faces;
+      if (params.against === undefined) {
+        faces = ['down'];
+      } else if (Array.isArray(params.against)) {
+        if (params.against.length === 0) throw invalid('against 必须为非空面列表');
+        faces = params.against.map((f) => String(f).toLowerCase());
+      } else {
+        faces = [String(params.against).toLowerCase()];
+      }
+      for (const face of faces) {
+        if (!FACES[face]) throw invalid('against 必须为 down/up/north/south/east/west');
+      }
+      if (params.allow_fluid !== undefined && typeof params.allow_fluid !== 'boolean') {
+        throw invalid('allow_fluid 必须为布尔值');
+      }
+      const allowFluid = params.allow_fluid === true;
       const bot = requireBot(session);
       assertWritable(meta.scope, pos, '放置');
       const existing = blockAt(bot, pos);
       if (!existing) throw new TaskError('block_missing', '目标位置未加载', { target: pos });
-      if (!isReplaceable(existing)) {
+      const existingName = normalizeBlockName(existing.name);
+      const existingFluid = existingName === 'water' || existingName === 'flowing_water';
+      if (!isReplaceable(existing) && !(allowFluid && existingFluid)) {
         throw new TaskError('target_occupied', '目标位置已被占用', { target: pos, block: existing.name });
       }
-      const supportPos = {
-        x: pos.x + dir.support[0],
-        y: pos.y + dir.support[1],
-        z: pos.z + dir.support[2],
-      };
-      const support = blockAt(bot, supportPos);
-      if (!isSolid(support)) {
-        throw new TaskError('invalid_support', '放置依托方块不存在或不实心', { support: supportPos });
+      // 依次检查候选依托面：必须实心；取第一个在眼距内的，都不在则报最接近的那个。
+      const candidates = [];
+      let firstInvalidSupport = null;
+      for (const face of faces) {
+        const dir = FACES[face];
+        const supportPos = {
+          x: pos.x + dir.support[0],
+          y: pos.y + dir.support[1],
+          z: pos.z + dir.support[2],
+        };
+        const support = blockAt(bot, supportPos);
+        if (!isSolid(support)) {
+          if (!firstInvalidSupport) firstInvalidSupport = { face, supportPos };
+          continue;
+        }
+        candidates.push({ face, dir, support, supportPos, dist: eyeDistanceToBlock(bot, supportPos) });
       }
-      if (distanceToBlock(bot, pos) > reach) {
-        throw new TaskError('out_of_range', '放置目标超出触及范围', { target: pos });
+      if (candidates.length === 0) {
+        throw new TaskError('invalid_support', '放置依托方块不存在或不实心', {
+          support: firstInvalidSupport ? firstInvalidSupport.supportPos : null,
+          tried: faces,
+        });
+      }
+      candidates.sort((a, b) => a.dist - b.dist);
+      const chosen = candidates.find((c) => c.dist <= placeReach) || candidates[0];
+      if (chosen.dist > placeReach) {
+        throw new TaskError('out_of_range', '放置依托方块超出触及范围', {
+          target: pos,
+          support: chosen.supportPos,
+          face: chosen.face,
+          distance: roundTo(chosen.dist),
+          reach: placeReach,
+        });
       }
       const held = bot.heldItem && bot.heldItem.name ? String(bot.heldItem.name) : '';
       const item = params.item === undefined ? held : String(params.item).trim();
       if (!item) throw new TaskError('no_held_item', '主手没有可放置物品');
-      if (params.item !== undefined && held !== item) {
+      if (params.item !== undefined && normalizeBlockName(held) !== normalizeBlockName(item)) {
         throw new TaskError('wrong_item', `主手物品 ${held || '(空)'} 不是要放置的 ${item}`, { item, held });
       }
       if (typeof bot.placeBlock !== 'function') throw new TaskError('capability_unavailable', '执行器不支持放置方块');
@@ -574,19 +654,193 @@ function createCapabilityExecutor(options = {}) {
         };
         if (signal) signal.addEventListener('abort', onAbort, { once: true });
         try {
-          await bot.placeBlock(support, vec(dir.face[0], dir.face[1], dir.face[2]));
+          await bot.placeBlock(chosen.support, vec(chosen.dir.face[0], chosen.dir.face[1], chosen.dir.face[2]));
         } finally {
           if (signal) signal.removeEventListener('abort', onAbort);
         }
         throwIfAborted(signal);
         const after = blockAt(bot, pos);
-        if (!after || isReplaceable(after) || String(after.name || '') !== item) {
+        const afterName = after ? normalizeBlockName(after.name) : '';
+        const itemName = normalizeBlockName(item);
+        let placedOk = Boolean(after) && !isReplaceable(after) && afterName === itemName;
+        let landedAt = null;
+        if (!placedOk && GRAVITY_BLOCKS.has(itemName)) {
+          // 重力方块落入水中会沉底：向下找第一格非空气非水的方块核对落点
+          for (let dy = 1; dy <= 32; dy += 1) {
+            const below = blockAt(bot, { x: pos.x, y: pos.y - dy, z: pos.z });
+            if (!below) break;
+            const bn = normalizeBlockName(below.name);
+            if (bn === 'air' || bn === 'cave_air' || bn === 'void_air' || bn === 'water' || bn === 'flowing_water') continue;
+            if (bn === itemName) {
+              placedOk = true;
+              landedAt = { x: pos.x, y: pos.y - dy, z: pos.z };
+            }
+            break;
+          }
+        }
+        // 海绵放入水中会立刻吸水变成湿海绵
+        if (!placedOk && itemName === 'sponge' && afterName === 'wet_sponge') placedOk = true;
+        if (!placedOk) {
           throw new TaskError('verification_failed', '放置后目标方块未变为预期物品', {
             target: pos, expected: item, actual: after ? after.name : null,
           });
         }
-        return { ok: true, placed: { x: pos.x, y: pos.y, z: pos.z, item }, verified: true };
+        return {
+          ok: true,
+          placed: {
+            x: pos.x,
+            y: pos.y,
+            z: pos.z,
+            item: itemName,
+            face: chosen.face,
+            support: chosen.supportPos,
+            distance: roundTo(chosen.dist),
+            ...(landedAt ? { landed_at: landedAt } : {}),
+          },
+          verified: true,
+        };
       });
+    },
+
+    async inspect(params, meta) {
+      const box = readBox(params);
+      const scope = meta.scope || normalizeScope(null);
+      const regions = Array.isArray(scope.regions) ? scope.regions : [];
+      const authorized = regions.some((r) => (
+        box.min.x >= r.min.x && box.min.y >= r.min.y && box.min.z >= r.min.z
+        && box.max.x <= r.max.x && box.max.y <= r.max.y && box.max.z <= r.max.z
+      ));
+      if (!authorized) {
+        throw new TaskError('out_of_scope', '检查区域超出授权区域', { min: box.min, max: box.max });
+      }
+      const total = (box.max.x - box.min.x + 1) * (box.max.y - box.min.y + 1) * (box.max.z - box.min.z + 1);
+      if (total > MAX_INSPECT_CELLS) {
+        throw new TaskError('region_too_large', '检查区域过大，请拆分授权区域', { cells: total, max: MAX_INSPECT_CELLS });
+      }
+      const bot = requireBot(session);
+      if (typeof bot.blockAt !== 'function') {
+        throw new TaskError('capability_unavailable', '执行器不支持方块读取');
+      }
+      return abortable(meta, async () => {
+        const cells = [];
+        const unobserved = [];
+        for (let y = box.min.y; y <= box.max.y; y += 1) {
+          for (let z = box.min.z; z <= box.max.z; z += 1) {
+            for (let x = box.min.x; x <= box.max.x; x += 1) {
+              throwIfAborted(meta.signal);
+              const block = blockAt(bot, { x, y, z });
+              if (!block) {
+                unobserved.push({ x, y, z });
+                continue;
+              }
+              const name = String(block.name || '');
+              if (name === 'air' || name === 'cave_air' || name === 'void_air') continue;
+              const entry = {
+                x,
+                y,
+                z,
+                name,
+                boundingBox: typeof block.boundingBox === 'string' ? block.boundingBox : 'block',
+              };
+              if (block.diggable === false) entry.diggable = false;
+              // 含水方块（水草/海带/水logged 方块）：挖掘会释放水，供 terrain 排水判断。
+              let waterlogged = block.waterlogged === true;
+              if (!waterlogged && typeof block.getProperties === 'function') {
+                try {
+                  const props = block.getProperties();
+                  if (props && String(props.waterlogged) === 'true') waterlogged = true;
+                } catch (_) {
+                  // 取不到属性时按不含水处理
+                }
+              }
+              if (waterlogged) entry.waterlogged = true;
+              cells.push(entry);
+            }
+          }
+        }
+        throwIfAborted(meta.signal);
+        return {
+          ok: true,
+          bounds: box,
+          cells,
+          unobserved,
+          count: cells.length,
+          total,
+          complete: unobserved.length === 0,
+        };
+      });
+    },
+
+    async craft(params, meta) {
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw invalid('craft 需要 item');
+      const count = params.count === undefined ? 1 : params.count;
+      if (!Number.isInteger(count) || count < 1 || count > 64) throw invalid('count 必须为 1–64 的整数');
+      let station = null;
+      if (params.station !== undefined && params.station !== null) {
+        if (typeof params.station !== 'object' || Array.isArray(params.station)) {
+          throw invalid('station 必须为 {x,y,z}');
+        }
+        station = readBlockPos(params.station, '工作台');
+        assertWritable(meta.scope, station, '使用工作台');
+        const bot = requireBot(session);
+        const block = blockAt(bot, station);
+        if (!block || String(block.name || '').replace(/^minecraft:/, '') !== 'crafting_table') {
+          throw new TaskError('station_not_found', '指定位置不是工作台', { station });
+        }
+      }
+      if (params.station_radius !== undefined) {
+        if (!finite(params.station_radius) || params.station_radius < 0 || params.station_radius > 16) {
+          throw invalid('station_radius 必须为 0–16 的数字');
+        }
+      }
+      const bot = requireBot(session);
+      return abortable(meta, async () => {
+        const res = await craftItem(bot, session, {
+          item,
+          count,
+          station,
+          station_radius: params.station_radius,
+          signal: meta.signal,
+        });
+        return { ok: true, ...res };
+      });
+    },
+
+    async smelt(params, meta) {
+      const pos = readBlockPos(params, '熔炉');
+      assertWritable(meta.scope, pos, '使用熔炉');
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw invalid('smelt 需要 item（待烧炼物品）');
+      const count = params.count === undefined ? 1 : params.count;
+      if (!Number.isInteger(count) || count < 1 || count > 64) throw invalid('count 必须为 1–64 的整数');
+      if (params.fuel !== undefined && (typeof params.fuel !== 'string' || !params.fuel.trim())) {
+        throw invalid('fuel 必须为物品 ID');
+      }
+      const timeoutMs = params.timeout_ms === undefined
+        ? Math.min(600000, Math.max(30000, count * 11000 + 10000))
+        : readPositive(params, 'timeout_ms', 30000, 600000);
+      const bot = requireBot(session);
+      const block = blockAt(bot, pos);
+      if (!block) throw new TaskError('block_missing', '熔炉方块不存在或未加载', { target: pos });
+      if (!FURNACE_BLOCKS.has(normalizeBlockName(block.name))) {
+        throw new TaskError('invalid_support', '目标方块不是熔炉类方块', { target: pos, block: block.name });
+      }
+      if (eyeDistanceToBlock(bot, pos) > reach) {
+        throw new TaskError('out_of_range', '熔炉超出触及范围', { target: pos, distance: roundTo(eyeDistanceToBlock(bot, pos)), reach });
+      }
+      return abortable(meta, async () => {
+        const res = await smeltInFurnace(bot, session, {
+          block,
+          position: pos,
+          item,
+          fuel: params.fuel === undefined ? undefined : String(params.fuel).trim(),
+          count,
+          timeoutMs,
+          signal: meta.signal,
+        });
+        return { ok: true, ...res };
+      }, { stopOnAbort: true });
     },
 
     async select_tool(params, meta) {

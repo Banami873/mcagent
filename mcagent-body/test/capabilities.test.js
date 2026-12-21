@@ -260,6 +260,28 @@ test('toss 未授权不得丢弃，授权后核对数量；move 取消会停止�
   assert.ok(session.calls.some((c) => c[0] === 'stop' && c[1] === undefined) || session.calls.filter((c) => c[0] === 'stop').length >= 1);
 });
 
+test('move 时限：params.timeout_ms 优先，其次 meta.timeout_ms，都没有就不下发；上限 600000', async () => {
+  const { exec, session } = makeHarness();
+  const lastMove = () => session.calls.filter((c) => c[0] === 'move').pop()[1];
+
+  await exec.act('move', { x: 1, y: 64, z: 1 }, meta());
+  assert.equal(lastMove().timeout_ms, undefined);
+
+  await exec.act('move', { x: 1, y: 64, z: 1 }, { ...meta(), timeout_ms: 65000 });
+  assert.equal(lastMove().timeout_ms, 65000);
+
+  await exec.act('move', { x: 1, y: 64, z: 1, timeout_ms: 1200 }, { ...meta(), timeout_ms: 65000 });
+  assert.equal(lastMove().timeout_ms, 1200);
+
+  await exec.act('move', { x: 1, y: 64, z: 1 }, { ...meta(), timeout_ms: 900000 });
+  assert.equal(lastMove().timeout_ms, 600000);
+
+  await assert.rejects(
+    () => exec.act('move', { x: 1, y: 64, z: 1 }, { ...meta(), timeout_ms: -1 }),
+    (e) => e.code === 'invalid_params',
+  );
+});
+
 test('scan 只在授权区域内按方块名/正则扫描，拒绝无区域、越界、过大与取消', async () => {
   const { exec, set } = makeHarness();
   set(2, 64, 1, 'oak_log');
@@ -320,4 +342,75 @@ test('interact 校验区域与触及范围；observer 汇总状态与背包', as
   const seen = await obs({});
   assert.equal(seen.status.state, 'connected');
   assert.deepEqual(seen.inventory, { items: [], food: 20 });
+});
+
+test('place 按“眼睛→依托方块中心”校验触及范围，支持多候选面与 allow_fluid 替换水格', async () => {
+  const { exec, bot, set } = makeHarness();
+  const base = meta();
+  bot.heldItem = { name: 'dirt', count: 5 };
+
+  // 眼睛在脚上方 1.62 格；依托 (0,62,0) 中心距眼 3.2 格，可达
+  set(0, 62, 0, 'stone');
+  set(0, 63, 0, 'air');
+  const near = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down' }, base);
+  assert.equal(near.placed.face, 'down');
+  assert.ok(near.placed.distance < 4);
+
+  // 依托 (4,63,4) 中心距眼约 6.7 格：超眼距直接拒绝，不发放置包
+  set(4, 63, 4, 'stone');
+  set(4, 64, 4, 'air');
+  let sent = 0;
+  const origPlace = bot.placeBlock;
+  bot.placeBlock = async (...args) => { sent += 1; return origPlace.apply(bot, args); };
+  await assert.rejects(
+    () => exec.act('place', { x: 4, y: 64, z: 4, against: 'down' }, base),
+    (e) => e.code === 'out_of_range' && e.detail && e.detail.reach === 5.3,
+  );
+  assert.equal(sent, 0, '超距不应下发放置包');
+  bot.placeBlock = origPlace;
+
+  // against 列表：down 无依托时改用侧向实心面（东侧 (1,63,0)）
+  set(0, 62, 0, 'air');
+  set(0, 63, 0, 'air');
+  set(1, 63, 0, 'stone');
+  const side = await exec.act('place', { x: 0, y: 63, z: 0, against: ['down', 'east'] }, base);
+  assert.equal(side.placed.face, 'east');
+  assert.equal(side.placed.item, 'dirt');
+
+  // 目标格是水：默认按占用拒绝；allow_fluid 时可替换
+  set(0, 62, 0, 'stone');
+  set(0, 63, 0, 'water');
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 63, z: 0, against: 'down' }, base),
+    (e) => e.code === 'target_occupied',
+  );
+  const replaced = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down', allow_fluid: true }, base);
+  assert.equal(replaced.ok, true);
+  assert.equal(replaced.placed.item, 'dirt');
+
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 63, z: 0, against: ['bogus'] }, base),
+    (e) => e.code === 'invalid_params',
+  );
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 63, z: 0, against: 'down', allow_fluid: 'yes' }, base),
+    (e) => e.code === 'invalid_params',
+  );
+});
+
+test('move 支持 avoid_water 透传；move 目标可按方块中心给坐标', async () => {
+  const { exec, session } = makeHarness();
+  const lastMove = () => session.calls.filter((c) => c[0] === 'move').pop()[1];
+
+  await exec.act('move', { x: 2.5, y: 64, z: 3.5, range: 0, avoid_water: true }, meta());
+  assert.equal(lastMove().avoid_water, true);
+  assert.equal(lastMove().x, 2.5);
+
+  await exec.act('move', { x: 1, y: 64, z: 1 }, meta());
+  assert.equal(lastMove().avoid_water, undefined);
+
+  await assert.rejects(
+    () => exec.act('move', { x: 1, y: 64, z: 1, avoid_water: 'yes' }, meta()),
+    (e) => e.code === 'invalid_params',
+  );
 });

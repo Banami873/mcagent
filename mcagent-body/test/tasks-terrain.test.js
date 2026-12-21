@@ -1,0 +1,600 @@
+'use strict';
+
+// 高层任务 terrain.flatten 的测试：按层挖高、默认基准面、报价与缺料、浅水手填、深水砂砾+手填、
+// 海绵排水、开放水域围堰、危险方块、参数校验与取消。
+// 假世界对未设置格子返回空气方块对象（不能返回 null，否则 inspect 会判为未观察）；
+// 放置时模拟重力方块下沉、海绵吸水、手持物品消耗；移动时模拟捡起掉落物回到背包。
+
+const test = require('node:test');
+const assert = require('node:assert');
+const { createTaskRuntime } = require('../src/tasks/runtime');
+const { validateFlatten } = require('../src/tasks/builtins/terrain');
+
+const CAPS = [
+  'move', 'inspect', 'dig', 'place', 'select_tool', 'collect', 'equip', 'inventory', 'scan', 'craft', 'toss',
+];
+const GRAVITY = new Set(['gravel', 'sand', 'red_sand']);
+const DROPS = { stone: 'cobblestone', grass_block: 'dirt', wet_sponge: 'wet_sponge' };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function keyOf(x, y, z) {
+  return `${x},${y},${z}`;
+}
+
+function regionOf(id, min, max) {
+  return { id, min, max };
+}
+
+function createWorld() {
+  const blocks = new Map();
+  const calls = [];
+  const stacks = new Map();
+  const botEntities = {};
+  let dropId = 1;
+
+  const world = {
+    blocks,
+    calls,
+    botEntities,
+    gateMove: false,
+    releaseMove: null,
+  };
+
+  function set(x, y, z, name) {
+    blocks.set(keyOf(x, y, z), {
+      name,
+      position: { x, y, z },
+      boundingBox: name === 'air' || name === 'water' ? 'empty' : 'block',
+    });
+  }
+
+  function nameAt(x, y, z) {
+    const found = blocks.get(keyOf(x, y, z));
+    return found ? found.name : 'air';
+  }
+
+  function addItem(name, count, slot) {
+    let s = slot;
+    if (s === undefined) {
+      s = 9;
+      while (stacks.has(s)) s += 1;
+      if (s > 44) throw new Error('fake inventory full');
+    }
+    stacks.set(s, { slot: s, name, count, metadata: null });
+  }
+
+  function inventoryView() {
+    const items = [...stacks.values()]
+      .filter((it) => it.count > 0)
+      .sort((a, b) => a.slot - b.slot)
+      .map((it) => ({ slot: it.slot, name: it.name, count: it.count, metadata: it.metadata ?? null }));
+    return {
+      items,
+      total_count: items.reduce((sum, it) => sum + it.count, 0),
+      held_slot: 0,
+      held_item: bot.heldItem ? { name: bot.heldItem.name, count: bot.heldItem.count } : null,
+      equipment: { head: null, torso: null, legs: null, feet: null, offhand: null },
+      food: 20,
+      health: 20,
+    };
+  }
+
+  function consumeHeld() {
+    if (!bot.heldItem) return;
+    const stack = [...stacks.values()].find((it) => it.name === bot.heldItem.name && it.count > 0);
+    if (stack) stack.count -= 1;
+    bot.heldItem.count -= 1;
+    if (bot.heldItem.count <= 0) bot.heldItem = null;
+  }
+
+  function absorbSponge(x, y, z) {
+    let absorbed = 0;
+    for (let dx = -6; dx <= 6; dx += 1) {
+      for (let dy = -6; dy <= 6; dy += 1) {
+        for (let dz = -6; dz <= 6; dz += 1) {
+          if (nameAt(x + dx, y + dy, z + dz) === 'water') {
+            set(x + dx, y + dy, z + dz, 'air');
+            absorbed += 1;
+          }
+        }
+      }
+    }
+    set(x, y, z, absorbed > 0 ? 'wet_sponge' : 'sponge');
+  }
+
+  const bot = {
+    entity: { position: { x: 1, y: 64, z: 1 } },
+    heldItem: null,
+    oxygenLevel: 300,
+    entities: botEntities,
+    inventory: {
+      items: () => [...stacks.values()].filter((it) => it.count > 0).map((it) => ({ ...it })),
+    },
+    blockAt(pos) {
+      const found = blocks.get(keyOf(pos.x, pos.y, pos.z));
+      if (found) return found;
+      return { name: 'air', position: { x: pos.x, y: pos.y, z: pos.z }, boundingBox: 'empty' };
+    },
+    async dig(block) {
+      const { x, y, z } = block.position;
+      calls.push(['dig', x, y, z, block.name]);
+      set(x, y, z, 'air');
+      const id = dropId;
+      dropId += 1;
+      botEntities[id] = {
+        id,
+        name: 'item',
+        itemName: DROPS[block.name] || block.name,
+        position: { x, y, z },
+      };
+    },
+    async placeBlock(support, face) {
+      const x = support.position.x + face.x;
+      const y = support.position.y + face.y;
+      const z = support.position.z + face.z;
+      const item = bot.heldItem ? bot.heldItem.name : 'unknown';
+      calls.push(['placeBlock', x, y, z, item]);
+      const wasWater = nameAt(x, y, z) === 'water';
+      consumeHeld();
+      if (item === 'sponge') {
+        absorbSponge(x, y, z);
+        return;
+      }
+      if (GRAVITY.has(item)) {
+        let landing = y;
+        while (landing - 1 >= 0 && ['water', 'air'].includes(nameAt(x, landing - 1, z))) landing -= 1;
+        if (landing !== y) {
+          set(x, y, z, wasWater ? 'water' : 'air');
+          set(x, landing, z, item);
+          return;
+        }
+      }
+      set(x, y, z, item);
+    },
+    stopDigging() {},
+    attack() {
+      throw new Error('not used in terrain tests');
+    },
+    pathfinder: {
+      bestHarvestTool() {
+        return null;
+      },
+      stop() {
+        calls.push(['pathfinder_stop']);
+      },
+    },
+  };
+
+  function pickup(opts) {
+    for (const e of Object.values(botEntities)) {
+      if (!e || e.name !== 'item') continue;
+      if (Math.hypot(e.position.x + 0.5 - opts.x, e.position.y + 0.5 - opts.y, e.position.z + 0.5 - opts.z) <= 2.5) {
+        addItem(e.itemName || 'cobblestone', 1);
+        delete botEntities[e.id];
+      }
+    }
+  }
+
+  const session = {
+    bot,
+    state: 'connected',
+    calls,
+    inventory: inventoryView,
+    status() {
+      const p = bot.entity.position;
+      return {
+        state: 'connected',
+        connected: true,
+        dead: false,
+        self: { x: p.x, y: p.y, z: p.z, health: 20, food: 20, oxygen: bot.oxygenLevel },
+      };
+    },
+    async move(opts) {
+      calls.push(['move', { ...opts }]);
+      if (world.gateMove) {
+        world.gateMove = false;
+        await new Promise((resolve) => {
+          world.releaseMove = resolve;
+        });
+        world.releaseMove = null;
+        return { result: 'stopped', request_id: opts.request_id || null };
+      }
+      bot.entity.position = { x: opts.x, y: opts.y, z: opts.z };
+      pickup(opts);
+      return { result: 'arrived', request_id: opts.request_id || null };
+    },
+    async equip(item, destination = 'hand') {
+      calls.push(['equip', item, destination]);
+      const found = [...stacks.values()].find((it) => it.name === item && it.count > 0);
+      if (!found) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
+      bot.heldItem = { name: item, count: found.count };
+      return { equipped: { name: item, destination }, inventory: inventoryView() };
+    },
+    stop() {
+      calls.push(['stop']);
+      if (world.releaseMove) {
+        const release = world.releaseMove;
+        world.releaseMove = null;
+        release();
+      }
+      return { stopped: true };
+    },
+  };
+
+  function transport() {
+    return createTaskRuntime({ session, capabilities: new Set(CAPS), settleMs: 5 });
+  }
+
+  return { world, bot, session, stacks, set, nameAt, addItem, inventoryView, transport };
+}
+
+const SCOPE = { regions: [regionOf('pad', { x: 0, y: 62, z: 0 }, { x: 2, y: 67, z: 2 })] };
+// 水坑测试需要把坑底（y61）也纳入授权区域
+const WATER_SCOPE = { regions: [regionOf('pad', { x: 0, y: 60, z: 0 }, { x: 2, y: 67, z: 2 })] };
+
+// 3x3：y62/63 全部 stone，(2,63,2) 空出成坑，(0,64,0) 高出一块，其余 y>=64 为空气。
+function setupBaseline(w) {
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  w.set(2, 63, 2, 'air');
+  w.set(0, 64, 0, 'stone');
+  w.bot.entity.position = { x: 1, y: 64, z: 1 };
+}
+
+test('terrain.flatten 默认基准面取最低表面：按层从高到低纯挖，不填低', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f1', task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.walking_y, 63);
+  assert.equal(res.data.cut, 9);
+  assert.equal(res.data.filled, 0);
+  assert.equal(res.data.drained, 0);
+  assert.equal(res.data.verified, 9);
+  assert.equal(res.data.verified_result, 'flatten_area_verified');
+  assert.equal(typeof res.data.geometry_hash, 'string');
+  assert.equal(w.nameAt(0, 64, 0), 'air');
+  assert.equal(w.nameAt(1, 63, 1), 'air');
+  // 先挖最高层 (0,64,0)，再挖 y=63 的整层
+  const digs = w.world.calls.filter((c) => c[0] === 'dig');
+  assert.equal(digs.length, 9);
+  assert.deepEqual(digs[0].slice(1, 4), [0, 64, 0]);
+  assert.ok(digs.slice(1).every((c) => c[2] === 63), '其余应全部是 y=63 这一层');
+  assert.equal(w.world.calls.filter((c) => c[0] === 'placeBlock').length, 0);
+});
+
+test('terrain.flatten 显式高度：挖高填低，材料不足时给报价并阻塞', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  w.addItem('dirt', 3);
+  const runtime = w.transport();
+  const ok = await runtime.kernel.submit({
+    run_id: 'f2', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+  });
+  assert.equal(ok.status, 'succeeded');
+  assert.equal(ok.data.walking_y, 64);
+  assert.equal(ok.data.cut, 1);
+  assert.equal(ok.data.filled, 1);
+  assert.equal(w.nameAt(0, 64, 0), 'air');
+  assert.equal(w.nameAt(2, 63, 2), 'dirt');
+  assert.deepEqual(ok.data.stock_delta, { dirt: -1, cobblestone: 1 });
+
+  const poor = createWorld();
+  setupBaseline(poor);
+  const runtime2 = poor.transport();
+  const missing = await runtime2.kernel.submit({
+    run_id: 'f3', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+  });
+  assert.equal(missing.status, 'blocked');
+  assert.equal(missing.reason, 'missing_materials');
+  assert.equal(missing.data.option, null);
+  const dirtNeed = missing.data.options
+    .find((o) => o.id === 'gravel').needs.find((n) => n.item === 'dirt');
+  assert.equal(dirtNeed.need, 1);
+  assert.equal(dirtNeed.have, 0);
+  assert.equal(dirtNeed.shortfall, 1);
+  assert.ok(dirtNeed.accepts.includes('cobblestone'));
+  // 给 LLM 看的备货报价文本随结果一起返回（不用自己拼 options）
+  assert.match(missing.data.quote_text, /gravel\(砂砾\/沙子/);
+  assert.match(missing.data.quote_text, /缺 1/);
+  assert.equal(poor.world.calls.filter((c) => c[0] === 'dig').length, 0);
+});
+
+test('terrain.flatten dry_run 只勘察报价，不动方块', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  w.addItem('cobblestone', 1);
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f4', task: 'terrain.flatten', params: { region: 'pad', height: 64, dry_run: true }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.dry_run, true);
+  assert.equal(res.data.walking_y, 64);
+  assert.equal(res.data.cut_cells, 1);
+  assert.equal(res.data.fill_cells, 1);
+  assert.equal(res.data.recommended, 'gravel');
+  assert.equal(res.data.options.length, 3);
+  assert.deepEqual(res.data.options.map((o) => o.id), ['gravel', 'sponge', 'hand']);
+  assert.match(res.data.quote_text, /\[可开工\]/);
+  assert.equal(w.world.calls.filter((c) => ['dig', 'placeBlock', 'move'].includes(c[0])).length, 0);
+  assert.equal(w.nameAt(0, 64, 0), 'stone');
+});
+
+test('terrain.flatten 显式高度越界或缺少支撑/净空时判 unsafe_geometry', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  const runtime = w.transport();
+  const high = await runtime.kernel.submit({
+    run_id: 'f5', task: 'terrain.flatten', params: { region: 'pad', height: 67 }, scope: SCOPE,
+  });
+  assert.equal(high.status, 'blocked');
+  assert.equal(high.reason, 'unsafe_geometry');
+  const low = await runtime.kernel.submit({
+    run_id: 'f6', task: 'terrain.flatten', params: { region: 'pad', height: 62 }, scope: SCOPE,
+  });
+  assert.equal(low.status, 'blocked');
+  assert.equal(low.reason, 'unsafe_geometry');
+});
+
+test('terrain.flatten 遇到岩浆、不可破坏方块、受保护设施与挖高区悬空沙砾时按错误码阻塞', async () => {
+  const hazards = [
+    ['lava', 'lava_hazard', 'LAVA_HAZARD'],
+    ['bedrock', 'unbreakable_block', 'UNBREAKABLE_BLOCK'],
+    ['chest', 'protected_fixture', 'PROTECTED_FIXTURE'],
+    ['sand', 'falling_blocks_unstable', 'FALLING_BLOCKS_UNSTABLE'],
+  ];
+  for (const [blockName, reason, errorCode] of hazards) {
+    const w = createWorld();
+    setupBaseline(w);
+    w.set(1, 64, 1, blockName);
+    const runtime = w.transport();
+    const res = await runtime.kernel.submit({
+      run_id: `f-hazard-${blockName}`, task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+    });
+    assert.equal(res.status, 'blocked', blockName);
+    assert.equal(res.reason, reason, blockName);
+    assert.equal(res.data.error_code, errorCode, blockName);
+    assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0, `${blockName} 不应动工`);
+  }
+});
+
+test('terrain.flatten 浅水（depth 2）按手填流程填实，水不再作为危险阻塞', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  // 中间一列挖成 2 格深的水坑
+  w.set(1, 63, 1, 'water');
+  w.set(1, 62, 1, 'water');
+  w.addItem('dirt', 4);
+  w.bot.entity.position = { x: 1, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-water-shallow', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: WATER_SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.walking_y, 64);
+  assert.equal(res.data.drained, 2);
+  assert.equal(res.data.placed.hand, 2);
+  assert.equal(res.data.placed.gravel, 0);
+  assert.equal(w.nameAt(1, 62, 1), 'dirt');
+  assert.equal(w.nameAt(1, 63, 1), 'dirt');
+  assert.deepEqual(res.data.stock_delta, { dirt: -2 });
+});
+
+test('terrain.flatten 深水（depth 6）：砂砾填底 + 普通方块手填，逐格消耗正确', async () => {
+  const w = createWorld();
+  const scope = { regions: [regionOf('deep', { x: 0, y: 54, z: 0 }, { x: 2, y: 67, z: 2 })] };
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 54, z, 'stone');
+      for (let y = 55; y <= 60; y += 1) w.set(x, y, z, 'stone');
+    }
+  }
+  for (let y = 55; y <= 60; y += 1) w.set(1, y, 1, 'water');
+  w.addItem('gravel', 2);
+  w.addItem('dirt', 4);
+  w.bot.entity.position = { x: 0, y: 61, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-water-deep', task: 'terrain.flatten', params: { region: 'deep', height: 61 }, scope,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.placed.gravel, 2);
+  assert.equal(res.data.placed.hand, 4);
+  assert.equal(res.data.drained, 6);
+  assert.equal(w.nameAt(1, 55, 1), 'gravel');
+  assert.equal(w.nameAt(1, 56, 1), 'gravel');
+  for (let y = 57; y <= 60; y += 1) assert.equal(w.nameAt(1, y, 1), 'dirt', `y=${y} 应手填`);
+  assert.deepEqual(res.data.stock_delta, { gravel: -2, dirt: -4 });
+});
+
+test('terrain.flatten 海绵方案：封闭水域放海绵吸水、挖回湿海绵、填回空气', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  w.set(1, 63, 1, 'water');
+  w.set(1, 62, 1, 'water');
+  w.addItem('sponge', 1);
+  w.addItem('dirt', 2);
+  w.bot.entity.position = { x: 0, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-sponge', task: 'terrain.flatten', params: { region: 'pad', height: 64, option: 'sponge' }, scope: WATER_SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.option, 'sponge');
+  assert.equal(res.data.placed.sponge, 1);
+  assert.equal(res.data.wet_sponge, 1);
+  assert.equal(res.data.drained, 2);
+  assert.equal(res.data.filled, 2);
+  assert.equal(w.nameAt(1, 63, 1), 'dirt');
+  assert.equal(w.nameAt(1, 62, 1), 'dirt');
+  assert.deepEqual(res.data.stock_delta, { sponge: -1, dirt: -2, wet_sponge: 1 });
+});
+
+test('terrain.flatten 海绵方案遇开放水域：先把贴边水列围堰填实，再吸内部水', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  // 边界列 (0,1) 与内部列 (1,1) 都是 2 格深的水
+  for (const [x, z] of [[0, 1], [1, 1]]) {
+    w.set(x, 63, z, 'water');
+    w.set(x, 62, z, 'water');
+  }
+  w.addItem('sponge', 1);
+  w.addItem('dirt', 4);
+  w.bot.entity.position = { x: 2, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-sponge-open', task: 'terrain.flatten', params: { region: 'pad', height: 64, option: 'sponge' }, scope: WATER_SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.option, 'sponge');
+  assert.equal(res.data.placed.sponge, 1);
+  assert.equal(res.data.wet_sponge, 1);
+  // 边界列由普通方块围堰填实，内部列由海绵吸干后再填回
+  assert.equal(w.nameAt(0, 63, 1), 'dirt');
+  assert.equal(w.nameAt(0, 62, 1), 'dirt');
+  assert.equal(w.nameAt(1, 63, 1), 'dirt');
+  assert.equal(w.nameAt(1, 62, 1), 'dirt');
+  assert.deepEqual(res.data.stock_delta, { sponge: -1, dirt: -4, wet_sponge: 1 });
+});
+
+test('terrain.flatten 方案不适用或缺料时阻塞并给出报价', async () => {
+  const w = createWorld();
+  const scope = { regions: [regionOf('deep', { x: 0, y: 54, z: 0 }, { x: 2, y: 67, z: 2 })] };
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 54, z, 'stone');
+      for (let y = 55; y <= 60; y += 1) w.set(x, y, z, 'stone');
+    }
+  }
+  for (let y = 55; y <= 60; y += 1) w.set(1, y, 1, 'water');
+  w.addItem('dirt', 8);
+  w.bot.entity.position = { x: 0, y: 61, z: 1 };
+  const runtime = w.transport();
+  const hand = await runtime.kernel.submit({
+    run_id: 'f-hand-deep', task: 'terrain.flatten', params: { region: 'deep', height: 61, option: 'hand' }, scope,
+  });
+  assert.equal(hand.status, 'blocked');
+  assert.equal(hand.reason, 'option_not_applicable');
+  assert.ok(String(hand.data.note).includes('6'));
+
+  const gravel = await runtime.kernel.submit({
+    run_id: 'f-gravel-short', task: 'terrain.flatten', params: { region: 'deep', height: 61, option: 'gravel' }, scope,
+  });
+  assert.equal(gravel.status, 'blocked');
+  assert.equal(gravel.reason, 'missing_materials');
+  const gravelNeed = gravel.data.options.find((o) => o.id === 'gravel').needs.find((n) => n.item === 'gravel');
+  assert.equal(gravelNeed.need, 2);
+  assert.equal(gravelNeed.have, 0);
+  assert.equal(w.world.calls.filter((c) => c[0] === 'placeBlock').length, 0);
+});
+
+test('terrain.flatten 参数校验拒绝流体、非法选项与类型错误', () => {
+  assert.throws(() => validateFlatten({ fill: 'water' }), (err) => err.code === 'invalid_params');
+  assert.throws(() => validateFlatten({ fill: 'flowing_lava' }), (err) => err.code === 'invalid_params');
+  assert.throws(() => validateFlatten({ fill: 'bad name!' }), (err) => err.code === 'invalid_params');
+  assert.throws(() => validateFlatten({ option: 'magic' }), (err) => err.code === 'invalid_params');
+  assert.throws(() => validateFlatten({ height: 64.5 }), (err) => err.code === 'invalid_params');
+  assert.throws(() => validateFlatten({ dry_run: 'yes' }), (err) => err.code === 'invalid_params');
+  assert.doesNotThrow(() => validateFlatten({ fill: 'cobblestone', option: 'gravel', dry_run: true }));
+  assert.doesNotThrow(() => validateFlatten({}));
+});
+
+test('terrain.flatten 拒绝未登记区域与超宽区域', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  const runtime = w.transport();
+  const ghost = await runtime.kernel.submit({
+    run_id: 'f7', task: 'terrain.flatten', params: { region: 'ghost' }, scope: SCOPE,
+  });
+  assert.equal(ghost.status, 'blocked');
+  assert.equal(ghost.reason, 'region_not_authorized');
+
+  const wide = regionOf('wide', { x: 0, y: 62, z: 0 }, { x: 32, y: 67, z: 2 });
+  const tooLarge = await runtime.kernel.submit({
+    run_id: 'f8', task: 'terrain.flatten', params: { region: 'wide' }, scope: { regions: [wide] },
+  });
+  assert.equal(tooLarge.status, 'blocked');
+  assert.equal(tooLarge.reason, 'region_too_large');
+  assert.equal(tooLarge.data.width, 33);
+  assert.equal(tooLarge.data.max, 32);
+});
+
+test('terrain.flatten 拒绝逐块坐标参数', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  const runtime = w.transport();
+  await assert.rejects(
+    () => runtime.kernel.submit({
+      run_id: 'f9', task: 'terrain.flatten', params: { region: 'pad', cells: [[0, 64, 0]] }, scope: SCOPE,
+    }),
+    (err) => err.code === 'raw_coordinates_rejected',
+  );
+});
+
+test('terrain.flatten 缺氧时按 drowning_risk 收口', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  w.bot.oxygenLevel = 40;
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-oxygen', task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'blocked');
+  assert.equal(res.reason, 'drowning_risk');
+  assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0);
+});
+
+test('terrain.flatten 取消：停在接近移动上，取消后不再挖掘', async () => {
+  const w = createWorld();
+  const scope = { regions: [regionOf('yard', { x: 0, y: 62, z: 0 }, { x: 8, y: 67, z: 8 })] };
+  for (let x = 0; x <= 8; x += 1) {
+    for (let z = 0; z <= 8; z += 1) {
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  w.set(8, 64, 8, 'stone');
+  w.bot.entity.position = { x: 0, y: 64, z: 0 };
+  const runtime = w.transport();
+  w.world.gateMove = true;
+
+  const running = runtime.kernel.submit({
+    run_id: 'f10', task: 'terrain.flatten', params: { region: 'yard' }, scope,
+  });
+  for (let i = 0; i < 400 && !w.world.releaseMove; i += 1) await wait(5);
+  assert.ok(w.world.releaseMove, '应停在第一次接近移动');
+  const cancelled = await runtime.kernel.cancel('f10', '玩家取消');
+  assert.equal(cancelled.cancelled, true);
+  w.session.stop();
+  const res = await running;
+  assert.equal(res.status, 'cancelled');
+  await wait(30);
+  assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0);
+  assert.equal(w.nameAt(8, 64, 8), 'stone');
+});
