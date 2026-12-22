@@ -1065,3 +1065,16 @@
 - **提交**：根仓库与插件仓库分别本地提交（插件 post-commit 会同步文件到 AstrBot 插件目录，不重载）；未 push。
 - **未验证 / 待办**：真实 QQ 对话里 LLM 使用 `option`/`dry_run` 的效果未实机；`smelt` 仍未启用；插件同步后需服主重载 AstrBot 才在对话里生效。
 - **回退**：`git revert` 对应提交；插件侧还原 `mcagent/skills.py`、`main.py`、`mcagent/context.py`、`tests/test_skills.py`，侧车还原 `src/tasks/builtins/terrain.js`、`src/tasks/kernel.js` 及两处测试。
+
+## 隔离测试服整平测试场搭建（2026-12-22 21:40）
+
+- **背景**：服主进游戏要求“在 127.0.0.1:25575 开测试服，并搭建一个完备的测试环境，有高低不同的水等”。隔离测试服已在运行（25575，控制台 25576，真实玩家 Banami873 在线，世界为旧存档）；本轮只搭建场地并核对，未启动 sidecar、未改插件运行配置、未重启任何服务。
+- **平台**：经 25576 控制台 `forceload add -292 -396 -228 -358`、分批 `fill ... air`（y 90..150）、`fill ... stone`（y 60..89）、顶层 `fill ... dirt`（y=89）。平台 x -292..-228、z -396..-358，表面/脚底 y=90；自然地形在其下，不覆盖玩家所在格（玩家在 z=-355）。
+- **场景**（9×9 region，外圈为干燥 dirt 平台；每个场景北侧 z0+9 有 `oak_sign[rotation=8]` 告示牌写场景名/建议 height/期望；以下数字已用 sidecar 真实 `surveyArea`/`waterStats`/`quoteOptions` 对实机方块核对）：
+  - 北排 z -368..-360（W=90）：S1 纯挖（x -288..-280，无 height，cut 17，无需备料）｜S2 挖高填低（-276..-268，height=90，cut 10 / fill 10，需 dirt 10）｜S3 浅水 depth 2（-264..-256，水 18，需 dirt 18）｜S4 深水 depth 4（-252..-244，水 36，hand 适用边界，需 dirt 36）｜S5 深水 depth 6（-240..-232，水 54，hand 不适用；gravel 需 18 砂砾+36 dirt，sponge 需 2+54）。
+  - 中排 z -380..-372：S6 封闭水域（-288..-280，水 27 depth 3，sponge 需 1+27 dirt）｜S7 开放水域围堰（-276..-268，水 30 depth 2，水贴 z 边界 boundary=true，区域外 z=-371 有 3×2 延伸水槽；sponge 需 1+30 dirt）｜S8 沼泽综合（-264..-256，水 36 depth 3 + 凸起 cut 8 + 干坑 fill 6，需 42 dirt）｜S9 地下含水洞穴（-252..-244，表面 3×3 高 2 格 stone cut 18，其下 3×3 两层水 18，需先挖上层再排水，dirt 18）｜S10 高低水位（-240..-232，height=91，高台 1 格+高台水池 3×2 与低处水池 3×3 共水 30，fill 53，需 83 dirt）。
+  - 南排 z -392..-384：N1 熔岩 → LAVA_HAZARD｜N2 基岩 → UNBREAKABLE_BLOCK｜N3 箱子 → PROTECTED_FIXTURE｜N4 沙子凸起 → FALLING_BLOCKS_UNSTABLE｜N5 含水台阶（水 19 + cut 1 + `oak_stairs[waterlogged=true]` 1 格，需 19 dirt）。
+- **区域参数建议**：每个场景 `scope.regions` 用 `min (x0, W-8, z0)`、`max (x0+8, W+4, z0+8)`（W=90 或 S10 的 91），满足任务 `W-1 ≥ minY`、`W+2 ≤ maxY`。
+- **踩坑**：重做场景时只清 y 87..93 再填顶层会把平台体挖成空洞导致水漏满底层（y=87 81 格水），必须连填 y 87..89 三层；`setblock oak_sign{NBT}` 不能覆盖已存在告示牌（报 `Could not set the block`），要先 `setblock ... air`；高台水池贴边会溢流，四周需留 1 格挡边。
+- **未验证 / 待办**：实机 `terrain.flatten` 未跑；sidecar（8765）未启动；插件运行配置 `player_client.regions` 未登记这些场景（现有 `a` 为 x -100..500 不覆盖 -255 一带），改配置/重载 AstrBot 需服主批准。
+- **回退**：`fill -292 60 -396 -228 150 -358 air` 清掉平台，`forceload remove -292 -396 -228 -358`。
