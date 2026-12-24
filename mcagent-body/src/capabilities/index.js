@@ -754,6 +754,18 @@ function createCapabilityExecutor(options = {}) {
                 }
               }
               if (waterlogged) entry.waterlogged = true;
+              // 水源识别（level=0 且非下落水）：挖开含水方块放出的地表水要堵源而不是逐格填。
+              const bareName = name.replace(/^minecraft:/, '');
+              if ((bareName === 'water' || bareName === 'flowing_water') && typeof block.getProperties === 'function') {
+                try {
+                  const props = block.getProperties();
+                  if (props && props.level !== undefined) {
+                    entry.water_source = String(props.level) === '0' && String(props.falling) !== 'true';
+                  }
+                } catch (_) {
+                  // 取不到属性时不标水源
+                }
+              }
               cells.push(entry);
             }
           }

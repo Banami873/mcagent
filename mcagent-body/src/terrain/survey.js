@@ -20,6 +20,23 @@ function isLavaBlock(block) {
   return Boolean(block) && LAVA_NAMES.has(bare(block.name));
 }
 
+// 水源格：inspect 标的 water_source，或原始方块属性 level=0 且非下落水。
+function isWaterSource(block) {
+  if (!isWaterBlock(block)) return false;
+  if (block.water_source === true) return true;
+  if (typeof block.getProperties === 'function') {
+    try {
+      const props = block.getProperties();
+      if (props && props.level !== undefined) {
+        return String(props.level) === '0' && String(props.falling) !== 'true';
+      }
+    } catch (_) {
+      return false;
+    }
+  }
+  return false;
+}
+
 function fail(errorCode, message, detail) {
   return { ok: false, errorCode, message, ...(detail ? { detail } : {}) };
 }
@@ -58,7 +75,7 @@ function surveyArea(view, bounds, walkingY) {
           if (!isWaterBlock(block)) {
             return fail('UNBREAKABLE_BLOCK', `unknown fluid at (${x}, ${y}, ${z})`, { at: { x, y, z } });
           }
-          waterCells.push({ x, y, z });
+          waterCells.push({ x, y, z, ...(isWaterSource(block) ? { source: true } : {}) });
           if (!run) run = { x, z, top: y, bottom: y, depth: 0, belowW: 0, aboveW: 0 };
           run.bottom = y;
           run.depth += 1;
@@ -159,11 +176,13 @@ function waterStats(survey, bounds) {
   let boundaryWater = false;
   const columns = new Set();
   for (const run of survey.waterRuns) {
-    deep += Math.max(0, run.depth - 4);
-    handWater += Math.min(run.depth, 4);
+    // 手填/砂砾只针对基准面以下的水；基准面以上的水（挖开含水方块放出的地表水）堵源处理，不计材料。
+    const below = run.belowW || 0;
+    deep += Math.max(0, below - 4);
+    handWater += Math.min(below, 4);
     waterBelowW += run.belowW;
     waterAboveW += run.aboveW;
-    if (run.depth > maxDepth) maxDepth = run.depth;
+    if (below > maxDepth) maxDepth = below;
     columns.add(`${run.x},${run.z}`);
   }
   for (const cell of survey.waterCells) {
@@ -191,6 +210,7 @@ module.exports = {
   bare,
   isWaterBlock,
   isLavaBlock,
+  isWaterSource,
   columnSurface,
   surveyArea,
   orderCutByLayer,

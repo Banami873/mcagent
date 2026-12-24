@@ -40,12 +40,16 @@ function createWorld() {
     releaseMove: null,
   };
 
-  function set(x, y, z, name) {
-    blocks.set(keyOf(x, y, z), {
+  function set(x, y, z, name, extra) {
+    const block = {
       name,
       position: { x, y, z },
       boundingBox: name === 'air' || name === 'water' ? 'empty' : 'block',
-    });
+      ...(extra || {}),
+    };
+    // 水源格按真实方块属性暴露 level=0，走 inspect 的水源识别。
+    if (extra && extra.water_source === true) block.getProperties = () => ({ level: '0', falling: 'false' });
+    blocks.set(keyOf(x, y, z), block);
   }
 
   function nameAt(x, y, z) {
@@ -118,7 +122,9 @@ function createWorld() {
     async dig(block) {
       const { x, y, z } = block.position;
       calls.push(['dig', x, y, z, block.name]);
-      set(x, y, z, 'air');
+      // 挖开含水方块会在原位放出水源。
+      if (block.waterlogged === true) set(x, y, z, 'water', { water_source: true });
+      else set(x, y, z, 'air');
       const id = dropId;
       dropId += 1;
       botEntities[id] = {
@@ -394,6 +400,33 @@ test('terrain.flatten 浅水（depth 2）按手填流程填实，水不再作为
   assert.deepEqual(res.data.stock_delta, { dirt: -2 });
 });
 
+test('terrain.flatten 挖开含水方块放出的地表水：堵住水源、挖回堵块，再填基准面以下的水', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  w.set(1, 63, 1, 'water', { water_source: true }); // 基准面以下 1 格水
+  w.set(0, 64, 0, 'oak_fence', { waterlogged: true }); // 行走面上方的含水方块
+  w.addItem('dirt', 3);
+  w.bot.entity.position = { x: 1, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-waterlogged', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.cut, 1, '堵水临时方块挖回不计入 cut');
+  assert.equal(res.data.drained, 2, '1 格堵源 + 1 格坑底水');
+  assert.equal(res.data.placed.hand, 2);
+  assert.equal(w.nameAt(0, 64, 0), 'air');
+  assert.equal(w.nameAt(1, 63, 1), 'dirt');
+  // 堵水用的 1 块泥土挖回并捡起，净消耗只有填坑的 1 块
+  assert.deepEqual(res.data.stock_delta, { dirt: -1, oak_fence: 1 });
+});
+
 test('terrain.flatten 深水（depth 6）：砂砾填底 + 普通方块手填，逐格消耗正确', async () => {
   const w = createWorld();
   const scope = { regions: [regionOf('deep', { x: 0, y: 54, z: 0 }, { x: 2, y: 67, z: 2 })] };
@@ -597,4 +630,83 @@ test('terrain.flatten 取消：停在接近移动上，取消后不再挖掘', a
   await wait(30);
   assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0);
   assert.equal(w.nameAt(8, 64, 8), 'stone');
+});
+
+test('terrain.flatten 站在待挖方块上时先让开再挖，不挖自己脚底', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  // 角色正站在高出的一块 (0,64,0) 上；若不先让开就会挖掉脚下方块掉下去。
+  w.bot.entity.position = { x: 0.5, y: 65, z: 0.5 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-stand', task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.cut, 9);
+  const calls = w.world.calls;
+  const firstDig = calls.findIndex((c) => c[0] === 'dig');
+  assert.ok(firstDig > 0, '应先移动再挖');
+  assert.equal(calls[firstDig][1], 0);
+  assert.equal(calls[firstDig][2], 64);
+  const moved = calls.slice(0, firstDig).find((c) => c[0] === 'move');
+  assert.ok(moved, '挖之前应有让位移动');
+  assert.equal(moved[1].y, 64, '应移到同层的干燥站位而不是站在方块顶上');
+});
+
+test('findReachPose：邻接列没有站位时在 2 格内找到可达的干燥站位', () => {
+  const { findReachPose } = require('../src/tasks/builtins/terrain');
+  const solid = new Set(['1,63,1', '0,63,0', '2,63,0', '0,63,2', '2,63,2']);
+  const grid = {
+    blockAt(p) {
+      return solid.has(`${p.x},${p.y},${p.z}`)
+        ? { name: 'stone', boundingBox: 'block' }
+        : { name: 'air', boundingBox: 'empty' };
+    },
+  };
+  const bounds = { minX: 0, maxX: 2, minY: 60, maxY: 67, minZ: 0, maxZ: 2 };
+  const pose = findReachPose(grid, bounds, { x: 1, y: 64, z: 1 }, { x: 1.5, y: 65, z: 1.5 });
+  assert.ok(pose);
+  assert.equal(pose.y, 64);
+  assert.equal(pose.x, 0);
+  assert.equal(pose.z, 0);
+  // 目标格自身（站在上面）绝不能作为站位：只有中心一格实心时找不到任何站位
+  const onlyCenter = {
+    blockAt(p) {
+      return p.x === 1 && p.y === 63 && p.z === 1
+        ? { name: 'stone', boundingBox: 'block' }
+        : { name: 'air', boundingBox: 'empty' };
+    },
+  };
+  assert.equal(findReachPose(onlyCenter, bounds, { x: 1, y: 64, z: 1 }, { x: 1.5, y: 65, z: 1.5 }), null);
+});
+
+test('findDigPose：两格高的方块堆优先站在地面往上挖，不爬到方块堆顶上', () => {
+  const { findDigPose } = require('../src/tasks/builtins/terrain');
+  const at = new Map();
+  for (let x = 0; x <= 8; x += 1) {
+    for (let z = 0; z <= 8; z += 1) {
+      const pool = x >= 3 && x <= 5 && z >= 3 && z <= 5;
+      if (pool) {
+        at.set(`${x},88,${z}`, { name: 'water', boundingBox: 'empty' });
+        at.set(`${x},89,${z}`, { name: 'water', boundingBox: 'empty' });
+        at.set(`${x},90,${z}`, { name: 'stone', boundingBox: 'block' });
+        at.set(`${x},91,${z}`, { name: 'stone', boundingBox: 'block' });
+      } else {
+        at.set(`${x},89,${z}`, { name: 'dirt', boundingBox: 'block' });
+      }
+    }
+  }
+  const grid = {
+    blockAt(p) {
+      return at.get(`${p.x},${p.y},${p.z}`) || { name: 'air', boundingBox: 'empty' };
+    },
+  };
+  const bounds = { minX: 0, maxX: 8, minY: 84, maxY: 94, minZ: 0, maxZ: 8 };
+  const top = findDigPose(grid, bounds, { x: 4, y: 91, z: 4 }, { x: 1.5, y: 90, z: 1.5 });
+  assert.ok(top);
+  assert.equal(top.y, 90, '应站在地面层（脚底 y=90）而不是方块堆顶（y=92）');
+  assert.ok(!(top.x === 4 && top.z === 4));
+  const mid = findDigPose(grid, bounds, { x: 4, y: 90, z: 4 }, { x: 1.5, y: 90, z: 1.5 });
+  assert.ok(mid);
+  assert.equal(mid.y, 90);
 });

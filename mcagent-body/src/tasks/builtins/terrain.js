@@ -101,6 +101,7 @@ function createGrid(bounds) {
         };
         if (cell.diggable === false) view.diggable = false;
         if (cell.waterlogged === true) view.waterlogged = true;
+        if (cell.water_source === true) view.water_source = true;
         cells.set(blockKey(cell), view);
         unobserved.delete(blockKey(cell));
       }
@@ -142,20 +143,58 @@ function eyeOf(pos) {
   return pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : null;
 }
 
-// 挖格站位：相邻列同层（脚底与目标同高，站在 y-1 的实心地上）优先，其次站到相邻列的目标层上方。
-function findDigPose(grid, bounds, target, selfPos) {
+// 挖格站位：在目标周围 2 格内找能触及目标的干燥站位（脚底实心、脚/头可通行）。
+// 优先级：与目标同层 > 低于目标（站在地面往上挖，不为了挖高处去爬方块堆）> 高于目标；
+// 同档取离角色最近的。站在目标格本身上绝不能作为站位。
+function findDigPose(grid, bounds, target, selfPos, radius = 2) {
   const candidates = [];
-  for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-    const px = target.x + dx;
-    const pz = target.z + dz;
-    if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
-    for (const feetY of [target.y, target.y + 1]) {
-      const floor = cellInfo(grid, px, feetY - 1, pz);
-      const feet = cellInfo(grid, px, feetY, pz);
-      const head = cellInfo(grid, px, feetY + 1, pz);
-      if (floor !== 'solid' || feet !== 'passable' || head !== 'passable') continue;
-      const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
-      candidates.push({ x: px, y: feetY, z: pz, sameLevel: feetY === target.y, dist });
+  for (let dx = -radius; dx <= radius; dx += 1) {
+    for (let dz = -radius; dz <= radius; dz += 1) {
+      if (dx === 0 && dz === 0) continue;
+      const px = target.x + dx;
+      const pz = target.z + dz;
+      if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
+      for (const feetY of [target.y, target.y - 1, target.y - 2, target.y + 1]) {
+        const floor = cellInfo(grid, px, feetY - 1, pz);
+        const feet = cellInfo(grid, px, feetY, pz);
+        const head = cellInfo(grid, px, feetY + 1, pz);
+        if (floor !== 'solid' || feet !== 'passable' || head !== 'passable') continue;
+        if (px === target.x && pz === target.z && feetY - 1 === target.y) continue; // 不能站在目标格上
+        const reach = Math.hypot(px - target.x, feetY - (target.y + 0.5), pz - target.z);
+        if (reach > DIG_REACH - 0.3) continue;
+        const tier = feetY === target.y ? 0 : (feetY < target.y ? 1 : 2);
+        const levelPenalty = Math.abs(feetY - target.y);
+        const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
+        candidates.push({ x: px, y: feetY, z: pz, tier, levelPenalty, dist });
+      }
+    }
+  }
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => (a.tier - b.tier) || (a.levelPenalty - b.levelPenalty) || (a.dist - b.dist));
+  const best = candidates[0];
+  return { x: best.x, y: best.y, z: best.z };
+}
+
+// 站位兜底：邻接列找不到站位时（例如站在待挖方块上、四周是水），在目标周围 2 格内找脚底可达的干燥站位。
+function findReachPose(grid, bounds, target, selfPos, radius = 2) {
+  const candidates = [];
+  for (let dx = -radius; dx <= radius; dx += 1) {
+    for (let dz = -radius; dz <= radius; dz += 1) {
+      if (dx === 0 && dz === 0) continue;
+      const px = target.x + dx;
+      const pz = target.z + dz;
+      if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
+      for (const feetY of [target.y, target.y + 1]) {
+        if (px === target.x && pz === target.z && feetY - 1 === target.y) continue; // 不能站在目标格上
+        const floor = cellInfo(grid, px, feetY - 1, pz);
+        const feet = cellInfo(grid, px, feetY, pz);
+        const head = cellInfo(grid, px, feetY + 1, pz);
+        if (floor !== 'solid' || feet !== 'passable' || head !== 'passable') continue;
+        const reach = Math.hypot(px - target.x, feetY - (target.y + 0.5), pz - target.z);
+        if (reach > DIG_REACH - 0.3) continue;
+        const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
+        candidates.push({ x: px, y: feetY, z: pz, sameLevel: feetY === target.y, dist });
+      }
     }
   }
   if (candidates.length === 0) return null;
@@ -320,6 +359,8 @@ function registerTerrainFlatten(registry) {
       if (!Number.isInteger(state.filled)) state.filled = 0;
       if (!Number.isInteger(state.drained)) state.drained = 0;
       if (!Number.isInteger(state.wet_sponge)) state.wet_sponge = 0;
+      if (!Array.isArray(state.plugs)) state.plugs = [];
+      if (!Number.isInteger(state.flowWaits)) state.flowWaits = 0;
       if (!Number.isInteger(state.actionsSinceRefresh)) state.actionsSinceRefresh = 0;
       if (!state.ready) state.stale = true;
 
@@ -389,7 +430,8 @@ function registerTerrainFlatten(registry) {
         try {
           await ctx.act('collect', { x: cx, y: cy, z: cz, radius: 5, count: 24, timeout_ms: 4000 });
         } catch (err) {
-          if (err && isAbortCode(err.code)) throw err;
+          // 普通掉落物捡不到不阻塞任务；只有取消/抢占才向上抛（timeout 也算捡不到）。
+          if (err && (err.code === 'cancelled' || err.code === 'preempted')) throw err;
           state.collect_errors = (state.collect_errors || 0) + 1;
         }
       };
@@ -429,8 +471,14 @@ function registerTerrainFlatten(registry) {
           return { done: true, skipped: true };
         }
         const selfPos = observedPosition(obs);
-        if (!selfPos || footDistance(selfPos, pos) > DIG_REACH) {
-          const pose = findDigPose(grid, bounds, pos, selfPos);
+        // 正站在待挖方块上（它是脚底支撑）时绝不能原地挖，否则会掉进下面的水洞/坑里；先让开。
+        const standingOn = Boolean(selfPos)
+          && Math.floor(selfPos.x) === pos.x
+          && Math.floor(selfPos.z) === pos.z
+          && Math.floor(selfPos.y) - 1 === pos.y;
+        if (!selfPos || standingOn || footDistance(selfPos, pos) > DIG_REACH) {
+          const pose = findDigPose(grid, bounds, pos, selfPos)
+            || (selfPos ? findReachPose(grid, bounds, pos, selfPos) : null);
           if (!pose) {
             return { blocked: withData({ status: 'blocked', reason: 'no_work_pose', data: { at: pos } }) };
           }
@@ -529,7 +577,13 @@ function registerTerrainFlatten(registry) {
             return { blocked: withData({ status: 'blocked', reason: 'missing_materials', data: { option: state.option, item } }) };
           }
           if (['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable', 'verification_failed'].includes(code)) {
-            return { blocked: withData({ status: 'blocked', reason: code, data: { at: cell } }) };
+            return {
+              blocked: withData({
+                status: 'blocked',
+                reason: code,
+                data: { at: cell, ...(err && err.detail ? { detail: err.detail } : {}) },
+              }),
+            };
           }
           throw err;
         }
@@ -537,18 +591,112 @@ function registerTerrainFlatten(registry) {
 
       // 用普通方块/重力方块把水填实（围堰与填水同一流程）。
       // 重力方块：放在水柱最上层，落到底部；普通方块：浅水从底往上，深水/围堰从上往下（靠侧壁或上方方块）。
+      // 基准面以上的水（挖开含水方块放出的地表水）不逐格填，只堵住水源格，流水会自行退去。
       const drainBlocks = async (survey, stats, obs, guard) => {
+        const W = state.walkingY;
         const selfPos = observedPosition(obs);
         const eye = eyeOf(selfPos);
-        const runs = survey.waterRuns.slice().sort((a, b) => (b.depth - a.depth) || (a.x - b.x) || (a.z - b.z));
+        const aboveCells = survey.waterCells.filter((c) => c.y >= W);
+        if (aboveCells.length > 0) {
+          const sources = aboveCells.filter((c) => c.source);
+          if (sources.length > 0) {
+            let unreachable = null;
+            for (const source of sources) {
+              const target = { x: source.x, y: source.y, z: source.z };
+              if (occupies(selfPos, target)) {
+                // 自己正站在水源格里（例如捡掉落物走进来）：先挪到旁边干燥站位，下一轮再堵。
+                const pose = findPlacePose(grid, bounds, target, selfPos, W);
+                const standingHere = Boolean(selfPos) && pose
+                  && Math.floor(selfPos.x) === pose.x
+                  && Math.floor(selfPos.z) === pose.z
+                  && Math.floor(selfPos.y) === pose.y;
+                if (pose && !standingHere) {
+                  const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
+                    range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+                  });
+                  if (moved) return moved;
+                  return undefined;
+                }
+                continue;
+              }
+              const faces = solidNeighborFaces(grid, target);
+              if (faces.length === 0) continue;
+              const item = pickItem(obs.inventory, state.ordinaryAccepts, state.fixedFill);
+              if (!item || inventoryCount(obs.inventory, item) <= 0) {
+                return withData({
+                  status: 'blocked',
+                  reason: 'missing_materials',
+                  data: {
+                    option: state.option,
+                    water: stats,
+                    missing: [{ item: item || 'dirt', need: 1, have: 0, shortfall: 1 }],
+                  },
+                });
+              }
+              const ordered = sortFacesByEye(faces, eye);
+              let reachable = Boolean(eye) && eyeDistance(eye, ordered[0].support) <= REACH;
+              if (!reachable) {
+                const pose = findPlacePose(grid, bounds, target, selfPos, W);
+                if (pose) {
+                  const poseEye = { x: pose.x + 0.5, y: pose.y + EYE_HEIGHT, z: pose.z + 0.5 };
+                  reachable = eyeDistance(poseEye, sortFacesByEye(faces, poseEye)[0].support) <= REACH;
+                }
+              }
+              if (!reachable) {
+                unreachable = target;
+                continue;
+              }
+              const outcome = await placeCell(target, faces, item, obs, guard, { mode: 'plug' });
+              if (outcome.blocked) return outcome.blocked;
+              if (outcome.moved || outcome.skipped) return undefined;
+              grid.set(target, item);
+              state.plugs.push(target);
+              state.placed.hand += 1;
+              state.drained += 1;
+              state.actionsSinceRefresh += 1;
+              state.flowWaits = 0;
+              ctx.progress({
+                step: 'drained', at: target, block: item, mode: 'plug', drained: state.drained,
+              });
+              guard.checkpoint(`plug:${blockKey(target)}:${state.drained}:${state.placed.hand}`);
+              // 等流水退去后整区重查，再决定挖回堵块/排下面的水。
+              await sleepAbortable(ctx, 400);
+              const failed = await refresh();
+              if (failed) return withData(failed);
+              return undefined;
+            }
+            if (unreachable) {
+              return withData({
+                status: 'blocked',
+                reason: 'no_work_pose',
+                data: { at: unreachable, detail: 'water source above walking plane is unreachable' },
+              });
+            }
+          }
+          // 没有水源格（都是流水）：等它退去；若同时还有基准面以下的水，先排下面的。
+          if (state.flowWaits < 5) {
+            state.flowWaits += 1;
+            await sleepAbortable(ctx, 400);
+            const failed = await refresh();
+            if (failed) return withData(failed);
+            return undefined;
+          }
+        } else {
+          state.flowWaits = 0;
+        }
+        const runs = survey.waterRuns
+          .filter((r) => (r.belowW || 0) > 0)
+          .sort((a, b) => (b.depth - a.depth) || (a.x - b.x) || (a.z - b.z));
         for (const run of runs) {
-          const useGravity = state.option === 'gravel' && run.depth > 4;
+          const belowDepth = run.belowW;
+          const topBelow = run.top - run.aboveW;
+          const useGravity = state.option === 'gravel' && belowDepth > 4;
           const targets = [];
           if (useGravity) {
-            targets.push({ target: { x: run.x, y: run.top, z: run.z }, useGravity: true });
+            targets.push({ target: { x: run.x, y: topBelow, z: run.z }, useGravity: true });
           } else {
-            if (run.depth <= 4) targets.push({ target: { x: run.x, y: run.bottom, z: run.z }, useGravity: false });
-            targets.push({ target: { x: run.x, y: run.top, z: run.z }, useGravity: false });
+            if (belowDepth <= 4) targets.push({ target: { x: run.x, y: run.bottom, z: run.z }, useGravity: false });
+            targets.push({ target: { x: run.x, y: topBelow, z: run.z }, useGravity: false });
           }
           for (const candidate of targets) {
             const { target, useGravity: gravity } = candidate;
@@ -585,8 +733,18 @@ function registerTerrainFlatten(registry) {
             if (outcome.blocked) return outcome.blocked;
             if (outcome.moved || outcome.skipped) return undefined;
             if (gravity) {
-              const failed = await refreshColumn(run.x, run.z);
-              if (failed) return withData(failed);
+              // 重力方块入水后要等服务端下沉与客户端世界同步；每次等待后重查该列，直到水柱底被填实（最多 4 次）。
+              let settled = false;
+              for (let attempt = 0; attempt < 4; attempt += 1) {
+                await sleepAbortable(ctx, 200);
+                const failed = await refreshColumn(run.x, run.z);
+                if (failed) return withData(failed);
+                if (cellInfo(grid, run.x, run.bottom, run.z) === 'solid') {
+                  settled = true;
+                  break;
+                }
+              }
+              if (!settled) state.stale = true;
               state.placed.gravel += 1;
             } else {
               grid.set(target, item);
@@ -602,10 +760,47 @@ function registerTerrainFlatten(registry) {
             return undefined;
           }
         }
+        if (aboveCells.length > 0) {
+          return withData({
+            status: 'blocked',
+            reason: 'water_inflow',
+            data: {
+              option: state.option,
+              water: stats,
+              detail: 'water above the walking plane has no source inside the region (inflow from outside)',
+            },
+          });
+        }
         return withData({
           status: 'blocked',
           reason: 'no_support_for_fill',
           data: { option: state.option, water: stats, remaining_runs: runs.length },
+        });
+      };
+
+      // 海绵必须捡回：挖回后立刻拾取并核对背包数量，最多重试 3 次；仍没捡到就 blocked，绝不留在地上。
+      const collectSponge = async (itemName, target) => {
+        const beforeInv = await ctx.act('inventory');
+        const beforeCount = inventoryCount(beforeInv, itemName);
+        for (let attempt = 0; attempt < 3; attempt += 1) {
+          try {
+            await ctx.act('collect', { x: target.x, y: target.y, z: target.z, radius: 5, count: 8, timeout_ms: 8000 });
+          } catch (err) {
+            // 海绵捡取超时/失败要重试（下面核对背包）；只有取消/抢占才向上抛。
+            if (err && (err.code === 'cancelled' || err.code === 'preempted')) throw err;
+            state.collect_errors = (state.collect_errors || 0) + 1;
+          }
+          const afterInv = await ctx.act('inventory');
+          if (inventoryCount(afterInv, itemName) > beforeCount) {
+            state.pendingDrops = state.pendingDrops.filter((d) => !(d.x === target.x && d.y === target.y && d.z === target.z));
+            return null;
+          }
+          await sleepAbortable(ctx, 200);
+        }
+        return withData({
+          status: 'blocked',
+          reason: 'sponge_not_collected',
+          data: { ...dataOf(), at: target, item: itemName },
         });
       };
 
@@ -634,6 +829,8 @@ function registerTerrainFlatten(registry) {
           guard.checkpoint(`sponge_back:${blockKey(target)}:${state.placed.sponge}:${state.drained}`);
         }
         state.spongeAbsorbed = 0;
+        const missing = await collectSponge(name === 'wet_sponge' ? 'wet_sponge' : 'sponge', target);
+        if (missing) return missing;
         return undefined;
       };
 
@@ -706,6 +903,25 @@ function registerTerrainFlatten(registry) {
         state.spongeAbsorbed = Math.max(0, before - remaining);
         state.spongeToDig = target;
         guard.checkpoint(`sponge_place:${blockKey(target)}:${state.placed.sponge}:${state.spongeAbsorbed}:${state.drained}`);
+        return undefined;
+      };
+
+      // 挖回堵水用的临时方块（不计入 cut，并立刻捡回材料）。
+      const digPlug = async (obs, guard) => {
+        const target = state.plugs[0];
+        const current = cellInfo(grid, target.x, target.y, target.z);
+        if (current === 'passable') {
+          state.plugs.shift();
+          return undefined;
+        }
+        const res = await digTarget(target, obs, guard, { countCut: false });
+        if (res.blocked) return res.blocked;
+        if (res.moved) return undefined;
+        if (res.done) {
+          state.plugs.shift();
+          await collectBatch();
+          guard.checkpoint(`unplug:${blockKey(target)}:${state.drained}:${state.placed.hand}:${state.plugs.length}`);
+        }
         return undefined;
       };
 
@@ -1006,8 +1222,19 @@ function registerTerrainFlatten(registry) {
             return undefined;
           }
           if (survey.waterCells.length === 0) {
+            if (state.plugs.length > 0) {
+              const unplugged = await digPlug(obs, guard);
+              if (unplugged) return unplugged;
+              return undefined;
+            }
             state.phase = 'fill';
             guard.checkpoint(`phase:fill:${state.cut}:${state.filled}:${state.drained}`);
+            return undefined;
+          }
+          // 地表放出的水退去后，先把堵水块挖回来（补回材料），再排基准面以下的水。
+          if (state.plugs.length > 0 && !survey.waterCells.some((c) => c.y >= W)) {
+            const unplugged = await digPlug(obs, guard);
+            if (unplugged) return unplugged;
             return undefined;
           }
           const stats = waterStats(survey, bounds);
@@ -1206,6 +1433,7 @@ module.exports = {
   registerTerrainFlatten,
   validateFlatten,
   findDigPose,
+  findReachPose,
   findPlacePose,
   buildOptions,
 };

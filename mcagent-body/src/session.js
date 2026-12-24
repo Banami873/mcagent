@@ -281,17 +281,38 @@ class Session {
   _applyMovements(bot) {
     // L1/G06：不挖方块、不搭桥或柱、不自由飞行；可开门留给 G12。
     const { Movements } = require('mineflayer-pathfinder');
+    const harden = (mv) => {
+      mv.canDig = false;
+      mv.allow1by1towers = false;
+      // mineflayer-pathfinder 的属性名拼写是 scafoldingBlocks（少一个 f），
+      // 只写 scaffoldingBlocks 不生效，寻路时会拿背包里的泥土/圆石自动搭桥垫脚。
+      mv.scafoldingBlocks = [];
+      mv.scaffoldingBlocks = [];
+      mv.allowFreeMotion = false;
+    };
     try {
       const movements = new Movements(bot);
-      movements.canDig = false;
-      movements.allow1by1towers = false;
-      movements.scaffoldingBlocks = [];
-      movements.allowFreeMotion = false;
+      harden(movements);
       if (bot.pathfinder && typeof bot.pathfinder.setMovements === 'function') {
         bot.pathfinder.setMovements(movements);
       }
       // pathfinder 不暴露当前 movements，这里保留引用供潜行/开门按需调整。
       this.movements = movements;
+      // mineflayer-collectblock 自带一份 Movements，并在每次 collect() 时把它设成
+      // pathfinder 的当前 movements（不会自动恢复）。这里同样收紧，并永久避水，
+      // 否则捡掉落物时会用默认设置搭桥、踩水甚至挖方块。
+      const cbMv = bot.collectBlock && bot.collectBlock.movements;
+      if (cbMv) {
+        harden(cbMv);
+        if (typeof cbMv.blocksToAvoid === 'object' && typeof cbMv.blocksToAvoid.add === 'function') {
+          const byName = bot.registry && bot.registry.blocksByName ? bot.registry.blocksByName : null;
+          for (const name of WATER_BLOCK_NAMES) {
+            const def = byName ? byName[name] : null;
+            if (def && def.id !== undefined) cbMv.blocksToAvoid.add(def.id);
+          }
+        }
+        cbMv.liquidCost = 200;
+      }
       this.movementsApplied = true;
     } catch (err) {
       this.movementsApplied = false;
@@ -807,6 +828,11 @@ class Session {
       startedAt: Date.now(),
     };
     const pfMovements = this.movements || (bot.pathfinder && bot.pathfinder.movements) || null;
+    // collectBlock 每次 collect() 都会把 pathfinder 的 movements 换成它自己那份；这里切回统一配置。
+    if (this.movements && bot.pathfinder && typeof bot.pathfinder.setMovements === 'function'
+      && bot.pathfinder.movements !== this.movements) {
+      bot.pathfinder.setMovements(this.movements);
+    }
     const restoreAvoid = avoidWater && pfMovements ? applyWaterAvoidance(bot, pfMovements) : null;
     this.motion = motion;
     if (typeof bot.on !== 'function') {

@@ -1078,3 +1078,33 @@
 - **踩坑**：重做场景时只清 y 87..93 再填顶层会把平台体挖成空洞导致水漏满底层（y=87 81 格水），必须连填 y 87..89 三层；`setblock oak_sign{NBT}` 不能覆盖已存在告示牌（报 `Could not set the block`），要先 `setblock ... air`；高台水池贴边会溢流，四周需留 1 格挡边。
 - **未验证 / 待办**：实机 `terrain.flatten` 未跑；sidecar（8765）未启动；插件运行配置 `player_client.regions` 未登记这些场景（现有 `a` 为 x -100..500 不覆盖 -255 一带），改配置/重载 AstrBot 需服主批准。
 - **回退**：`fill -292 60 -396 -228 150 -358 air` 清掉平台，`forceload remove -292 -396 -228 -358`。
+
+## 整平实机测试（S1–S10 / N1–N5，2026-12-22～12-24）
+
+- **环境与驱动**：隔离测试服 `127.0.0.1:25575`（控制台 HTTP `25576`），sidecar `127.0.0.1:8765`（`MCAGENT_CAPABILITIES` 含 `smelt`），角色 `Mono_official` 生存模式。每场先清背包、给 `diamond_shovel/pickaxe/axe` 各 1、按场景给料，再用 L2 `go_to` 走到场景北侧 `(x0+2.5, W, z0+9.5, range 1)`（不传送），提交 `terrain.flatten` 后轮询结果，并用探针核对场地。驱动/核对脚本放在 `E:/tmp/mcagent-testkit`（不入库）。真实玩家 `Banami873` 在测试场附近活动，S9 期间曾进入场景区域换过圆石/放方块，已用 `tellraw` 请其暂离；S9 在干净场景下复测通过。
+- **结果**：
+  - S1 纯挖 `succeeded`：cut 17。
+  - S2 挖高填低：cut 10 / fill 10。
+  - S3 浅水 depth 2：drained 18。
+  - S4 深水 depth 4：drained 36。
+  - S5 depth 6：drained 44（gravel 9 + hand 35）。
+  - S6 封闭水域：sponge 1 / wet_sponge 1 / dirt 26。
+  - S7 开放水域围堰：围堰 6 + 海绵 + 回填，通过。
+  - S8 沼泽综合：cut 8 / fill 6 / drained 36 / hand 36。
+  - S9 地下含水洞穴：cut 18 / drained 18 / verified 81。
+  - S10 高低水位：cut 0 / drained 30 / fill 53 / verified 81。
+  - N1–N4 负向：分别在 2 秒内 `blocked` 为 `lava_hazard` / `unbreakable_block` / `protected_fixture` / `falling_blocks_unstable`，零改动。
+  - N5 含水台阶：首跑 `blocked missing_materials`（修复见下），复测 `live-n5-2` `succeeded`（12.1 秒）：cut 1 / filled 0 / drained 19 / hand 19 / verified 81；探针核对 81/81 表面到位、零水、零残留。
+- **实机暴露并修复的问题**：
+  1. **海绵掉落未捡（S6/S7）**：新增 `collectSponge`（必捡、最多 3 次、核对背包，失败 `sponge_not_collected`）；`collectBatch`/`collectSponge` 只在 `cancelled/preempted` 时上抛，`timeout` 不再中断任务；`src/primitives/collect.js` 改为先限时 `collectBlock.collect`，失败/超时回退 `approach`（`avoid_water`）并等待自动拾取。
+  2. **重力方块下沉延迟（S5）**：放置后等 200ms 并 `refreshColumn` 重查该列（最多 4 次）。
+  3. **S9 挖石柱 `no_path`**：`findDigPose` 重写为在目标周围 2 格内找站位（同层 > 低于目标站地面往上挖 > 高于目标），新增 `findReachPose` 兜底；角色正站在待挖方块上时先让开再挖。
+  4. **S9 落水（两个根因）**：① mineflayer-pathfinder 的属性名是 `scafoldingBlocks`（拼写少 f），原来只设 `scaffoldingBlocks=[]` 无效，背包泥土/圆石被当搭桥方块在坑上搭桥踩空 → `_applyMovements` 设 `scafoldingBlocks=[]`、`allow1by1towers=false`、`canDig=false`；② `mineflayer-collectblock` 每次 `collect()` 会把 `pathfinder.movements` 换成它自带的默认 `Movements` 且不恢复 → `_applyMovements` 同步收紧 `bot.collectBlock.movements`（水加入 `blocksToAvoid`、`liquidCost=200`），`session.move` 开始前若 `pathfinder.movements !== this.movements` 则切回。
+  5. **S9 `verification_failed`**：`placeCell` 的 blocked 数据带 `detail`；干净复测通过。此前“放 dirt 核成 cobblestone”未能彻底归因（玩家干扰或 `equip` 后立即放置的竞态），记录为未排除风险。
+  6. **N5 含水台阶（`live-n5-1` 失败）**：挖开含水方块会在原地放出地表水源，旧逻辑把 `y>=W` 的地表水也当填水目标逐格填方块，填完又被二次挖阶段当 cut 挖掉，且报价只算坑底 18 块，最终缺料 14。修复：
+     - `inspect` 对水/流动水读取 `level/falling`，输出 `water_source`（`level=0` 且非下落水）；`survey` 水格标 `source`；`waterStats` 的 `hand/deep/max_depth` 只按基准面以下（`belowW`）计，报价不受地表流水影响。
+     - `drainBlocks` 对 `y>=W` 的水不再逐格填：找水源格用普通方块堵源（`mode: plug`，计入 `drained/hand`，记入 `state.plugs`）；自己正站在水源格时先挪到旁边干燥站位；堵后等 400ms 整区重查；没有水源的流水最多等 5 轮退去，仍不退且没有坑底水则 `blocked water_inflow`。
+     - 流水退去后先挖回堵块（`digTarget` `countCut:false`，不计 cut）并 `collectBatch` 补回材料，再排基准面以下的水；坑底只填 `y<W` 的水（`topBelow = run.top - run.aboveW`）。
+     - 单测新增“挖开含水方块放出的地表水：堵住水源、挖回堵块，再填基准面以下的水”；`node --test test/tasks-terrain.test.js test/terrain-classification.test.js test/capabilities-inspect-craft.test.js test/smelt-provision.test.js` → **31 passed / 0 failed**。
+- **未验证 / 待办**：`smelt` 湿海绵烘干未实机；未 push；AstrBot 未重启；测试场仍保留。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`src/session.js`、`src/primitives/collect.js`、`src/terrain/survey.js`、`src/capabilities/index.js`、`test/tasks-terrain.test.js`。
