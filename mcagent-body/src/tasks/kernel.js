@@ -422,7 +422,29 @@ function createKernel(options = {}) {
     ) {
       finalResult.reason = finalResult.status;
     }
+    // 缺料请求：任务因缺料阻塞时把 material_request 补上 run_id/task，并单独发 materials_needed 事件，
+    // 供外部采集脚本 / 备货通知订阅（不改变 task_done 的既有字段）。
+    const rawRequest = finalResult.data && typeof finalResult.data === 'object'
+      ? finalResult.data.material_request
+      : null;
+    let materialRequest = null;
+    if (rawRequest && typeof rawRequest === 'object') {
+      materialRequest = {
+        ...rawRequest,
+        run_id: entry.run_id,
+        task: entry.def.name,
+        at: rawRequest.at || now(),
+      };
+      finalResult.data = { ...finalResult.data, material_request: materialRequest };
+    }
     entry.result = finalResult;
+    if (materialRequest) {
+      emit('materials_needed', {
+        run_id: entry.run_id,
+        task: entry.def.name,
+        request: materialRequest,
+      });
+    }
     emit('task_done', {
       run_id: entry.run_id,
       task: entry.def.name,

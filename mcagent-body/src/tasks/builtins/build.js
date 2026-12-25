@@ -11,6 +11,7 @@ const { classifyObservedBlock } = require('../../terrain/classification');
 const { validateBuildingDesign, DEFAULT_BUILDING_LIMITS } = require('../../building/validation');
 const { compileBuildingDesign } = require('../../building/compiler');
 const { WOOD_TYPES, preferredPlank, simpleStructureDesign } = require('../../building/simple');
+const { createMaterialRequest } = require('../provision');
 const {
   observedPosition,
   buildBlockView,
@@ -379,6 +380,7 @@ function registerBuildStructure(registry) {
               missing,
               materials: plan.materials,
               remaining: needs.size > 0 ? [...needs.values()].reduce((a, b) => a + b, 0) : 0,
+              material_request: createMaterialRequest({ task: 'build.structure', region: region.id, missing }),
             },
           };
         }
@@ -430,10 +432,15 @@ function registerBuildStructure(registry) {
           } catch (err) {
             if (err && isAbortCode(err.code)) throw err;
             if (err && err.code === 'item_not_found') {
+              const missing = [{ item: material, need: 1, have: inventoryCount(currentObs.inventory, material) }];
               return {
                 status: 'blocked',
                 reason: 'missing_materials',
-                data: { ...dataOf(), missing: [{ item: material, need: 1, have: inventoryCount(currentObs.inventory, material) }] },
+                data: {
+                  ...dataOf(),
+                  missing,
+                  material_request: createMaterialRequest({ task: 'build.structure', region: region.id, missing }),
+                },
               };
             }
             if (err && ['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable', 'invalid_params'].includes(err.code)) {

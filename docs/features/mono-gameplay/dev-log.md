@@ -1166,3 +1166,21 @@
 - **测试**：纯文档改动，未改源码，未跑单测。
 - **未验证 / 待办**：SPEC/PRD/TODO 属验收与计划文档未改；文档内容需服主或独立复核过目；未 push。
 - **回退**：`git revert` 对应提交；涉及 `docs/features/mono-gameplay/TERRAIN-FLATTEN.md`、`mcagent-body/README.md`、`docs/features/mono-gameplay/dev-log.md`。
+
+## 缺料请求接口（material_request / materials_needed / GET /tasks/needs）（2026-12-25 续）
+
+- **背景**：用户“现在缺东西似乎会静默报错，应该留一个接口，提示需要的物品，对接将来其他搜集物资的脚本或者发到聊天让别人备货”。排查：`terrain.flatten` 运行中缺料有几处只返回 `blocked missing_materials` + `{option, item}`（`placeCell` 的 `item_not_found` 甚至没有 `missing`），或 `need: 1 have: 0` 的占位；`build.structure`/`craft.item` 的 `missing` 也不统一，外部脚本与聊天没有可消费的入口。
+- **改动路径**：
+  - `mcagent-body/src/tasks/provision.js`：新增 `normalizeMissing`、`formatNeedSummary`、`createMaterialRequest({task, region?, option?, missing, options?, recommended?, closest?, quote_text?, detail?})` → `{kind:'material_request', task, region?, option?, reason:'missing_materials', items[{item, accepts?, need, have, shortfall}], options?, recommended?, closest?, quote_text?, detail?, summary}`；`summary` 为一行可直接播报的文本（如 `缺料（terrain.flatten，方案 gravel）：dirt 需 64 有 12 缺 52；可换方案 sponge（缺口 8）或备货后重试`）。
+  - `mcagent-body/src/tasks/builtins/terrain.js`：11 处 `missing_materials` 全部带 `material_request`（P0 勘察报价 auto/指定方案、P2 排水报价、P0.5 围堤、P3 填低报价与逐格缺料、装备/放置 `item_not_found`、手填/砂砾/海绵不足）；运行中缺料的 `need` 改为剩余工作量（围堤待放格数、`y<W` 剩余水格、`stats.deep`/`stats.hand`、待填格数、海绵估算 `ceil(total/45)`），`have` 取实际背包数；报价类请求的 `items` 由 `missingItemsOf(opt)` 从 `options.needs` 生成以保留 `accepts`（`missingOf` 既有返回不变，避免动既有测试）。
+  - `mcagent-body/src/tasks/builtins/build.js`、`craft.js`：`missing_materials` 同样附 `material_request`（共享接口）。
+  - `mcagent-body/src/tasks/kernel.js`：任务结束时若 `result.data.material_request` 存在，补 `run_id/task/at` 写回 `result_data`，并在 `task_done` 之前发 `materials_needed` 事件 `{run_id, task, request}`（不影响既有 `task_done` 字段与事件序列断言）。
+  - 新增 `mcagent-body/src/tasks/needs.js`：`createNeedBoard({limit?, now?})` 内存请求板（`add/list/ack/clear`，默认 50 条，`summary/detail` 截断）；`src/tasks/runtime.js` 创建 `needs` 并订阅 `materials_needed`，`createTaskRuntime()` 返回值新增 `needs`。
+  - `mcagent-body/src/server.js`：`createHandler` 接 `options.needs`；新增 `GET /tasks/needs`（`?all=1` 含已确认）、`POST /tasks/needs/ack {id, by?, note?}`（缺 id 400，未知 id 404）、`POST /tasks/needs/clear`；`GET /tasks/status` 附 `needs` 待处理列表；`main()` 把 `taskRuntime.needs` 传给 `createServer`。
+  - 文档：`mcagent-body/README.md` 路由表与新增“缺料请求接口”节；`docs/features/mono-gameplay/TERRAIN-FLATTEN.md` §6.1。
+- **测试**：
+  - 新增 `mcagent-body/test/tasks-needs.test.js`（3 项）：`createMaterialRequest` 归一化/合并/summary/可换方案提示；缺料任务发出 `materials_needed`（先于 `task_done`）并进入请求板，`/tasks/status` 带 `needs`，`GET /tasks/needs` 列表、ack 400/404/200、`?all=1`、clear 全链路；无缺料任务不发事件。
+  - `test/tasks-terrain.test.js` 两个缺料用例补 `material_request` 断言（`items/summary/options/quote_text/run_id`；围堤用例 `dirt need 9 have 3 shortfall 6`）。
+  - `node --test test/tasks-needs.test.js test/tasks-terrain.test.js test/tasks-build.test.js test/tasks-craft.test.js test/tasks-kernel.test.js test/tasks-routes.test.js test/tasks-builtins.test.js test/tasks-loop.test.js test/server.test.js test/smelt-provision.test.js` → **96 passed / 0 failed**。
+- **未验证 / 待办**：插件侧 `format_task_result_data` 暂未改（现有 `missing`/`quote_text` 渲染已能显示缺口；`summary` 待需要时接入聊天）；HTTP 接口未实机调用（sidecar 需重启加载新代码）；将来采集脚本/自动播报未实现；未 push；AstrBot 未重启。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/provision.js`、`src/tasks/builtins/terrain.js`、`build.js`、`craft.js`、`src/tasks/kernel.js`、`src/tasks/runtime.js`、`src/tasks/needs.js`（新）、`src/server.js`、`test/tasks-needs.test.js`（新）、`test/tasks-terrain.test.js`、`mcagent-body/README.md`、`docs/features/mono-gameplay/TERRAIN-FLATTEN.md`。

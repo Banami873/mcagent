@@ -17,7 +17,7 @@ const {
   columnSurface,
   bare,
 } = require('../../terrain/survey');
-const { quoteOptions, missingOf, inventoryMap, formatQuote } = require('../provision');
+const { quoteOptions, missingOf, inventoryMap, formatQuote, createMaterialRequest } = require('../provision');
 const {
   INVENTORY_SLOTS,
   usedInventorySlots,
@@ -421,6 +421,34 @@ function registerTerrainFlatten(registry) {
         ...failed,
         data: { ...dataOf(), ...(extra || {}), ...(failed.data || {}) },
       });
+      // 缺料请求：所有 missing_materials 结果都带 material_request（items + summary + 可选报价），
+      // 供外部采集脚本（GET /tasks/needs）或聊天播报（summary）消费，不再出现“只报 blocked 不说缺什么”。
+      const missingItemsOf = (opt) => (opt && Array.isArray(opt.needs)
+        ? opt.needs
+          .filter((n) => n.shortfall > 0)
+          .map(({ item, accepts, need, have, shortfall }) => ({
+            item,
+            ...(accepts ? { accepts } : {}),
+            need,
+            have,
+            shortfall,
+          }))
+        : []);
+      const needReq = (missing, extra = {}) => createMaterialRequest({
+        task: 'terrain.flatten',
+        region: region.id,
+        option: extra.option !== undefined ? extra.option : state.option,
+        missing,
+        ...(extra.options
+          ? {
+              options: extra.options,
+              recommended: extra.recommended,
+              closest: extra.closest,
+              quote_text: extra.quote_text,
+            }
+          : {}),
+        ...(extra.detail ? { detail: extra.detail } : {}),
+      });
 
       const refresh = async () => {
         const res = await inspectBox(ctx, box, { attempts: 5, intervalMs: 250 });
@@ -555,10 +583,11 @@ function registerTerrainFlatten(registry) {
         } catch (err) {
           if (err && isAbortCode(err.code)) throw err;
           if (err && err.code === 'item_not_found') {
+            const missing = [{ item, need: 1, have: 0, shortfall: 1 }];
             return withData({
               status: 'blocked',
               reason: 'missing_materials',
-              data: { option: state.option, item, missing: [{ item, need: 1, have: 0, shortfall: 1 }] },
+              data: { option: state.option, item, missing, material_request: needReq(missing, { detail: `equip ${item}` }) },
             });
           }
           if (err && ['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable', 'invalid_params'].includes(err.code)) {
@@ -704,7 +733,14 @@ function registerTerrainFlatten(registry) {
           }
           if (code === 'item_not_found') {
             state.held = null;
-            return { blocked: withData({ status: 'blocked', reason: 'missing_materials', data: { option: state.option, item } }) };
+            const missing = [{ item: item || 'dirt', need: 1, have: 0, shortfall: 1 }];
+            return {
+              blocked: withData({
+                status: 'blocked',
+                reason: 'missing_materials',
+                data: { option: state.option, item, missing, material_request: needReq(missing, { detail: `place ${item || 'block'}` }) },
+              }),
+            };
           }
           if (['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable', 'verification_failed'].includes(code)) {
             return {
@@ -766,13 +802,17 @@ function registerTerrainFlatten(registry) {
               if (faces.length === 0) continue;
               const item = pickItem(obs.inventory, state.ordinaryAccepts, state.fixedFill);
               if (!item || inventoryCount(obs.inventory, item) <= 0) {
+                const have = item ? inventoryCount(obs.inventory, item) : 0;
+                const need = Math.max(1, survey.waterCells.filter((c) => c.y < W).length);
+                const missing = [{ item: item || 'dirt', need, have, shortfall: Math.max(1, need - have) }];
                 return withData({
                   status: 'blocked',
                   reason: 'missing_materials',
                   data: {
                     option: state.option,
                     water: stats,
-                    missing: [{ item: item || 'dirt', need: 1, have: 0, shortfall: 1 }],
+                    missing,
+                    material_request: needReq(missing, { detail: 'hand-fill remaining water cells' }),
                   },
                 });
               }
@@ -850,13 +890,17 @@ function registerTerrainFlatten(registry) {
               ? pickItem(obs.inventory, state.gravelAccepts || GRAVEL_CANDIDATES, state.fixedGravel)
               : pickItem(obs.inventory, state.ordinaryAccepts, state.fixedFill);
             if (!item || inventoryCount(obs.inventory, item) <= 0) {
+              const have = item ? inventoryCount(obs.inventory, item) : 0;
+              const need = Math.max(1, gravity ? (stats.deep || 0) : (stats.hand || 0));
+              const missing = [{ item: item || (gravity ? 'gravel' : 'dirt'), need, have, shortfall: Math.max(1, need - have) }];
               return withData({
                 status: 'blocked',
                 reason: 'missing_materials',
                 data: {
                   option: state.option,
                   water: stats,
-                  missing: [{ item: item || 'gravel', need: 1, have: 0, shortfall: 1 }],
+                  missing,
+                  material_request: needReq(missing, { detail: gravity ? 'gravel-fill deep water cells' : 'hand-fill remaining water cells' }),
                 },
               });
             }
@@ -993,10 +1037,12 @@ function registerTerrainFlatten(registry) {
         const selfPos = observedPosition(obs);
         const eye = eyeOf(selfPos);
         if (state.held !== 'sponge' && inventoryCount(obs.inventory, 'sponge') <= 0) {
+          const needSponge = Math.max(1, Math.ceil(stats.total / 45));
+          const missing = [{ item: 'sponge', need: needSponge, have: 0, shortfall: needSponge }];
           return withData({
             status: 'blocked',
             reason: 'missing_materials',
-            data: { option: 'sponge', water: stats, missing: [{ item: 'sponge', need: 1, have: 0, shortfall: 1 }] },
+            data: { option: 'sponge', water: stats, missing, material_request: needReq(missing, { detail: 'sponge drain' }) },
           });
         }
         const runs = survey.waterRuns.slice().sort((a, b) => (b.depth - a.depth) || (a.x - b.x) || (a.z - b.z));
@@ -1126,6 +1172,13 @@ function registerTerrainFlatten(registry) {
               recommended: quoted.recommended,
               closest: quoted.closest,
               quote_text: formatQuote(quoted),
+              material_request: needReq(missingItemsOf(focus), {
+                option: state.option,
+                options: quoted.options,
+                recommended: quoted.recommended,
+                closest: quoted.closest,
+                quote_text: formatQuote(quoted),
+              }),
             },
           });
         }
@@ -1331,6 +1384,13 @@ function registerTerrainFlatten(registry) {
                   recommended: quoted.recommended,
                   closest: quoted.closest,
                   quote_text: formatQuote(quoted),
+                  material_request: needReq(missingItemsOf(focus), {
+                    option: null,
+                    options: quoted.options,
+                    recommended: quoted.recommended,
+                    closest: quoted.closest,
+                    quote_text: formatQuote(quoted),
+                  }),
                 },
               };
             }
@@ -1365,6 +1425,13 @@ function registerTerrainFlatten(registry) {
                   recommended: quoted.recommended,
                   closest: quoted.closest,
                   quote_text: formatQuote(quoted),
+                  material_request: needReq(missingItemsOf(opt), {
+                    option: requested,
+                    options: quoted.options,
+                    recommended: quoted.recommended,
+                    closest: quoted.closest,
+                    quote_text: formatQuote(quoted),
+                  }),
                 },
               };
             }
@@ -1483,13 +1550,17 @@ function registerTerrainFlatten(registry) {
           const eye = eyeOf(selfPos);
           const item = pickItem(obs.inventory, state.ordinaryAccepts || ORDINARY_CANDIDATES, state.fixedFill);
           if (!item || inventoryCount(obs.inventory, item) <= 0) {
+            const have = item ? inventoryCount(obs.inventory, item) : 0;
+            const need = Math.max(1, pending.length);
+            const missing = [{ item: item || 'dirt', need, have, shortfall: Math.max(1, need - have) }];
             return withData({
               status: 'blocked',
               reason: 'missing_materials',
               data: {
                 option: state.option,
-                missing: [{ item: item || 'dirt', need: pending.length, have: 0, shortfall: pending.length }],
+                missing,
                 detail: 'dike ring needs ordinary blocks',
+                material_request: needReq(missing, { detail: 'dike ring needs ordinary blocks' }),
               },
             });
           }
@@ -1696,6 +1767,13 @@ function registerTerrainFlatten(registry) {
                 recommended: quoted.recommended,
                 closest: quoted.closest,
                 quote_text: formatQuote(quoted),
+                material_request: needReq(missingItemsOf(focus), {
+                  option: state.option,
+                  options: quoted.options,
+                  recommended: quoted.recommended,
+                  closest: quoted.closest,
+                  quote_text: formatQuote(quoted),
+                }),
               },
             });
           }
@@ -1716,10 +1794,13 @@ function registerTerrainFlatten(registry) {
             if (faces.length === 0) continue;
             const item = pickItem(obs.inventory, state.ordinaryAccepts || ORDINARY_CANDIDATES, state.fixedFill);
             if (!item || inventoryCount(obs.inventory, item) <= 0) {
+              const have = item ? inventoryCount(obs.inventory, item) : 0;
+              const need = Math.max(1, sorted.length);
+              const missing = [{ item: item || 'dirt', need, have, shortfall: Math.max(1, need - have) }];
               return withData({
                 status: 'blocked',
                 reason: 'missing_materials',
-                data: { option: state.option, missing: [{ item: item || 'dirt', need: 1, have: 0, shortfall: 1 }] },
+                data: { option: state.option, missing, material_request: needReq(missing, { detail: 'fill remaining low cells' }) },
               });
             }
             const ordered = sortFacesByEye(faces, eye);

@@ -10,6 +10,7 @@ const {
   createObserver,
 } = require('../capabilities');
 const { createL2Actions } = require('../skills/l2');
+const { createNeedBoard } = require('./needs');
 
 function parseCapabilities(raw) {
   if (raw === undefined || raw === null) return new Set(DEFAULT_ENABLED_CAPABILITIES);
@@ -43,7 +44,12 @@ function createTaskRuntime(options = {}) {
     observe: observer,
     settleMs: options.settleMs,
   });
-  return { registry, capabilities, executor, observer, l2, kernel };
+  // 缺料请求板：订阅内核 materials_needed 事件，供 HTTP 路由 / 外部脚本 / 聊天播报消费。
+  const needs = options.needs || createNeedBoard();
+  kernel.onEvent((ev) => {
+    if (ev && ev.type === 'materials_needed' && ev.request) needs.add(ev.request);
+  });
+  return { registry, capabilities, executor, observer, l2, kernel, needs };
 }
 
 module.exports = { createTaskRuntime, parseCapabilities };

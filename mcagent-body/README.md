@@ -21,8 +21,11 @@
 | `GET /inventory`、`POST /sort`、`/equip`、`/toss`、`/eat` | 背包读取、整理、装备、丢弃、进食 |
 | `POST /interact`、`/follow`、`/flee` | 交互方块/实体、跟随玩家、逃离威胁 |
 | `GET /l2/actions`、`POST /l2/run` | L2 动作目录与执行（`{action, params?, scope?, run_id?, timeout_ms?}`；未知动作 `400 unknown_action`） |
-| `GET /tasks/catalog`、`GET /tasks/status` | 内置任务目录、任务运行状态（含 `result_data`） |
+| `GET /tasks/catalog`、`GET /tasks/status` | 内置任务目录、任务运行状态（含 `result_data` 与待处理缺料 `needs`） |
 | `POST /tasks/run`、`POST /tasks/cancel` | 提交任务 `{task, params, scope?, run_id?}`、取消任务 `{run_id, reason?}` |
+| `GET /tasks/needs` | 待处理缺料请求列表（`?all=1` 含已确认的）；每项含 `id / task / run_id / items[{item, accepts?, need, have, shortfall}] / summary`，有报价时带 `options / recommended / closest / quote_text` |
+| `POST /tasks/needs/ack` | `{id, by?, note?}`，外部采集脚本备料完成或聊天播报后确认该请求（未知 id 返回 `404 not_found`） |
+| `POST /tasks/needs/clear` | 清空缺料请求板 |
 
 未知路径一律 `404 unknown_path`；方法不匹配 `405`；请求体上限 8 KB；非回环来源 `403`。
 
@@ -43,6 +46,21 @@
 | `terrain.flatten` | `region`、`height?`、`fill?`、`option?`、`dry_run?` | 整平（观察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核），详见 [TERRAIN-FLATTEN.md](../docs/features/mono-gameplay/TERRAIN-FLATTEN.md) |
 | `build.structure` | `region`、`shape`、`width`、`height`、`length`、`material?`、`anchor?` | 房间/墙/塔/金字塔 |
 | `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单 |
+
+## 缺料请求接口（`material_request`）
+
+任务因缺料 `blocked missing_materials` 时不再只报状态，结果 `data.material_request` 统一带：
+
+- `kind: 'material_request'`、`task`、`run_id`、`region?`、`option?`、`reason: 'missing_materials'`
+- `items: [{ item, accepts?, need, have, shortfall }]`（`accepts` 表示这些方块任一种都算，如 `dirt` 可用 `cobblestone` 等替代）
+- 有报价时附 `options / recommended / closest / quote_text`（同 `terrain.flatten` 备货报价）
+- `summary`：一行可直接发到游戏/群聊让人备货的文本，如 `缺料（terrain.flatten）：dirt 需 64 有 12 缺 52；可换方案 sponge（缺口 8）或备货后重试`
+
+对接方式：
+
+- **任务内核事件**：任务结束时内核发出 `materials_needed` 事件（先于 `task_done`），`event.request` 即补上 `run_id/task/at` 的请求；`createTaskRuntime()` 返回的 `runtime.needs` 请求板自动收集。
+- **HTTP（给将来的采集/备货脚本）**：轮询 `GET /tasks/needs` 取 `items` → 备料 → `POST /tasks/needs/ack {id, by?}`；也可在 `GET /tasks/status` 的 `needs` 里看到。
+- **聊天播报**：读 `summary`（或 `quote_text`）发到游戏/群里，由人或 LLM 决定备货或换 `option`。
 
 ## 运行
 

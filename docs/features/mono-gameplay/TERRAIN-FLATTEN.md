@@ -139,7 +139,7 @@ P0 观察勘察与报价（只读，可 dry_run）
 | `invalid_params` | 参数类型/枚举/方块 ID 不合法 |
 | `unsafe_geometry` | 基准面越界或缺少支撑/净空；围堤顶 `top+2` 超出 `bounds.maxY`；几何计划无效；某列无支撑 |
 | `block_not_allowed` / `protected_block` | 填充物或海绵不在 `scope.allowedBlocks` / 在 `protectedBlocks` |
-| `missing_materials` | 方案材料不足（带 `missing / options / quote_text`），或装备时 `item_not_found` |
+| `missing_materials` | 方案材料不足（带 `missing / options / quote_text` 与 `material_request`），或装备/放置时 `item_not_found`；任何阶段缺料都带 `material_request`，不静默 |
 | `option_not_applicable` / `invalid_option` | 指定方案不适用 / 不存在 |
 | `no_work_pose` | 找不到挖/放/砍树站位（带 `at`/`spot`/`self`/`detail`） |
 | `no_support_for_fill` | 待填格无可用支撑面 |
@@ -154,6 +154,23 @@ P0 观察勘察与报价（只读，可 dry_run）
 | `lava_hazard / unbreakable_block / protected_fixture / falling_blocks_unstable / world_not_observed` | 勘察危险项（小写原因，`data.error_code` 为原大写码） |
 | `invalid_state` | 未知 `phase`（内部错误兜底） |
 | `cancelled` / `preempted` | 外部取消或抢占（任务终态） |
+
+## 6.1 缺料请求接口（`material_request`）
+
+所有 `missing_materials` 阻塞（P0 勘察报价、P2 排水、P0.5 围堤、P3 填低，以及运行中装备/放置/手填/砂砾/海绵不足）都在 `data.material_request` 带统一结构：
+
+```json
+{
+  "kind": "material_request", "task": "terrain.flatten", "run_id": "…", "region": "…",
+  "option": "gravel", "reason": "missing_materials",
+  "items": [{ "item": "dirt", "accepts": ["dirt", "cobblestone", "…"], "need": 64, "have": 12, "shortfall": 52 }],
+  "options": [ "…quoted options…" ], "recommended": null, "closest": "sponge",
+  "quote_text": "…", "detail": "…", "summary": "缺料（terrain.flatten，方案 gravel）：dirt 需 64 有 12 缺 52；可换方案 sponge（缺口 8）或备货后重试", "at": 0
+}
+```
+
+- 运行中缺料的 `need` 取当前剩余工作量（围堤待放格数、手填剩余水格、深水格数、待填格数等），不再固定写 1。
+- 内核在 `task_done` 之前发 `materials_needed` 事件；`runtime.needs` 请求板收集，HTTP 接口 `GET /tasks/needs` / `POST /tasks/needs/ack` / `POST /tasks/needs/clear` 供将来的采集备货脚本消费，`summary` 可直接发到聊天让人备货。详见 [`mcagent-body/README.md`](../../../mcagent-body/README.md)。
 
 ## 7. 已知限制
 

@@ -310,6 +310,21 @@ test('terrain.flatten 显式高度：挖高填低，材料不足时给报价并�
   // 给 LLM 看的备货报价文本随结果一起返回（不用自己拼 options）
   assert.match(missing.data.quote_text, /gravel\(砂砾\/沙子/);
   assert.match(missing.data.quote_text, /缺 1/);
+  // 缺料请求接口：material_request 带 items/summary/quote_text，内核补 run_id/task
+  const req = missing.data.material_request;
+  assert.equal(req.kind, 'material_request');
+  assert.equal(req.task, 'terrain.flatten');
+  assert.equal(req.region, 'pad');
+  assert.equal(req.run_id, 'f3');
+  assert.equal(req.reason, 'missing_materials');
+  const reqDirt = req.items.find((n) => n.item === 'dirt');
+  assert.equal(reqDirt.need, 1);
+  assert.equal(reqDirt.have, 0);
+  assert.equal(reqDirt.shortfall, 1);
+  assert.ok(reqDirt.accepts.includes('cobblestone'));
+  assert.equal(req.options.length, 3);
+  assert.equal(req.quote_text, missing.data.quote_text);
+  assert.match(req.summary, /^缺料（terrain\.flatten）：dirt 需 1 有 0 缺 1/);
   assert.equal(poor.world.calls.filter((c) => c[0] === 'dig').length, 0);
 });
 
@@ -550,6 +565,13 @@ test('terrain.flatten 围堤缺料时按 missing_materials 阻塞并报价（含
   const dirtNeed = res.data.options.find((o) => o.id === 'hand').needs.find((n) => n.item === 'dirt');
   assert.equal(dirtNeed.need, 9, '8 格围堤 + 1 格临时堵块');
   assert.equal(dirtNeed.shortfall, 6);
+  assert.equal(res.data.material_request.kind, 'material_request');
+  assert.equal(res.data.material_request.run_id, 'f-water-dike-short');
+  const reqDirt = res.data.material_request.items.find((n) => n.item === 'dirt');
+  assert.equal(reqDirt.need, 9);
+  assert.equal(reqDirt.have, 3);
+  assert.equal(reqDirt.shortfall, 6);
+  assert.match(res.data.material_request.summary, /缺料（terrain\.flatten）：dirt 需 9 有 3 缺 6/);
   assert.equal(w.world.calls.filter((c) => ['dig', 'placeBlock', 'move'].includes(c[0])).length, 0);
 });
 

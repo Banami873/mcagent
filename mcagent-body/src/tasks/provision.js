@@ -110,4 +110,83 @@ function formatQuote(quoted) {
   return lines.join('\n');
 }
 
-module.exports = { bareName, inventoryMap, normalizeNeeds, quoteOptions, missingOf, formatQuote };
+// 缺料请求：把任何“缺料阻塞”统一成可对接的结构（采集脚本 / 备货通知 / 聊天播报都读这一份）。
+// 字段：items[{item, accepts?, need, have, shortfall}]、可选 options/recommended/closest/quote_text、summary（可直接发聊天）。
+function normalizeMissing(missing) {
+  const list = Array.isArray(missing) ? missing : [];
+  const out = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const accepts = Array.isArray(m.accepts) && m.accepts.length > 0
+      ? [...new Set(m.accepts.map((n) => bareName(n)).filter(Boolean))]
+      : null;
+    const item = bareName(m.item) || (accepts ? accepts[0] : '');
+    if (!item) continue;
+    const need = Math.max(0, Math.ceil(Number(m.need) || 0));
+    const have = Math.max(0, Math.floor(Number(m.have) || 0));
+    const shortfall = m.shortfall !== undefined
+      ? Math.max(0, Math.ceil(Number(m.shortfall) || 0))
+      : Math.max(0, need - have);
+    if (shortfall <= 0) continue;
+    out.push({ item, ...(accepts ? { accepts } : {}), need: need || shortfall + have, have, shortfall });
+  }
+  return out;
+}
+
+function formatNeedSummary(input = {}) {
+  const task = input.task || '任务';
+  const option = input.option !== undefined && input.option !== null ? `，方案 ${input.option}` : '';
+  const items = Array.isArray(input.items) ? input.items : [];
+  const parts = items.map((n) => `${n.item} 需 ${n.need} 有 ${n.have} 缺 ${n.shortfall}`);
+  const head = `缺料（${task}${option}）：${parts.length > 0 ? parts.join('；') : '物料不足'}`;
+  const options = Array.isArray(input.options) ? input.options : [];
+  const usable = options.filter((o) => o && o.applicable !== false);
+  if (usable.length > 1) {
+    const better = usable
+      .filter((o) => o.id !== input.option)
+      .sort((a, b) => (a.shortfall_total || 0) - (b.shortfall_total || 0))[0];
+    if (better) {
+      const shortText = better.shortfall_total > 0 ? `缺口 ${better.shortfall_total}` : '已满足';
+      return `${head}；可换方案 ${better.id}（${shortText}）或备货后重试`;
+    }
+  }
+  return head;
+}
+
+// input: { task, region?, option?, missing, options?, recommended?, closest?, quote_text?, detail?, at? }
+function createMaterialRequest(input = {}) {
+  const items = normalizeMissing(input.missing);
+  const options = Array.isArray(input.options) ? input.options : null;
+  const request = {
+    kind: 'material_request',
+    task: input.task || null,
+    ...(input.region ? { region: input.region } : {}),
+    reason: 'missing_materials',
+    ...(input.option !== undefined && input.option !== null ? { option: input.option } : {}),
+    items,
+    ...(options
+      ? {
+          options,
+          recommended: input.recommended !== undefined ? input.recommended : null,
+          closest: input.closest !== undefined ? input.closest : null,
+        }
+      : {}),
+    ...(input.quote_text ? { quote_text: input.quote_text } : {}),
+    ...(input.detail ? { detail: input.detail } : {}),
+    summary: formatNeedSummary({ task: input.task, option: input.option, items, options }),
+    ...(input.at ? { at: input.at } : {}),
+  };
+  return request;
+}
+
+module.exports = {
+  bareName,
+  inventoryMap,
+  normalizeNeeds,
+  quoteOptions,
+  missingOf,
+  formatQuote,
+  normalizeMissing,
+  formatNeedSummary,
+  createMaterialRequest,
+};

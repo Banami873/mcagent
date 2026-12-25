@@ -6,6 +6,7 @@
 
 const { TaskError } = require('../errors');
 const { normalizeScope } = require('../../capabilities');
+const { createMaterialRequest } = require('../provision');
 const {
   observedPosition,
   distance,
@@ -218,7 +219,13 @@ function registerCraftItem(registry) {
               return {
                 status: 'blocked',
                 reason: 'missing_materials',
-                data: { item, count, missing, supplements: state.supplements },
+                data: {
+                  item,
+                  count,
+                  missing,
+                  supplements: state.supplements,
+                  material_request: createMaterialRequest({ task: 'craft.item', missing }),
+                },
               };
             }
             let supplemented;
@@ -236,6 +243,7 @@ function registerCraftItem(registry) {
                     missing,
                     supplements: state.supplements,
                     supplement_error: supErr.code,
+                    material_request: createMaterialRequest({ task: 'craft.item', missing }),
                   },
                 };
               }
@@ -256,6 +264,7 @@ function registerCraftItem(registry) {
                 missing,
                 supplements: state.supplements,
                 supplement: supplemented.reason || null,
+                material_request: createMaterialRequest({ task: 'craft.item', missing }),
               },
             };
           }

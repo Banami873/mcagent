@@ -68,6 +68,7 @@ function readJson(req) {
 function createHandler(session, options = {}) {
   const kernel = options.kernel || null;
   const l2 = options.l2 || null;
+  const needs = options.needs || null;
   const routes = {
     'GET /health': async () => ({
       ok: true,
@@ -178,7 +179,10 @@ function createHandler(session, options = {}) {
 
   if (kernel) {
     routes['GET /tasks/catalog'] = async () => ({ tasks: kernel.catalog() });
-    routes['GET /tasks/status'] = async () => kernel.status();
+    routes['GET /tasks/status'] = async () => {
+      const status = kernel.status();
+      return needs ? { ...status, needs: needs.list() } : status;
+    };
     routes['POST /tasks/run'] = async (req) => {
       const body = await readJson(req);
       const accepted = await kernel.start(body);
@@ -188,6 +192,32 @@ function createHandler(session, options = {}) {
       const body = await readJson(req);
       const result = await kernel.cancel(body.run_id, body.reason || 'cancelled');
       return { ok: true, ...result };
+    };
+  }
+
+  if (needs) {
+    // 缺料请求接口：外部采集脚本轮询取 items，备货完成或聊天播报后 ack。
+    routes['GET /tasks/needs'] = async (req) => {
+      let all = false;
+      try {
+        const url = new URL(req.url || '/', 'http://127.0.0.1');
+        all = url.searchParams.get('all') === '1' || url.searchParams.get('all') === 'true';
+      } catch (_) {
+        all = false;
+      }
+      return { ok: true, requests: needs.list({ all }) };
+    };
+    routes['POST /tasks/needs/ack'] = async (req) => {
+      const body = await readJson(req);
+      const id = typeof body.id === 'string' ? body.id.trim() : '';
+      if (!id) throw new HttpError(400, 'invalid_params', 'ack 需要 id');
+      const request = needs.ack(id, { by: body.by, note: body.note });
+      if (!request) throw new HttpError(404, 'not_found', `没有缺料请求 ${id}`);
+      return { ok: true, request };
+    };
+    routes['POST /tasks/needs/clear'] = async (req) => {
+      await readJson(req);
+      return { ok: true, ...needs.clear() };
     };
   }
 
@@ -287,7 +317,7 @@ function main() {
     session,
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
   });
-  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2 });
+  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs });
   server.listen(port, host, () => {
     console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);
   });
