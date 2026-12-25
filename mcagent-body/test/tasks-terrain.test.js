@@ -427,6 +427,30 @@ test('terrain.flatten 挖开含水方块放出的地表水：堵住水源、挖�
   assert.deepEqual(res.data.stock_delta, { dirt: -1, oak_fence: 1 });
 });
 
+test('terrain.flatten 目标面以上是开放水域（贴边多水源）时按 water_above_plane 直接阻塞，不动工', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  w.set(0, 64, 0, 'water', { water_source: true });
+  w.set(1, 64, 0, 'water', { water_source: true });
+  w.addItem('dirt', 8);
+  w.bot.entity.position = { x: 1, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-water-above', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'blocked');
+  assert.equal(res.reason, 'water_above_plane');
+  assert.equal(res.data.error_code, 'WATER_ABOVE_PLANE');
+  assert.equal(res.data.water.above_w, 2);
+  assert.equal(w.world.calls.filter((c) => ['dig', 'placeBlock', 'move'].includes(c[0])).length, 0);
+});
+
 test('terrain.flatten 深水（depth 6）：砂砾填底 + 普通方块手填，逐格消耗正确', async () => {
   const w = createWorld();
   const scope = { regions: [regionOf('deep', { x: 0, y: 54, z: 0 }, { x: 2, y: 67, z: 2 })] };

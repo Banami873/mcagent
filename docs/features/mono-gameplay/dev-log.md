@@ -1108,3 +1108,16 @@
      - 单测新增“挖开含水方块放出的地表水：堵住水源、挖回堵块，再填基准面以下的水”；`node --test test/tasks-terrain.test.js test/terrain-classification.test.js test/capabilities-inspect-craft.test.js test/smelt-provision.test.js` → **31 passed / 0 failed**。
 - **未验证 / 待办**：`smelt` 湿海绵烘干未实机；未 push；AstrBot 未重启；测试场仍保留。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`src/session.js`、`src/primitives/collect.js`、`src/terrain/survey.js`、`src/capabilities/index.js`、`test/tasks-terrain.test.js`。
+
+## 沼泽实地整平（用户自带测试服，2026-12-25）
+
+- **环境**：用户在 `127.0.0.1:25575` 自行启动测试服（同一世界/配置，日志 `tools/testserver/logs/latest.log`），残留控制台 HTTP 桥接 `25576` 用于 `/give`、`tellraw`；sidecar `8765` 连同一服，角色 `Mono_official` 生存模式，Peaceful。玩家 `Banami873` 把角色 tp 到沼泽 `(3814,63,7226)` 一带。按用户要求测试期物资直接 `/give`（`diamond_shovel/pickaxe/axe` 各 1、`dirt` 256），不让角色自采；角色经 `/chat` 发的斜杠指令不生效，物资/播报统一走 `25576`。
+- **实机暴露并修复的问题**：
+  1. **目标面以上是开放水域**：沼泽水面/地面约 y=62，`height≤62` 时水贴边且多水源，堵源不可行（挖开一格旁水立刻补回，坑被淹没）。P0 勘察新增 `aboveAtStart` 判定：存在基准面以上的水且不是“单个封闭水源” → 直接 `blocked water_above_plane`（`error_code: WATER_ABOVE_PLANE`，带水位统计与 detail）；单个封闭水源仍走堵源/排水。`height=63` 时水全部在基准面以下，可正常报价施工。
+  2. **挖开邻水方块后水流入坑**：`digTarget` 挖后检查六个邻面，出现水则标 `state.stale` 强制重查；P1 挖阶段若 survey 出现 `y>=W` 水格直接转 `drain`。
+  3. **站在水里寻路 `no_path`**：`avoid_water` 把水加入 `blocksToAvoid` 会让起点格本身被判不安全 → 改为只抬 `liquidCost=200`（`session.applyWaterAvoidance` 与 `collectBlock.movements` 同步）。
+  4. **远距离涉水 `move_timeout`**：15 秒固定超时不够；新增 `moveTimeoutFor`（按距离 15–60 秒），`approachTarget` 失败返回带 `at/pose/self` 的诊断数据。
+- **结果**：`live-swamp-15-5`（`swamp15b`，x 3804..3818 / z 7224..7238，y 55..67，`height: 63`）`succeeded`，约 106 秒：cut 3 / filled 15 / drained 134（全部 hand 泥土）/ verified 225 / `flatten_area_verified`；泥土净耗 148（256→107 后剩 43+64），额外捡到睡莲 3。探针核对：y=62 全部实心（dirt 119 + grass_block 106），y=63 无碰撞方块（仅剩短草/枯灌木/萤火虫灌木/藤蔓）。
+- **单测**：`node --test test/tasks-terrain.test.js` 20 passed；`node --test test/session.test.js test/tasks-terrain.test.js` 47 passed（新增“挖开含水方块放出的地表水：堵住水源、挖回堵块，再填基准面以下的水”、“目标面以上是开放水域（贴边多水源）时按 water_above_plane 直接阻塞”；`avoid_water` 断言改为 `blocksToAvoid.size === 0`）。
+- **未验证 / 待办**：沼泽 `height≤62` 围堤方案未实现（当前直接拒绝）；`smelt` 湿海绵烘干未实机；未 push；AstrBot 未重启。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`mcagent-body/src/session.js`、`test/tasks-terrain.test.js`、`test/session.test.js`。

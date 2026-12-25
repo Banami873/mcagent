@@ -628,8 +628,8 @@ test('move avoid_water 临时提高液体代价并在收口后恢复；status �
   const p = session.move({ x: 100, y: 64, z: 100, avoid_water: true, request_id: 'aw' });
   await new Promise((resolve) => setTimeout(resolve, 60));
   assert.equal(session.movements.liquidCost, 200);
-  assert.ok(session.movements.blocksToAvoid.has(9));
-  assert.ok(session.movements.blocksToAvoid.has(10));
+  // 只抬高液体代价、不把水加进 blocksToAvoid：否则站在水里/沼泽涉水时寻路起点被当成禁区直接 no_path。
+  assert.equal(session.movements.blocksToAvoid.size, 0);
   session.stop();
   const res = await p;
   assert.equal(res.result, 'stopped');

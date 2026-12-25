@@ -143,6 +143,13 @@ function eyeOf(pos) {
   return pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : null;
 }
 
+// 走到作业位的超时：按距离放宽（沼泽涉水很慢），下限 15 秒、上限 60 秒。
+function moveTimeoutFor(selfPos, target) {
+  if (!selfPos) return 30000;
+  const d = Math.hypot(selfPos.x - target.x, selfPos.y - target.y, selfPos.z - target.z);
+  return Math.min(60000, Math.max(15000, Math.round(d * 1800)));
+}
+
 // 挖格站位：在目标周围 2 格内找能触及目标的干燥站位（脚底实心、脚/头可通行）。
 // 优先级：与目标同层 > 低于目标（站在地面往上挖，不为了挖高处去爬方块堆）> 高于目标；
 // 同档取离角色最近的。站在目标格本身上绝不能作为站位。
@@ -482,10 +489,20 @@ function registerTerrainFlatten(registry) {
           if (!pose) {
             return { blocked: withData({ status: 'blocked', reason: 'no_work_pose', data: { at: pos } }) };
           }
-          const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
-            range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+          const poseTarget = { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 };
+          const moved = await approachTarget(ctx, poseTarget, {
+            range: 0, timeoutMs: moveTimeoutFor(selfPos, poseTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
           });
-          if (moved) return { blocked: moved };
+          if (moved) {
+            return {
+              blocked: withData(moved, {
+                at: pos,
+                pose,
+                self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null,
+                ...(moved.data && moved.data.detail ? { detail: moved.data.detail } : {}),
+              }),
+            };
+          }
           return { moved: true };
         }
         const name = bare((grid.blockAt(pos) || {}).name || '');
@@ -514,6 +531,15 @@ function registerTerrainFlatten(registry) {
         grid.set(pos, 'air');
         state.held = null;
         if (target.waterlogged) state.stale = true; // 挖开含水方块会放水，下一轮先整区重查
+        // 挖开紧邻水的方块可能让水流入坑里（沼泽/水边），下一轮先整区重查再决定继续挖还是排水。
+        if (!state.stale) {
+          for (const [, dx, dy, dz] of NEIGHBOR_FACES) {
+            if (cellInfo(grid, pos.x + dx, pos.y + dy, pos.z + dz) === 'water') {
+              state.stale = true;
+              break;
+            }
+          }
+        }
         if (countCut) state.cut += 1;
         state.actionsSinceRefresh += 1;
         state.pendingDrops.push(pos);
@@ -531,8 +557,9 @@ function registerTerrainFlatten(registry) {
         if (!eye || eyeDistance(eye, best.support) > REACH) {
           const pose = findPlacePose(grid, bounds, cell, selfPos, state.walkingY);
           if (!pose) return { blocked: withData({ status: 'blocked', reason: 'no_work_pose', data: { at: cell } }) };
-          const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
-            range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+          const poseTarget = { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 };
+          const moved = await approachTarget(ctx, poseTarget, {
+            range: 0, timeoutMs: moveTimeoutFor(selfPos, poseTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
           });
           if (moved) return { blocked: moved };
           guard.checkpoint(`pose:${blockKey(cell)}:${state.drained}:${state.filled}:${state.placed.gravel}:${state.placed.hand}:${state.placed.sponge}`);
@@ -599,6 +626,18 @@ function registerTerrainFlatten(registry) {
         const aboveCells = survey.waterCells.filter((c) => c.y >= W);
         if (aboveCells.length > 0) {
           const sources = aboveCells.filter((c) => c.source);
+          // 开放水域（多个水源且贴到区域边界）：堵不住，外面会一直流进来。
+          if (sources.length > 1 && sources.some((c) => isBoundaryColumn(c.x, c.z, bounds))) {
+            return withData({
+              status: 'blocked',
+              reason: 'water_above_plane',
+              data: {
+                option: state.option,
+                water: stats,
+                detail: 'open water at or above the walking plane touches the region boundary; raise height so water lies below the plane',
+              },
+            });
+          }
           if (sources.length > 0) {
             let unreachable = null;
             for (const source of sources) {
@@ -611,8 +650,9 @@ function registerTerrainFlatten(registry) {
                   && Math.floor(selfPos.z) === pose.z
                   && Math.floor(selfPos.y) === pose.y;
                 if (pose && !standingHere) {
-                  const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
-                    range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+                  const awayTarget = { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 };
+                  const moved = await approachTarget(ctx, awayTarget, {
+                    range: 0, timeoutMs: moveTimeoutFor(selfPos, awayTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
                   });
                   if (moved) return moved;
                   return undefined;
@@ -1047,6 +1087,23 @@ function registerTerrainFlatten(registry) {
             });
           }
           const stats = waterStats(survey, bounds);
+          // 勘察时就有水在目标面以上：只有“单个封闭水源”能堵源后挖掉；开放水域（贴边/多水源）会把坑淹掉，直接拒绝。
+          const aboveAtStart = survey.waterCells.filter((c) => c.y >= W);
+          if (aboveAtStart.length > 0) {
+            const aboveSources = aboveAtStart.filter((c) => c.source);
+            const singleEnclosed = aboveSources.length === 1 && !isBoundaryColumn(aboveSources[0].x, aboveSources[0].z, bounds);
+            if (!singleEnclosed) {
+              return withData({
+                status: 'blocked',
+                reason: 'water_above_plane',
+                data: {
+                  error_code: 'WATER_ABOVE_PLANE',
+                  water: stats,
+                  detail: `open water at or above the walking plane (y=${W}) touches the region boundary or has multiple sources; lowering the floor here would flood. Raise height so water lies below the plane.`,
+                },
+              });
+            }
+          }
           const fixedFill = params.fill !== undefined ? bare(params.fill) : null;
           const allowedName = (name) => (!scope.allowedBlocks || scope.allowedBlocks.has(name))
             && !(scope.protectedBlocks && scope.protectedBlocks.has(name));
@@ -1185,6 +1242,12 @@ function registerTerrainFlatten(registry) {
               reason: errorReason(survey.errorCode),
               data: { error_code: survey.errorCode, detail: survey.message },
             });
+          }
+          // 目标面以上出现水（挖开含水方块放出的水，或挖坑后从外部流进来的水）：立刻停挖，转排水阶段处理。
+          if (survey.waterCells.some((c) => c.y >= W)) {
+            state.phase = 'drain';
+            guard.checkpoint(`phase:drain-water:${state.cut}:${state.filled}:${state.drained}`);
+            return undefined;
           }
           const cut = orderCutByLayer(survey.cut);
           if (cut.length === 0) {
@@ -1337,8 +1400,9 @@ function registerTerrainFlatten(registry) {
               && Math.floor(selfPos.z) === pose.z
               && Math.floor(selfPos.y) === pose.y;
             if (pose && !standingHere) {
-              const moved = await approachTarget(ctx, { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 }, {
-                range: 0, timeoutMs: 15000, reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+              const asideTarget = { x: pose.x + 0.5, y: pose.y, z: pose.z + 0.5 };
+              const moved = await approachTarget(ctx, asideTarget, {
+                range: 0, timeoutMs: moveTimeoutFor(selfPos, asideTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
               });
               if (moved) return moved;
               guard.checkpoint(`step_aside:${blockKey(cell)}:${pose.x},${pose.y},${pose.z}:${state.filled}:${state.cut}`);

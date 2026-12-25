@@ -31,25 +31,14 @@ const HAZARD_BLOCKS = new Set([
 
 const WATER_BLOCK_NAMES = ['water', 'flowing_water', 'bubble_column'];
 
-// 临时让寻路避开/重罚水格：抬高 liquidCost，并把水方块加入 blocksToAvoid；返回恢复函数。
+// 临时让寻路避开/重罚水格：抬高 liquidCost。不能把水加进 blocksToAvoid——
+// 那样角色一旦站在水里（沼泽涉水/浅水坑）寻路起点就被判为不安全，直接 no_path；
+// 抬高液体代价已足够让它优先绕开深水，必要时仍可蹚浅水。
 function applyWaterAvoidance(bot, movements) {
-  const byName = bot && bot.registry && bot.registry.blocksByName ? bot.registry.blocksByName : null;
   const prevLiquidCost = movements.liquidCost;
   movements.liquidCost = 200;
-  const added = [];
-  if (byName && movements.blocksToAvoid instanceof Set) {
-    for (const name of WATER_BLOCK_NAMES) {
-      const def = byName[name];
-      if (!def || def.id === undefined) continue;
-      if (!movements.blocksToAvoid.has(def.id)) {
-        movements.blocksToAvoid.add(def.id);
-        added.push(def.id);
-      }
-    }
-  }
   return () => {
     movements.liquidCost = prevLiquidCost;
-    for (const id of added) movements.blocksToAvoid.delete(id);
   };
 }
 
@@ -299,18 +288,11 @@ class Session {
       // pathfinder 不暴露当前 movements，这里保留引用供潜行/开门按需调整。
       this.movements = movements;
       // mineflayer-collectblock 自带一份 Movements，并在每次 collect() 时把它设成
-      // pathfinder 的当前 movements（不会自动恢复）。这里同样收紧，并永久避水，
-      // 否则捡掉落物时会用默认设置搭桥、踩水甚至挖方块。
+      // pathfinder 的当前 movements（不会自动恢复）。这里同样收紧，并抬高液体代价
+      // （不把水放进 blocksToAvoid，否则沼泽里掉进水里的掉落物捡不到、站在水里也走不动）。
       const cbMv = bot.collectBlock && bot.collectBlock.movements;
       if (cbMv) {
         harden(cbMv);
-        if (typeof cbMv.blocksToAvoid === 'object' && typeof cbMv.blocksToAvoid.add === 'function') {
-          const byName = bot.registry && bot.registry.blocksByName ? bot.registry.blocksByName : null;
-          for (const name of WATER_BLOCK_NAMES) {
-            const def = byName ? byName[name] : null;
-            if (def && def.id !== undefined) cbMv.blocksToAvoid.add(def.id);
-          }
-        }
         cbMv.liquidCost = 200;
       }
       this.movementsApplied = true;
