@@ -4,6 +4,8 @@
 
 当前状态：**Gate 0 冒烟已在隔离测试服通过（2026-12-19，ADR 0001 §4.1）**：连接、发言、移动 10 秒后 `/stop`、踢出后自动重连、持续行走/空闲、手动退出 65 秒不重连，3 轮逐项通过，证据见 [`docs/features/mono-gameplay/evidence/gate0-2026-12-19/`](../docs/features/mono-gameplay/evidence/gate0-2026-12-19/)。U06/G01/G08 的正式验收证据仍需按 SPEC 单独整理。
 
+后续已落地：L1 原语（`src/capabilities/`）、L2 动作（`src/skills/l2/`）与内置高层任务（`src/tasks/builtins/`）；实机自测与修复记录见 [`dev-log.md`](../docs/features/mono-gameplay/dev-log.md)，`terrain.flatten` v2 的行为说明见 [`TERRAIN-FLATTEN.md`](../docs/features/mono-gameplay/TERRAIN-FLATTEN.md)。
+
 ## 路由
 
 | 路由 | 语义 |
@@ -15,19 +17,43 @@
 | `POST /stop` | 取消在途导航（`pathfinder.stop()` + `pathfinder.setGoal(null)`，走上游 `fullStop` 清控制状态并归零水平速度），幂等 |
 | `POST /quit` | 手动退出：断开且不重连（Gate 0 的“手动退出 60 秒不重连”用；`state` 保持 `quit`，记录 `last_exit_at/last_exit_reason`） |
 | `POST /login` | 把手动退出的角色重新上线（仅 `state=quit/manualExit` 可恢复；已在线/连接中幂等；意外断线仍由自动重连处理，返回 `409 not_manual_exit`） |
+| `POST /turn`、`/swim`、`/shield`、`/walk_through_door` | 转身、游泳、举盾、过门（L1 原语会话方法） |
+| `GET /inventory`、`POST /sort`、`/equip`、`/toss`、`/eat` | 背包读取、整理、装备、丢弃、进食 |
+| `POST /interact`、`/follow`、`/flee` | 交互方块/实体、跟随玩家、逃离威胁 |
+| `GET /l2/actions`、`POST /l2/run` | L2 动作目录与执行（`{action, params?, scope?, run_id?, timeout_ms?}`；未知动作 `400 unknown_action`） |
+| `GET /tasks/catalog`、`GET /tasks/status` | 内置任务目录、任务运行状态（含 `result_data`） |
+| `POST /tasks/run`、`POST /tasks/cancel` | 提交任务 `{task, params, scope?, run_id?}`、取消任务 `{run_id, reason?}` |
 
 未知路径一律 `404 unknown_path`；方法不匹配 `405`；请求体上限 8 KB；非回环来源 `403`。
+
+## 能力（`src/capabilities/`）
+
+- 基础能力（默认启用）：`move, follow, flee, swim, walk_through_door, turn, shield, interact, inventory, sort, equip, toss, eat`。
+- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。
+- `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
+- 权限范围 `scope`：`regions`、`places`、`allowedBlocks`、`protectedBlocks`、`allowDiscard`、`discardItems`、`attackRange`；写动作前校验，越界/受保护返回 `out_of_scope` / `protected_block` / `block_not_allowed`。
+
+## 内置任务（`src/tasks/builtins/`）
+
+| 任务 | 参数 | 说明 |
+|---|---|---|
+| `move.to` | `place` | 走到已登记地点 |
+| `inventory.unload` | — | 背包满时按 `discard_items` 清出空位 |
+| `woodcut.gather` | `region`、`species?`、`count?` | 找树、砍净、拾取、背包管理 |
+| `terrain.flatten` | `region`、`height?`、`fill?`、`option?`、`dry_run?` | 整平（观察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核），详见 [TERRAIN-FLATTEN.md](../docs/features/mono-gameplay/TERRAIN-FLATTEN.md) |
+| `build.structure` | `region`、`shape`、`width`、`height`、`length`、`material?`、`anchor?` | 房间/墙/塔/金字塔 |
+| `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单 |
 
 ## 运行
 
 ```bash
 cd E:/mcagent/mcagent-body
 npm install            # 首次；已带 .npmrc 指向官方源
-npm test               # 68 项单测，替身会话，不连服务器
+node --test test/<相关>.test.js   # 定向单测，替身会话，不连服务器；全量 `npm test` 由服主决定
 npm start              # 默认连 127.0.0.1:25575，角色 Mono_official，协议版本 26.3
 ```
 
-环境变量：`BODY_PORT`（默认 8765）、`BODY_HOST`（只允许回环）、`MC_HOST`、`MC_PORT`、`MC_USERNAME`、`MC_AUTH`（`offline`）、`MC_VERSION`（默认 `26.3`；实测 `version: false` 自动探测会直接断线）、`MC_RECONNECT`。
+环境变量：`BODY_PORT`（默认 8765）、`BODY_HOST`（只允许回环）、`MC_HOST`、`MC_PORT`、`MC_USERNAME`、`MC_AUTH`（`offline`）、`MC_VERSION`（默认 `26.3`；实测 `version: false` 自动探测会直接断线）、`MC_RECONNECT`、`MCAGENT_CAPABILITIES`（逗号分隔，默认仅基础能力；要跑任务需显式启用 `scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt` 中所需项，例如 `move,follow,flee,swim,walk_through_door,turn,shield,interact,inventory,sort,equip,toss,eat,scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt`）。
 
 启动前确认 8765 空闲：MCC 的桥接会占用同一端口，需先停 `Mcc.Cli.exe`。启动前也要确认测试服里没有残留的同名会话（同一时间只允许一个 mono 在线）。
 
@@ -39,4 +65,4 @@ npm start              # 默认连 127.0.0.1:25575，角色 Mono_official，协�
 
 ## 与验收的关系
 
-单测只覆盖路由白名单、参数校验、停止幂等与替身会话行为，**不等于** A 验收。实机证据按 ADR 0001 §4.1 的 Gate 0 与 SPEC U06/G01/G08 记录。
+单测只覆盖路由白名单、参数校验、停止幂等、替身会话与任务/能力逻辑（`test/*.test.js`），**不等于** A 验收。实机证据按 ADR 0001 §4.1 的 Gate 0 与 SPEC U06/G01/G08 记录；实机自测记录见 [`dev-log.md`](../docs/features/mono-gameplay/dev-log.md)。

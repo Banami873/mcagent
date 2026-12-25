@@ -1156,3 +1156,13 @@
   - `live-trees-15-4` 续跑 `succeeded` 191.2 秒：cut 121 / drained 53 / dike placed 8（累计 27）/ verified 225 / `trees_cut: 0`（树在前几轮已砍完）；探针确认无残留树方块、y=62 边界一圈实心+内部空、y=61 实心、堤外仍是水。
 - **未验证 / 待办**：`repeated_failure` 无 detail 的可诊断性待补；9x9 失败测试残留（3816..3824, 7262..7270 半成品堤）未清；`height=61` 未实机；未 push；AstrBot 未重启。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`mcagent-body/src/capabilities/index.js`、`mcagent-body/test/tasks-terrain.test.js`、`mcagent-body/test/capabilities.test.js`。
+
+## 补全文档：terrain.flatten 功能说明与 sidecar README（2026-12-25 续）
+
+- **背景**：用户“补全文档”。此前 `terrain.flatten` 只有 dev-log 流水记录，没有集中说明；`mcagent-body/README.md` 停留在 Gate 0 时期（68 项单测、只列 7 条路由，缺 L1/L2/任务路由、能力开关与内置任务表）。
+- **改动路径**：
+  - 新增 `docs/features/mono-gameplay/TERRAIN-FLATTEN.md`：参数表、能力要求、阶段流程（P0 勘察报价 → P0.2 trees → P0.5 dike → P1 dig → P2 drain → P3 fill → P4 verify）、围堤与砍树规则、触及/站位常量（`REACH=5.3`、`DIG_REACH=4.2`、`DIG_EYE_REACH=4.5`、`placeStandSpot`/`treeStandSpot`）、报价公式（`hand/gravel/sponge`）、`dry_run` 与成功结果字段、阻塞/失败原因表、已知限制、实机自测摘要。所有字段与常量按当前源码核对（含 `verifyDikeArea` 按列计数、`dry_run.trees` 为树方块数）。
+  - 更新 `mcagent-body/README.md`：路由表补 `/turn /swim /shield /walk_through_door /sort /equip /toss /eat /interact /follow /flee` 与 `/l2/actions /l2/run /tasks/catalog /tasks/status /tasks/run /tasks/cancel`；新增“能力”节（基础能力默认启用、`scan/dig/place/collect/attack/select_tool/look_at/inspect/craft/smelt` 默认关闭需 `MCAGENT_CAPABILITIES`、`dig` 眼距触及、scope 字段）与“内置任务”表（6 个任务及参数）；环境变量补 `MCAGENT_CAPABILITIES`；测试命令改为定向 `node --test test/<相关>.test.js`，去掉过时的“68 项单测”。
+- **测试**：纯文档改动，未改源码，未跑单测。
+- **未验证 / 待办**：SPEC/PRD/TODO 属验收与计划文档未改；文档内容需服主或独立复核过目；未 push。
+- **回退**：`git revert` 对应提交；涉及 `docs/features/mono-gameplay/TERRAIN-FLATTEN.md`、`mcagent-body/README.md`、`docs/features/mono-gameplay/dev-log.md`。
