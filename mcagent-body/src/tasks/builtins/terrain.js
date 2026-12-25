@@ -34,6 +34,8 @@ const MAX_REGION_SPAN = 32;
 const MAX_ITERATIONS = 4096;
 const BLOCK_ID_RE = /^(?:minecraft:)?[a-z0-9_]+$/;
 const FLUID_NAMES = new Set(['water', 'flowing_water', 'lava', 'flowing_lava']);
+// 水生植物方块（含水）：在网格里按水格处理。
+const WATER_PLANT_NAMES = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant']);
 const GRAVEL_CANDIDATES = ['gravel', 'sand', 'red_sand'];
 const ORDINARY_CANDIDATES = FILL_PREFERENCE;
 const OPTION_IDS = ['auto', 'gravel', 'sponge', 'hand'];
@@ -124,7 +126,7 @@ function cellInfo(grid, x, y, z) {
   const block = grid.blockAt({ x, y, z });
   if (!block) return 'unobserved';
   const name = bare(block.name);
-  if (name === 'water' || name === 'flowing_water') return 'water';
+  if (name === 'water' || name === 'flowing_water' || WATER_PLANT_NAMES.has(name)) return 'water';
   if (name === 'lava' || name === 'flowing_lava') return 'lava';
   if (name === 'air' || name === 'cave_air' || name === 'void_air') return 'passable';
   if (block.boundingBox === 'empty') return 'passable';
@@ -271,6 +273,18 @@ function isBoundaryColumn(x, z, bounds) {
   return x === bounds.minX || x === bounds.maxX || z === bounds.minZ || z === bounds.maxZ;
 }
 
+// 围堤圈：区域边界列在 [base, top] 的格子（已有实心保留，水/空补普通方块），挡住区域外高于基准面的水。
+function dikeRingCells(bounds, base, top) {
+  const cells = [];
+  for (let z = bounds.minZ; z <= bounds.maxZ; z += 1) {
+    for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
+      if (!isBoundaryColumn(x, z, bounds)) continue;
+      for (let y = base; y <= top; y += 1) cells.push({ x, y, z });
+    }
+  }
+  return cells;
+}
+
 // 目标格是否正被角色自己占着（脚或头所在格）。
 function occupies(selfPos, cell) {
   if (!selfPos) return false;
@@ -280,12 +294,15 @@ function occupies(selfPos, cell) {
 }
 
 // 方案报价：gravel（砂砾/沙子 + 普通方块，优先）→ sponge（海绵 + 围堰/回填）→ hand（纯手填，水深均 ≤ 4）。
-function buildOptions(survey, stats, ordinaryAccepts, gravelAccepts = GRAVEL_CANDIDATES) {
+// extras.dikeNeed：外围围堤需放的普通方块数（永久留在边界列）；extras.plugNeed：目标面以上内部水源要临时堵住的方块数（抽干后挖回）。
+function buildOptions(survey, stats, ordinaryAccepts, gravelAccepts = GRAVEL_CANDIDATES, extras = {}) {
   const fillCount = survey.fill.length;
-  const handNeed = stats.hand + fillCount;
+  const dikeNeed = Math.max(0, Math.ceil(Number(extras.dikeNeed) || 0));
+  const plugNeed = Math.max(0, Math.ceil(Number(extras.plugNeed) || 0));
+  const handNeed = stats.hand + fillCount + dikeNeed + plugNeed;
   const gravelNeed = stats.deep;
   const spongeNeed = stats.total > 0 ? Math.max(1, Math.ceil(stats.total / 45)) : 0;
-  const spongeOrdinaryNeed = fillCount + stats.below_w;
+  const spongeOrdinaryNeed = fillCount + stats.below_w + dikeNeed;
   const ordinaryNeed = (count) => (count > 0
     ? [{ item: ordinaryAccepts[0], accepts: ordinaryAccepts, count }]
     : []);
@@ -366,6 +383,7 @@ function registerTerrainFlatten(registry) {
       if (!Number.isInteger(state.filled)) state.filled = 0;
       if (!Number.isInteger(state.drained)) state.drained = 0;
       if (!Number.isInteger(state.wet_sponge)) state.wet_sponge = 0;
+      if (!Number.isInteger(state.dikePlaced)) state.dikePlaced = 0;
       if (!Array.isArray(state.plugs)) state.plugs = [];
       if (!Number.isInteger(state.flowWaits)) state.flowWaits = 0;
       if (!Number.isInteger(state.actionsSinceRefresh)) state.actionsSinceRefresh = 0;
@@ -384,6 +402,7 @@ function registerTerrainFlatten(registry) {
         drained: state.drained,
         placed: { ...state.placed },
         wet_sponge: state.wet_sponge,
+        ...(state.dike ? { dike: { top: state.dike.top, placed: state.dikePlaced || 0 } } : {}),
       });
       const withData = (failed, extra) => ({
         ...failed,
@@ -414,6 +433,21 @@ function registerTerrainFlatten(registry) {
         grid.applyInspection(res.inspected);
         return null;
       };
+
+      // 围堤相关判定：边界列 [base, top] 是围堤格（保留实心、不挖）；目标面以上内部水源需要临时堵块。
+      const isDikePos = (pos) => Boolean(state.dike)
+        && isBoundaryColumn(pos.x, pos.z, bounds)
+        && pos.y >= state.dike.base
+        && pos.y <= state.dike.top;
+      const cutOf = (survey) => (state.dike ? survey.cut.filter((c) => !isDikePos(c)) : survey.cut);
+      const ringNeedOf = () => {
+        if (!state.dike) return { need: 0, cells: [] };
+        const cells = dikeRingCells(bounds, state.dike.base, state.dike.top);
+        const pending = cells.filter((c) => cellInfo(grid, c.x, c.y, c.z) !== 'solid');
+        return { need: pending.length, cells };
+      };
+      const plugNeedOf = (survey, W) => survey.waterCells
+        .filter((c) => c.y >= W && c.source && !isBoundaryColumn(c.x, c.z, bounds)).length;
 
       const stockDelta = (inventory) => {
         const after = inventoryMap(inventory);
@@ -561,7 +595,7 @@ function registerTerrainFlatten(registry) {
           const moved = await approachTarget(ctx, poseTarget, {
             range: 0, timeoutMs: moveTimeoutFor(selfPos, poseTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
           });
-          if (moved) return { blocked: moved };
+          if (moved) return { blocked: withData(moved, { at: cell, spot: poseTarget, self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null }) };
           guard.checkpoint(`pose:${blockKey(cell)}:${state.drained}:${state.filled}:${state.placed.gravel}:${state.placed.hand}:${state.placed.sponge}`);
           return { moved: true };
         }
@@ -965,9 +999,43 @@ function registerTerrainFlatten(registry) {
         return undefined;
       };
 
+      // 围堤模式的复核：内部列按常规整平（脚底实心、W..W+2 可通行）；
+      // 边界列是保留的堤身：W..dikeTop 实心、dikeTop+1..dikeTop+2 可通行。
+      const verifyDikeArea = (W) => {
+        const dike = state.dike;
+        const mismatches = [];
+        let inspected = 0;
+        let verified = 0;
+        for (let z = bounds.minZ; z <= bounds.maxZ; z += 1) {
+          for (let x = bounds.minX; x <= bounds.maxX; x += 1) {
+            inspected += 1;
+            const ring = isBoundaryColumn(x, z, bounds);
+            const top = ring ? dike.top : W - 1;
+            let ok = cellInfo(grid, x, W - 1, z) === 'solid';
+            for (let y = W; y <= top && ok; y += 1) {
+              if (cellInfo(grid, x, y, z) !== 'solid') ok = false;
+            }
+            for (let y = Math.max(W, top + 1); y <= (ring ? top + 2 : W + 2) && ok; y += 1) {
+              if (cellInfo(grid, x, y, z) !== 'passable') ok = false;
+            }
+            if (ok) verified += 1;
+            else if (mismatches.length < 64) mismatches.push({ position: { x, y: W, z }, column: { x, z }, ring });
+          }
+        }
+        return {
+          ok: mismatches.length === 0,
+          data: { bounds, walkingY: W, inspected, verified, mismatches },
+        };
+      };
+
       const phaseDrain = async (survey, stats, obs, guard) => {
         const ordinaryAccepts = state.ordinaryAccepts || ORDINARY_CANDIDATES;
-        const quoted = quoteOptions(buildOptions(survey, stats, ordinaryAccepts, state.gravelAccepts || GRAVEL_CANDIDATES), obs.inventory);
+        const W = state.walkingY;
+        const extras = { dikeNeed: ringNeedOf().need, plugNeed: plugNeedOf(survey, W) };
+        const quoted = quoteOptions(
+          buildOptions(survey, stats, ordinaryAccepts, state.gravelAccepts || GRAVEL_CANDIDATES, extras),
+          obs.inventory,
+        );
         const option = quoted.options.find((o) => o.id === state.option);
         if (option && option.applicable === false) {
           return withData({
@@ -1087,21 +1155,22 @@ function registerTerrainFlatten(registry) {
             });
           }
           const stats = waterStats(survey, bounds);
-          // 勘察时就有水在目标面以上：只有“单个封闭水源”能堵源后挖掉；开放水域（贴边/多水源）会把坑淹掉，直接拒绝。
+          // 勘察时就有水在目标面以上：
+          // - 水贴到区域边界（外围有水）→ 自动围堤：边界列在 [W, top] 保留/补齐实心方块挡住外部水，围堤永久保留；
+          // - 只在内部（封闭水源）→ 交给排水阶段逐格堵源，抽干后挖回，不留墙。
           const aboveAtStart = survey.waterCells.filter((c) => c.y >= W);
           if (aboveAtStart.length > 0) {
-            const aboveSources = aboveAtStart.filter((c) => c.source);
-            const singleEnclosed = aboveSources.length === 1 && !isBoundaryColumn(aboveSources[0].x, aboveSources[0].z, bounds);
-            if (!singleEnclosed) {
-              return withData({
-                status: 'blocked',
-                reason: 'water_above_plane',
-                data: {
-                  error_code: 'WATER_ABOVE_PLANE',
-                  water: stats,
-                  detail: `open water at or above the walking plane (y=${W}) touches the region boundary or has multiple sources; lowering the floor here would flood. Raise height so water lies below the plane.`,
-                },
-              });
+            const boundaryAbove = aboveAtStart.filter((c) => isBoundaryColumn(c.x, c.z, bounds));
+            if (boundaryAbove.length > 0) {
+              const top = boundaryAbove.reduce((max, c) => Math.max(max, c.y), W);
+              if (top + 2 > bounds.maxY) {
+                return withData({
+                  status: 'blocked',
+                  reason: 'unsafe_geometry',
+                  data: { detail: `dike top y=${top} needs headroom up to y=${top + 2} inside the authorized bounds` },
+                });
+              }
+              state.dike = { base: W, top };
             }
           }
           const fixedFill = params.fill !== undefined ? bare(params.fill) : null;
@@ -1124,13 +1193,25 @@ function registerTerrainFlatten(registry) {
               data: { ...dataOf(), item: ordinaryBase[0], candidates: ordinaryBase },
             };
           }
-          const quoted = quoteOptions(buildOptions(survey, stats, ordinaryAccepts.length > 0 ? ordinaryAccepts : ordinaryBase, gravelAccepts.length > 0 ? gravelAccepts : GRAVEL_CANDIDATES), obs.inventory);
+          const dikeNeed = state.dike ? ringNeedOf().need : 0;
+          const plugNeed = plugNeedOf(survey, W);
+          const cutCells = cutOf(survey);
+          const quoted = quoteOptions(
+            buildOptions(
+              survey,
+              stats,
+              ordinaryAccepts.length > 0 ? ordinaryAccepts : ordinaryBase,
+              gravelAccepts.length > 0 ? gravelAccepts : GRAVEL_CANDIDATES,
+              { dikeNeed, plugNeed },
+            ),
+            obs.inventory,
+          );
           state.stats = stats;
           state.fixedFill = fixedFill;
           state.ordinaryAccepts = ordinaryAccepts.length > 0 ? ordinaryAccepts : ordinaryBase;
           state.gravelAccepts = gravelAccepts.length > 0 ? gravelAccepts : GRAVEL_CANDIDATES;
           state.quoted = quoted;
-          state.cutCells = survey.cut.length;
+          state.cutCells = cutCells.length;
           state.fillCells = survey.fill.length;
 
           if (params.dry_run === true) {
@@ -1141,9 +1222,10 @@ function registerTerrainFlatten(registry) {
                 dry_run: true,
                 walking_y: W,
                 bounds,
-                cut_cells: survey.cut.length,
+                cut_cells: cutCells.length,
                 fill_cells: survey.fill.length,
                 water: stats,
+                dike: state.dike ? { top: state.dike.top, cells: dikeNeed, blocks_needed: dikeNeed, plug_cells: plugNeed } : null,
                 options: quoted.options,
                 recommended: quoted.recommended,
                 closest: quoted.closest,
@@ -1171,7 +1253,7 @@ function registerTerrainFlatten(registry) {
                 data: {
                   ...dataOf(),
                   water: stats,
-                  cut_cells: survey.cut.length,
+                  cut_cells: cutCells.length,
                   fill_cells: survey.fill.length,
                   missing: missingOf(focus),
                   options: quoted.options,
@@ -1205,7 +1287,7 @@ function registerTerrainFlatten(registry) {
                   ...dataOf(),
                   option: requested,
                   water: stats,
-                  cut_cells: survey.cut.length,
+                  cut_cells: cutCells.length,
                   fill_cells: survey.fill.length,
                   missing: missingOf(opt),
                   options: quoted.options,
@@ -1227,9 +1309,108 @@ function registerTerrainFlatten(registry) {
             };
           }
           state.ready = true;
-          state.phase = 'dig';
+          state.phase = state.dike && ringNeedOf().need > 0 ? 'dike' : 'dig';
           guard.checkpoint(`survey:${W}:${state.cutCells}:${state.fillCells}:${stats.total}:${state.option}`);
           return undefined;
+        }
+
+        // ---------- P0.5 围堤：外围有水时沿区域边界列筑墙，挡住外部高水位 ----------
+        if (state.phase === 'dike') {
+          const W = state.walkingY;
+          const dike = state.dike;
+          if (!dike) {
+            state.phase = 'dig';
+            return undefined;
+          }
+          const ring = dikeRingCells(bounds, dike.base, dike.top);
+          const pending = ring.filter((c) => cellInfo(grid, c.x, c.y, c.z) !== 'solid');
+          if (pending.length === 0) {
+            state.stale = true; // 下一轮整区重查，确认围堤闭合后再开挖
+            state.phase = 'dig';
+            guard.checkpoint(`dike_done:${state.dikePlaced}:${W}`);
+            return undefined;
+          }
+          const selfPos = observedPosition(obs);
+          const eye = eyeOf(selfPos);
+          const item = pickItem(obs.inventory, state.ordinaryAccepts || ORDINARY_CANDIDATES, state.fixedFill);
+          if (!item || inventoryCount(obs.inventory, item) <= 0) {
+            return withData({
+              status: 'blocked',
+              reason: 'missing_materials',
+              data: {
+                option: state.option,
+                missing: [{ item: item || 'dirt', need: pending.length, have: 0, shortfall: pending.length }],
+                detail: 'dike ring needs ordinary blocks',
+              },
+            });
+          }
+          const innerOf = (cell) => ({
+            x: cell.x === bounds.minX ? cell.x + 1 : (cell.x === bounds.maxX ? cell.x - 1 : cell.x),
+            z: cell.z === bounds.minZ ? cell.z + 1 : (cell.z === bounds.maxZ ? cell.z - 1 : cell.z),
+          });
+          // 内侧相邻格的落脚高度：格子在基准面是实心（未挖的草方块/堤块）就站到它上面，是水/空气就踩在基准面。
+          const innerSpot = (inner) => ({
+            x: inner.x + 0.5,
+            y: cellInfo(grid, inner.x, W, inner.z) === 'solid' ? W + 1 : W,
+            z: inner.z + 0.5,
+          });
+          const standOn = pending.find((c) => occupies(selfPos, c));
+          if (standOn) {
+            // 站在待筑堤的边界格上：先挪到内侧相邻格，下一轮再放。
+            const spot = innerSpot(innerOf(standOn));
+            const moved = await approachTarget(ctx, spot, {
+              range: 0, timeoutMs: moveTimeoutFor(selfPos, spot), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+            });
+            if (moved) return withData(moved);
+            guard.checkpoint(`dike_step:${blockKey(standOn)}:${state.dikePlaced}`);
+            return undefined;
+          }
+          let chosen = null;
+          let nearest = null;
+          for (const cell of pending) {
+            const faces = solidNeighborFaces(grid, cell);
+            if (faces.length === 0) continue;
+            const ordered = sortFacesByEye(faces, eye);
+            const reachable = Boolean(eye) && eyeDistance(eye, ordered[0].support) <= REACH;
+            const dist = selfPos ? Math.hypot(cell.x + 0.5 - selfPos.x, cell.y - selfPos.y, cell.z + 0.5 - selfPos.z) : 0;
+            if (reachable) {
+              chosen = { cell, faces };
+              break;
+            }
+            if (!nearest || dist < nearest.dist) nearest = { cell, faces, dist };
+          }
+          if (chosen) {
+            const wasWater = cellInfo(grid, chosen.cell.x, chosen.cell.y, chosen.cell.z) === 'water';
+            const outcome = await placeCell(chosen.cell, chosen.faces, item, obs, guard, { mode: 'dike' });
+            if (outcome.blocked) return outcome.blocked;
+            if (outcome.moved || outcome.skipped) return undefined;
+            grid.set(chosen.cell, item);
+            state.placed.hand += 1;
+            if (wasWater) state.drained += 1;
+            state.dikePlaced += 1;
+            state.actionsSinceRefresh += 1;
+            ctx.progress({
+              step: 'dike', at: chosen.cell, block: item, mode: 'dike',
+              placed: state.dikePlaced, remaining: pending.length - 1,
+            });
+            guard.checkpoint(`dike:${blockKey(chosen.cell)}:${state.dikePlaced}:${state.drained}`);
+            return undefined;
+          }
+          if (nearest) {
+            // 够不到：先走到围堤格内侧相邻格，下一轮再放。
+            const spot = innerSpot(innerOf(nearest.cell));
+            const moved = await approachTarget(ctx, spot, {
+              range: 0, timeoutMs: moveTimeoutFor(selfPos, spot), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+            });
+            if (moved) return withData(moved, { at: nearest.cell, spot, self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null });
+            guard.checkpoint(`dike_walk:${blockKey(nearest.cell)}:${state.dikePlaced}`);
+            return undefined;
+          }
+          return withData({
+            status: 'blocked',
+            reason: 'no_work_pose',
+            data: { at: pending[0], detail: 'dike ring cell has no reachable placement support' },
+          });
         }
 
         // ---------- P1 按层挖高 ----------
@@ -1243,13 +1424,19 @@ function registerTerrainFlatten(registry) {
               data: { error_code: survey.errorCode, detail: survey.message },
             });
           }
+          // 围堤还没闭合（刷新后发现缺口）：先补围堤再挖。
+          if (state.dike && ringNeedOf().need > 0) {
+            state.phase = 'dike';
+            guard.checkpoint(`phase:dike:${state.dikePlaced}:${state.drained}`);
+            return undefined;
+          }
           // 目标面以上出现水（挖开含水方块放出的水，或挖坑后从外部流进来的水）：立刻停挖，转排水阶段处理。
           if (survey.waterCells.some((c) => c.y >= W)) {
             state.phase = 'drain';
             guard.checkpoint(`phase:drain-water:${state.cut}:${state.filled}:${state.drained}`);
             return undefined;
           }
-          const cut = orderCutByLayer(survey.cut);
+          const cut = orderCutByLayer(cutOf(survey));
           if (cut.length === 0) {
             if (state.pendingDrops.length > 0) {
               await collectBatch();
@@ -1317,7 +1504,7 @@ function registerTerrainFlatten(registry) {
               data: { error_code: survey.errorCode, detail: survey.message },
             });
           }
-          const above = orderCutByLayer(survey.cut);
+          const above = orderCutByLayer(cutOf(survey));
           if (above.length > 0) {
             const res = await digTarget(above[0], obs, guard);
             if (res.blocked) return res.blocked;
@@ -1446,12 +1633,14 @@ function registerTerrainFlatten(registry) {
               data: { error_code: survey.errorCode, detail: survey.message },
             });
           }
-          if (survey.waterCells.length > 0 || survey.cut.length > 0 || survey.fill.length > 0) {
-            state.phase = survey.waterCells.length > 0 ? 'drain' : (survey.cut.length > 0 ? 'dig' : 'fill');
-            guard.checkpoint(`rework:${state.phase}:${survey.waterCells.length}:${survey.cut.length}:${survey.fill.length}:${state.cut}:${state.filled}:${state.drained}`);
+          const remainingCut = cutOf(survey);
+          if (survey.waterCells.length > 0 || remainingCut.length > 0 || survey.fill.length > 0) {
+            state.phase = survey.waterCells.length > 0 ? 'drain' : (remainingCut.length > 0 ? 'dig' : 'fill');
+            guard.checkpoint(`rework:${state.phase}:${survey.waterCells.length}:${remainingCut.length}:${survey.fill.length}:${state.cut}:${state.filled}:${state.drained}`);
             return undefined;
           }
-          const verify = verifyFlattenArea(grid, bounds, W);
+          // 围堤模式：边界列在 [W, top] 是保留的堤身，内部列照常整平复核。
+          const verify = state.dike ? verifyDikeArea(W) : verifyFlattenArea(grid, bounds, W);
           if (!verify.ok) {
             const reason = errorReason(verify.errorCode);
             return withData({
@@ -1477,6 +1666,7 @@ function registerTerrainFlatten(registry) {
               drained: state.drained,
               placed: { ...state.placed },
               wet_sponge: state.wet_sponge,
+              ...(state.dike ? { dike: { top: state.dike.top, placed: state.dikePlaced } } : {}),
               columns: width * length,
               inspected: verify.data ? verify.data.inspected : null,
               verified: verify.data ? verify.data.verified : null,

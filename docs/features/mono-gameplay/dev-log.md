@@ -1121,3 +1121,22 @@
 - **单测**：`node --test test/tasks-terrain.test.js` 20 passed；`node --test test/session.test.js test/tasks-terrain.test.js` 47 passed（新增“挖开含水方块放出的地表水：堵住水源、挖回堵块，再填基准面以下的水”、“目标面以上是开放水域（贴边多水源）时按 water_above_plane 直接阻塞”；`avoid_water` 断言改为 `blocksToAvoid.size === 0`）。
 - **未验证 / 待办**：沼泽 `height≤62` 围堤方案未实现（当前直接拒绝）；`smelt` 湿海绵烘干未实机；未 push；AstrBot 未重启。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`mcagent-body/src/session.js`、`test/tasks-terrain.test.js`、`test/session.test.js`。
+
+## 外围有水自动围堤（2026-12-25 续）
+
+- **需求**：用户“若外围有水，自动做围堤”——目标面以上有贴边开放水时不再按 `water_above_plane` 拒绝，改为自动沿区域边界列筑堤，挡住外部水后抽干内部。
+- **实现**：
+  - `terrain.js` P0：`aboveAtStart` 有贴边水 → `state.dike = { base: W, top: max(贴边水 y) }`（`top+2 > bounds.maxY` 报 `unsafe_geometry`）；围堤圈 = 边界列 × y∈[W, top]，已有实心保留且不计 cut，水/空补普通方块（永久堤身，计入 `placed.hand`、水格计入 `drained`、`dike.placed`）。
+  - 新增 P0.5 `dike` 阶段：先筑堤再开挖；够不到时走到围堤格内侧相邻格（落脚 y 按内侧格实心/水区分 `W+1`/`W`）；站在待筑堤格上先让开；围堤未闭合时 P1 退回 dike。
+  - 报价 `buildOptions(..., extras)`：普通方块需求 = `stats.hand + fillCount + dikeNeed + plugNeed`（sponge = `fillCount + below_w + dikeNeed`）；`dry_run` 输出 `dike: { top, cells, blocks_needed, plug_cells }`。
+  - 围堤闭合后内部目标面以上水源走现有堵源流程（逐格堵住→抽干→挖回恢复空气）；复核 `verifyDikeArea`：内部列 W-1 实心、W..W+2 可通行，边界列 W..dikeTop 实心、dikeTop+1..dikeTop+2 可通行。
+  - 含水植物（`seagrass/tall_seagrass/kelp/kelp_plant`）：`survey.js` 当水格且 `source: true`，`terrain.js` `cellInfo` 当 `water`。否则抽干挖回堵块时海草格会重新冒出新水源（`live-dike-9-1` 暴露：水在 (3817,62,7266) 反复出现，最后 `move_timeout`）。
+  - `placeCell` 移动失败带 `at/spot/self` 诊断。
+- **单测**：`tasks-terrain.test.js` 21 项（新增围堤成功、海草水源、围堤缺料报价 3 项；删除原 `water_above_plane` 阻塞用例）；`tasks-terrain + terrain-classification + terrain-verification + terrain-schema + terrain-geometry + capabilities-inspect-craft + smelt-provision + session` → **75 passed**。
+- **实机**（用户测试服 25575 / 控制台桥接 25576 / sidecar 8765）：
+  - `live-dike-9-2`（3800..3808, 7258..7266，`height: 62`）`succeeded` 89.7 秒：dike 18 / drained 47 / cut 20 / verified 81；探针 y=62 一圈堤+内部全空、y=61 实心。
+  - `live-dike-15-1` 首跑 dike 15/27 后 `failed no_path`（围堤移动落点 y 写死 W，内侧格是未挖草方块时目标落在实心内）→ 修 `innerSpot` 按内侧格实心/水取 y。
+  - 15x15 地块（3796..3810, 7231..7245）树冠约 125 格，测试前用控制台 `/fill 3796 63 7231 3810 72 7245 air` 清树、`/give Mono_official dirt 128` 补料（测试布置）；清树后 dry_run：cut 87 / water 109 / dike 27 / plug 82 / need 109。
+  - `live-dike-15-2` 续跑 `succeeded` 199.9 秒：dike placed 12（累计 27）/ drained 94（12 堤 + 82 堵源）/ cut 87 / verified 225 / stock_delta `{ dirt: +67, oak_log: +1 }`；探针 y=62 边界 56 格全实心、内部 13x13 全空、y=61 实心（部分 clay），堤外 y=62 仍是水、堤内干燥。
+- **未验证 / 待办**：沼泽树冠高处方块（y≥68）在当前 `dig` 脚距 4.5 触及下挖不到，含树 15x15 未做免清树实机；`height=61`（两格高围堤）未实机；未 push；AstrBot 未重启。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`mcagent-body/src/terrain/survey.js`、`mcagent-body/test/tasks-terrain.test.js`。

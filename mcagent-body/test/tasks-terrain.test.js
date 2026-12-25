@@ -44,7 +44,7 @@ function createWorld() {
     const block = {
       name,
       position: { x, y, z },
-      boundingBox: name === 'air' || name === 'water' ? 'empty' : 'block',
+      boundingBox: ['air', 'water', 'seagrass', 'tall_seagrass', 'kelp'].includes(name) ? 'empty' : 'block',
       ...(extra || {}),
     };
     // 水源格按真实方块属性暴露 level=0，走 inspect 的水源识别。
@@ -427,7 +427,7 @@ test('terrain.flatten 挖开含水方块放出的地表水：堵住水源、挖�
   assert.deepEqual(res.data.stock_delta, { dirt: -1, oak_fence: 1 });
 });
 
-test('terrain.flatten 目标面以上是开放水域（贴边多水源）时按 water_above_plane 直接阻塞，不动工', async () => {
+test('terrain.flatten 外围有水（目标面以上贴边开放水）自动围堤：保留已有边界实心、补齐边界缺口、内部水源堵住挖回', async () => {
   const w = createWorld();
   for (let x = 0; x <= 2; x += 1) {
     for (let z = 0; z <= 2; z += 1) {
@@ -436,18 +436,92 @@ test('terrain.flatten 目标面以上是开放水域（贴边多水源）时按 
       w.set(x, 63, z, 'stone');
     }
   }
-  w.set(0, 64, 0, 'water', { water_source: true });
-  w.set(1, 64, 0, 'water', { water_source: true });
+  // 边界列 (0,64,0) 已有实心草方块（保留为堤身），其余边界列与内部 (1,1) 都是基准面以上的水源
+  w.set(0, 64, 0, 'grass_block');
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      if (x === 0 && z === 0) continue;
+      w.set(x, 64, z, 'water', { water_source: true });
+    }
+  }
   w.addItem('dirt', 8);
   w.bot.entity.position = { x: 1, y: 64, z: 1 };
   const runtime = w.transport();
   const res = await runtime.kernel.submit({
-    run_id: 'f-water-above', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+    run_id: 'f-water-dike', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.deepEqual(res.data.dike, { top: 64, placed: 7 });
+  assert.equal(res.data.cut, 0, '已有边界实心保留为堤身，不挖');
+  // 边界列全部实心：已有草方块保留，其余 7 格补泥土
+  assert.equal(w.nameAt(0, 64, 0), 'grass_block');
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      if (x === 0 && z === 0) continue;
+      if (x === 1 && z === 1) continue;
+      assert.equal(w.nameAt(x, 64, z), 'dirt', `边界 (${x}, ${z}) 应为堤身`);
+    }
+  }
+  // 内部水源临时堵住后挖回，恢复为空气
+  assert.equal(w.nameAt(1, 64, 1), 'air');
+  // 7 块围堤永久消耗，临时堵块挖回
+  assert.deepEqual(res.data.stock_delta, { dirt: -7 });
+  assert.equal(res.data.verified, 9);
+});
+
+test('terrain.flatten 围堤模式把含水植物（海草）当水源处理：堵住后挖回，不留渗水点', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      if (x === 1 && z === 1) continue;
+      w.set(x, 64, z, 'water', { water_source: true });
+    }
+  }
+  w.set(1, 64, 1, 'seagrass'); // 含水的海草，不是 water 方块但相当于水源
+  w.addItem('dirt', 9);
+  w.bot.entity.position = { x: 1, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-dike-seagrass', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.deepEqual(res.data.dike, { top: 64, placed: 8 });
+  assert.equal(w.nameAt(1, 64, 1), 'air');
+  assert.deepEqual(res.data.stock_delta, { dirt: -8 });
+});
+
+test('terrain.flatten 围堤缺料时按 missing_materials 阻塞并报价（含围堤与临时堵块）', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 61, z, 'stone');
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 64, z, 'water', { water_source: true });
+    }
+  }
+  w.addItem('dirt', 3);
+  w.bot.entity.position = { x: 1, y: 64, z: 1 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-water-dike-short', task: 'terrain.flatten', params: { region: 'pad', height: 64 }, scope: SCOPE,
   });
   assert.equal(res.status, 'blocked');
-  assert.equal(res.reason, 'water_above_plane');
-  assert.equal(res.data.error_code, 'WATER_ABOVE_PLANE');
-  assert.equal(res.data.water.above_w, 2);
+  assert.equal(res.reason, 'missing_materials');
+  const dirtNeed = res.data.options.find((o) => o.id === 'hand').needs.find((n) => n.item === 'dirt');
+  assert.equal(dirtNeed.need, 9, '8 格围堤 + 1 格临时堵块');
+  assert.equal(dirtNeed.shortfall, 6);
   assert.equal(w.world.calls.filter((c) => ['dig', 'placeBlock', 'move'].includes(c[0])).length, 0);
 });
 

@@ -7,6 +7,8 @@ const { classifyObservedBlock } = require('./classification');
 
 const WATER_NAMES = new Set(['water', 'flowing_water']);
 const LAVA_NAMES = new Set(['lava', 'flowing_lava']);
+// 水生植物（海草/海带）在方块表里是可穿过的植物方块，但含水（相当于水源）；沼泽排水必须把它们当水格处理，否则会从这些格重新渗水。
+const WATER_PLANT_NAMES = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant']);
 
 function bare(name) {
   return String(name || '').replace(/^minecraft:/, '');
@@ -14,6 +16,10 @@ function bare(name) {
 
 function isWaterBlock(block) {
   return Boolean(block) && WATER_NAMES.has(bare(block.name));
+}
+
+function isWaterPlantBlock(block) {
+  return Boolean(block) && WATER_PLANT_NAMES.has(bare(block.name));
 }
 
 function isLavaBlock(block) {
@@ -68,14 +74,16 @@ function surveyArea(view, bounds, walkingY) {
         if (state === 'unobserved') {
           return fail('WORLD_NOT_OBSERVED', `terrain cell (${x}, ${y}, ${z}) is not loaded yet`, { at: { x, y, z } });
         }
-        if (state === 'fluid') {
+        const plantWater = state === 'passable' && isWaterPlantBlock(block);
+        if (state === 'fluid' || plantWater) {
           if (isLavaBlock(block)) {
             return fail('LAVA_HAZARD', `terrain cell (${x}, ${y}, ${z}) contains lava`, { at: { x, y, z } });
           }
-          if (!isWaterBlock(block)) {
+          if (!plantWater && !isWaterBlock(block)) {
             return fail('UNBREAKABLE_BLOCK', `unknown fluid at (${x}, ${y}, ${z})`, { at: { x, y, z } });
           }
-          waterCells.push({ x, y, z, ...(isWaterSource(block) ? { source: true } : {}) });
+          const source = plantWater || isWaterSource(block);
+          waterCells.push({ x, y, z, ...(source ? { source: true } : {}) });
           if (!run) run = { x, z, top: y, bottom: y, depth: 0, belowW: 0, aboveW: 0 };
           run.bottom = y;
           run.depth += 1;
@@ -207,8 +215,10 @@ function waterStats(survey, bounds) {
 module.exports = {
   WATER_NAMES,
   LAVA_NAMES,
+  WATER_PLANT_NAMES,
   bare,
   isWaterBlock,
+  isWaterPlantBlock,
   isLavaBlock,
   isWaterSource,
   columnSurface,
