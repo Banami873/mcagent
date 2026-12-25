@@ -1184,3 +1184,17 @@
   - `node --test test/tasks-needs.test.js test/tasks-terrain.test.js test/tasks-build.test.js test/tasks-craft.test.js test/tasks-kernel.test.js test/tasks-routes.test.js test/tasks-builtins.test.js test/tasks-loop.test.js test/server.test.js test/smelt-provision.test.js` → **96 passed / 0 failed**。
 - **未验证 / 待办**：插件侧 `format_task_result_data` 暂未改（现有 `missing`/`quote_text` 渲染已能显示缺口；`summary` 待需要时接入聊天）；HTTP 接口未实机调用（sidecar 需重启加载新代码）；将来采集脚本/自动播报未实现；未 push；AstrBot 未重启。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/provision.js`、`src/tasks/builtins/terrain.js`、`build.js`、`craft.js`、`src/tasks/kernel.js`、`src/tasks/runtime.js`、`src/tasks/needs.js`（新）、`src/server.js`、`test/tasks-needs.test.js`（新）、`test/tasks-terrain.test.js`、`mcagent-body/README.md`、`docs/features/mono-gameplay/TERRAIN-FLATTEN.md`。
+
+## 常驻自保反射（G05/G09/TASK-FRAMEWORK §7，2026-12-26）
+
+- **背景**：服主实测「把 bot 放一个地方，站着不动被怪打死」。排查确认：现有 `_startHazardGuard` 首行 `if (!this.motion) return`，只对移动中前方 1.2 格危险方块生效；`autoEat` 只管进食；`flee()` 是被动命令且只找 `HAZARD_BLOCKS` 方块；任务内核 `PRIORITY_BANDS` 的 safety/self_preserve/defense 仅为仲裁常量，无常驻反射调度；`autonomy.py` 未创建。故无人值守、无命令时确实无任何自保动作。按服主批准「ok，do」补 L0/L1 常驻自保反射。
+- **复用清单（验收号｜仓库与版本｜已有实现与可复用符号｜现有测试｜上游版本与许可｜直接调用/适配/复制修改/新写｜不能直接用的证据｜最小改动）**：
+  - G05/G09｜根仓 `mcagent-body` @ `e3a6ebe`｜`capabilities/index.js` 的 `HOSTILE_MOBS`、`tasks/registry.js` 的 `PRIORITY_BANDS`、`session.js` 的 `HAZARD_BLOCKS`/`stop()`/`move()`/`swim()`、`tasks/kernel.js` 的 `stopAll()`｜`test/l1-motion.test.js`、`test/session.test.js`、`test/tasks-kernel.test.js`｜mineflayer 生态 MIT（锁定版本）｜**直接调用** `HOSTILE_MOBS`/`PRIORITY_BANDS`/`kernel.stopAll`/`session.stop|move|swim`，**新写** `src/self_defense.js` 的威胁评估与常驻调度｜不能直接用的证据：`_startHazardGuard` 静止即 return 且只认方块，`flee()` 只认 `HAZARD_BLOCKS` 不认敌对实体，`kernel` 纯被动需 `/tasks/run` 才启动｜最小改动：新增 `src/self_defense.js`；`session.js` 构造/生命周期/status 接入（默认启用，`selfDefense:false` 可关）；`server.js` 装配 `session.kernel`。
+- **改动路径**：
+  - 新增 `mcagent-body/src/self_defense.js`：`assessThreat`（纯函数，按 oxygen<8→safety/drowning、health≤6→safety/critical_health、health≤12→self_preserve/low_health、半径 8 格内敌对实体→defense/hostile_nearby）、`escapeTarget`（溺水 swim 上浮，其余沿远离最近威胁的水平方向 move 8 格）、`createSelfDefense`（默认 200ms 常驻、4s 冷却、高优先级可打断、在途自保撤离不重复、威胁先 `kernel.stopAll('self_defense')` 抢占身体再 `session.stop()` 后确定性撤离）。不调用模型、不挖不放不传送、不改权限、不做自动反击（attack 默认关闭）。
+  - `mcagent-body/src/session.js`：构造接入 `createSelfDefense`（经 `getKernel: () => this.kernel` 延迟读取内核，支持 `selfDefense*` 调参）；spawn 启动、end/quit 停止；`status()` 暴露 `last_self_defense`。
+  - `mcagent-body/src/server.js`：`main()` 中 `session.kernel = taskRuntime.kernel`，使自保能抢占任务内核。
+  - 新增 `mcagent-body/test/self-defense.test.js`（13 项）：纯函数分级/被动动物忽略/缺省字段/逃离方向/溺水上浮，控制器抢占/冷却/升级打断/在途去重/定时器启停，Session 集成（spawn 启动→威胁抢占内核→status 暴露→quit 停止）。
+- **测试命令与结果**：先红后绿：`node --test test/self-defense.test.js`（初始 `MODULE_NOT_FOUND` 红，补实现后 12/12 绿；集成测试暴露「威胁升级时在途自保撤离未打断」缺陷，修 `escalation` 判断后 13/13 绿）。定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js` → **87 passed / 0 failed**。
+- **未验证 / 阻塞**：隔离服实机未跑（需服主批准启动测试服、sidecar 需重启加载新代码）；自动反击未实现（attack 默认关闭，曲线逼近/追击/被动动物处置按 TASK-FRAMEWORK §7 待实机定阈值）；`flee()` 保留原语义未改为认敌对实体（自保走独立 `move` 撤离，避免动既有测试预期）；未 push；AstrBot 未重载。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/self_defense.js`（新）、`src/session.js`、`src/server.js`、`test/self-defense.test.js`（新）。

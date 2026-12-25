@@ -317,6 +317,8 @@ function main() {
     session,
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
   });
+  // 常驻自保反射通过 getKernel 读取任务内核，威胁时在动作前抢占身体（停内核任务）。
+  session.kernel = taskRuntime.kernel;
   const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs });
   server.listen(port, host, () => {
     console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);

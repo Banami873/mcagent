@@ -4,6 +4,7 @@
 // 只被 src/server.js 调用；不暴露给模型，也不接受任意命令或路径。
 
 const { sanitizeContainer } = require('./primitives/item_compat');
+const { createSelfDefense } = require('./self_defense');
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
@@ -124,6 +125,27 @@ class Session {
     this.hazardTimer = null;
     this.lastGuard = null;
     this.lastFollow = null;
+    // G05/G09：常驻自保反射（L0/L1 后台，不调用模型、不依赖命令或任务内核）。
+    // 通过 getKernel 延迟读取内核，使 server.js 在装配 taskRuntime 后无需重建会话。
+    this.kernel = null;
+    this.selfDefenseEnabled = options.selfDefense !== false;
+    this.selfDefense = this.selfDefenseEnabled
+      ? createSelfDefense({
+        session: this,
+        getKernel: () => this.kernel,
+        options: {
+          checkMs: options.selfDefenseCheckMs,
+          cooldownMs: options.selfDefenseCooldownMs,
+          hostileRadius: options.selfDefenseHostileRadius,
+          escapeDistance: options.selfDefenseEscapeDistance,
+          lowHealth: options.selfDefenseLowHealth,
+          criticalHealth: options.selfDefenseCriticalHealth,
+          lowOxygen: options.selfDefenseLowOxygen,
+          now: options.selfDefenseNow,
+          log: this.log,
+        },
+      })
+      : null;
   }
 
   start() {
@@ -174,6 +196,7 @@ class Session {
       this.connectedAt = Date.now();
       this.reconnectAttempt = 0;
       this._startHazardGuard(bot);
+      if (this.selfDefense) this.selfDefense.start();
       this.log(`spawn as ${this.config.username} on ${this.config.host}:${this.config.port}`);
     });
 
@@ -358,6 +381,7 @@ class Session {
 
   _onEnd(reason) {
     this._stopHazardGuard();
+    if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('disconnected');
     this._clearFollow();
     this.bot = null;
@@ -443,6 +467,7 @@ class Session {
       chat_count: this.chatCount,
       last_guard: this.lastGuard,
       last_follow: this.lastFollow,
+      last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
     };
   }
 
@@ -1388,6 +1413,7 @@ class Session {
     this.manualExit = true;
     clearTimeout(this.reconnectTimer);
     this._stopHazardGuard();
+    if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('quit');
     this._clearFollow();
     const bot = this.bot;

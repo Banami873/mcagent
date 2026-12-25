@@ -1,0 +1,192 @@
+'use strict';
+
+// 常驻自保反射（G05 / G09 / TASK-FRAMEWORK §7 的 safety / self_preserve / defense 优先级带）。
+// 与 autoEat、hazardGuard 并列为 L0/L1 后台：不调用模型、不依赖命令、不依赖任务内核是否在跑。
+// 每 checkMs 读真实 bot 状态；发现威胁时先抢占身体（停内核任务 + 停在途移动），再走确定性脚本撤离。
+// 只读世界状态、只做移动/游泳，不挖不放不传送，不改变权限，不做自动反击（attack 默认关闭）。
+
+const { HOSTILE_MOBS } = require('./capabilities');
+const { PRIORITY_BANDS } = require('./tasks/registry');
+
+const DEFAULT_CHECK_MS = 200;
+const DEFAULT_COOLDOWN_MS = 4000;
+const DEFAULT_HOSTILE_RADIUS = 8;
+const DEFAULT_ESCAPE_DISTANCE = 8;
+const DEFAULT_LOW_HEALTH = 12;
+const DEFAULT_CRITICAL_HEALTH = 6;
+const DEFAULT_LOW_OXYGEN = 8;
+
+function num(v) {
+  return typeof v === 'number' && Number.isFinite(v) ? v : null;
+}
+
+function distance3(a, b) {
+  if (!a || !b) return null;
+  const dx = (a.x || 0) - (b.x || 0);
+  const dy = (a.y || 0) - (b.y || 0);
+  const dz = (a.z || 0) - (b.z || 0);
+  return Math.sqrt(dx * dx + dy * dy + dz * dz);
+}
+
+function nearestHostile(bot, radius) {
+  const entities = bot && bot.entities;
+  if (!entities || typeof entities !== 'object') return null;
+  const p = bot.entity && bot.entity.position;
+  if (!p) return null;
+  let best = null;
+  for (const ent of Object.values(entities)) {
+    if (!ent || !HOSTILE_MOBS.has(ent.name)) continue;
+    const d = distance3(p, ent.position);
+    if (d === null || d > radius) continue;
+    if (!best || d < best.distance) {
+      best = { name: ent.name, position: ent.position, distance: d };
+    }
+  }
+  return best;
+}
+
+// 纯函数：读 bot 快照，按 safety > self_preserve > defense 返回最高威胁；安全返回 null。
+function assessThreat(bot, options = {}) {
+  const cfg = {
+    lowHealth: options.lowHealth ?? DEFAULT_LOW_HEALTH,
+    criticalHealth: options.criticalHealth ?? DEFAULT_CRITICAL_HEALTH,
+    lowOxygen: options.lowOxygen ?? DEFAULT_LOW_OXYGEN,
+    hostileRadius: options.hostileRadius ?? DEFAULT_HOSTILE_RADIUS,
+  };
+  if (!bot) return null;
+  const health = num(bot.health);
+  const oxygen = num(bot.oxygenLevel);
+  const p = bot.entity && bot.entity.position;
+  const hostile = nearestHostile(bot, cfg.hostileRadius);
+
+  if (oxygen !== null && oxygen < cfg.lowOxygen) {
+    return { level: 'safety', priority: PRIORITY_BANDS.safety, reason: 'drowning', nearest: hostile };
+  }
+  if (health !== null && health <= cfg.criticalHealth) {
+    return { level: 'safety', priority: PRIORITY_BANDS.safety, reason: 'critical_health', nearest: hostile };
+  }
+  if (health !== null && health <= cfg.lowHealth) {
+    return { level: 'self_preserve', priority: PRIORITY_BANDS.self_preserve, reason: 'low_health', nearest: hostile };
+  }
+  if (hostile) {
+    return { level: 'defense', priority: PRIORITY_BANDS.defense, reason: 'hostile_nearby', nearest: hostile };
+  }
+  return null;
+}
+
+// 纯函数：根据威胁算确定性撤离目标；溺水向上浮，其余沿远离最近威胁的水平方向。
+function escapeTarget(bot, threat, options = {}) {
+  const cfg = { escapeDistance: options.escapeDistance ?? DEFAULT_ESCAPE_DISTANCE };
+  const p = (bot && bot.entity && bot.entity.position) || { x: 0, y: 64, z: 0 };
+  if (threat.reason === 'drowning') {
+    return { via: 'swim', x: p.x, y: p.y + 4, z: p.z, range: 1, timeout_ms: 8000, request_id: 'self_defense' };
+  }
+  const nearest = threat.nearest && threat.nearest.position;
+  let dx = 1;
+  let dz = 0;
+  if (nearest) {
+    dx = p.x - nearest.x;
+    dz = p.z - nearest.z;
+    const len = Math.sqrt(dx * dx + dz * dz);
+    if (len < 0.01) {
+      dx = 1;
+      dz = 0;
+    } else {
+      dx /= len;
+      dz /= len;
+    }
+  }
+  return {
+    via: 'move',
+    x: Math.round(p.x + dx * cfg.escapeDistance),
+    y: Math.round(p.y),
+    z: Math.round(p.z + dz * cfg.escapeDistance),
+    range: 2,
+    timeout_ms: 8000,
+    request_id: 'self_defense',
+  };
+}
+
+// 常驻反射控制器：tick() 做一次评估；start()/stop() 管理定时器；status() 暴露最近动作。
+function createSelfDefense({ session, kernel = null, getKernel = null, options = {} } = {}) {
+  if (!session) throw new Error('createSelfDefense requires session');
+  const cfg = {
+    checkMs: options.checkMs ?? DEFAULT_CHECK_MS,
+    cooldownMs: options.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+    hostileRadius: options.hostileRadius ?? DEFAULT_HOSTILE_RADIUS,
+    escapeDistance: options.escapeDistance ?? DEFAULT_ESCAPE_DISTANCE,
+    lowHealth: options.lowHealth ?? DEFAULT_LOW_HEALTH,
+    criticalHealth: options.criticalHealth ?? DEFAULT_CRITICAL_HEALTH,
+    lowOxygen: options.lowOxygen ?? DEFAULT_LOW_OXYGEN,
+    now: typeof options.now === 'function' ? options.now : () => Date.now(),
+    log: typeof options.log === 'function' ? options.log : () => {},
+  };
+  let timer = null;
+  let last = null;
+
+  async function tick() {
+    const bot = session.bot;
+    if (session.state !== 'connected' || session.dead || !bot) return null;
+    const threat = assessThreat(bot, cfg);
+    if (!threat) return null;
+    // 冷却：同/低优先级不重复；更高优先级（如 safety 打断 defense）可立即抢占。
+    const escalation = Boolean(last && threat.priority > last.priority);
+    if (last && cfg.now() - last.at < cfg.cooldownMs && threat.priority <= last.priority) return null;
+    // 正在执行自保撤离时不重复发起移动；但威胁升级时可打断并重选撤离方向。
+    if (session.motion && session.motion.requestId === 'self_defense' && !escalation) return null;
+
+    // 抢占身体：先停内核任务（使其 ctx.act 收到取消信号、不再发起写动作），再停在途移动。
+    let preempted = 0;
+    const activeKernel = typeof getKernel === 'function' ? getKernel() : kernel;
+    if (activeKernel && typeof activeKernel.stopAll === 'function') {
+      const res = await activeKernel.stopAll('self_defense');
+      preempted = res && typeof res.count === 'number' ? res.count : 0;
+    }
+    if (typeof session.stop === 'function') session.stop();
+
+    const target = escapeTarget(bot, threat, cfg);
+    if (target.via === 'swim' && typeof session.swim === 'function') {
+      session.swim(target).catch((err) => cfg.log(`self-defense swim failed: ${err && err.message}`));
+    } else if (typeof session.move === 'function') {
+      session.move(target).catch((err) => cfg.log(`self-defense move failed: ${err && err.message}`));
+    }
+    last = {
+      at: cfg.now(),
+      level: threat.level,
+      priority: threat.priority,
+      reason: threat.reason,
+      nearest: threat.nearest ? { name: threat.nearest.name, distance: threat.nearest.distance } : null,
+      target,
+      preempted,
+    };
+    cfg.log(`self-defense ${threat.level}/${threat.reason}: ${target.via} -> ${target.x},${target.y},${target.z}`);
+    return last;
+  }
+
+  function start() {
+    if (timer) return;
+    timer = setInterval(() => {
+      tick().catch((err) => cfg.log(`self-defense tick failed: ${err && err.message}`));
+    }, cfg.checkMs);
+    if (typeof timer.unref === 'function') timer.unref();
+  }
+
+  function stop() {
+    if (timer) clearInterval(timer);
+    timer = null;
+  }
+
+  function status() {
+    return { enabled: true, last };
+  }
+
+  return { start, stop, tick, status };
+}
+
+module.exports = {
+  assessThreat,
+  escapeTarget,
+  createSelfDefense,
+  DEFAULT_CHECK_MS,
+  DEFAULT_COOLDOWN_MS,
+};
