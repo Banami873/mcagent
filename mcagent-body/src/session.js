@@ -5,6 +5,7 @@
 
 const { sanitizeContainer } = require('./primitives/item_compat');
 const { createSelfDefense } = require('./self_defense');
+const { HAZARD_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
@@ -24,13 +25,6 @@ function num(v) {
 function round(v, digits = 2) {
   return typeof v === 'number' ? Number(v.toFixed(digits)) : null;
 }
-
-const HAZARD_BLOCKS = new Set([
-  'lava', 'fire', 'soul_fire', 'cactus', 'magma_block', 'campfire', 'soul_campfire',
-  'powder_snow', 'sweet_berry_bush', 'wither_rose',
-]);
-
-const WATER_BLOCK_NAMES = ['water', 'flowing_water', 'bubble_column'];
 
 // 临时让寻路避开/重罚水格：抬高 liquidCost。不能把水加进 blocksToAvoid——
 // 那样角色一旦站在水里（沼泽涉水/浅水坑）寻路起点就被判为不安全，直接 no_path；

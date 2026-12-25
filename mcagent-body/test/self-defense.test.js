@@ -230,3 +230,54 @@ test('Session 集成：spawn 启动常驻自保，威胁时抢占内核并经 st
   session.quit();
   assert.equal(session.selfDefense.status().last.reason, 'hostile_nearby');
 });
+
+test('escapeTarget 主方向落点是岩浆时改选安全偏转方向', () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+  // 主方向为 -x（8 格外 x=-8）；把该落点与脚底都设为岩浆
+  const blocks = {
+    '-8,64,0': { name: 'lava', solid: false },
+    '-8,63,0': { name: 'lava', solid: false },
+  };
+  // 其余所有候选落点默认给实心草方块支撑
+  bot.blockAt = (pos) => {
+    const key = `${Math.round(pos.x)},${Math.round(pos.y)},${Math.round(pos.z)}`;
+    if (blocks[key]) return blocks[key];
+    if (key.endsWith(',63,0') || /,63,-\d+$/.test(key) || /,63,\d+$/.test(key)) {
+      return { name: 'grass_block', solid: true };
+    }
+    return { name: 'air', solid: false };
+  };
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.via, 'move');
+  assert.notEqual(`${esc.x},${esc.y},${esc.z}`, '-8,64,0', '不应选岩浆落点');
+  assert.equal(esc.landing, 'safe');
+  assert.ok(esc.x < -1, '仍应大致远离僵尸');
+});
+
+test('escapeTarget 所有候选都危险时退回主方向，不阻塞逃生', () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+  bot.blockAt = () => ({ name: 'lava', solid: false });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.x, -8);
+  assert.equal(esc.z, 0);
+  assert.equal(esc.landing, 'fallback');
+});
+
+test('escapeTarget 无 blockAt 时不校验落点，保持原行为', () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.x, -8);
+  assert.equal(esc.landing, 'unchecked');
+});
+
+test('escapeTarget 溺水仍走 swim 上浮，不受落点校验影响', () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.blockAt = () => ({ name: 'water', solid: false });
+  const t = assessThreat(bot);
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.via, 'swim');
+  assert.ok(esc.y > 64);
+});

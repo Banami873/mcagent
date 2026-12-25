@@ -1198,3 +1198,17 @@
 - **测试命令与结果**：先红后绿：`node --test test/self-defense.test.js`（初始 `MODULE_NOT_FOUND` 红，补实现后 12/12 绿；集成测试暴露「威胁升级时在途自保撤离未打断」缺陷，修 `escalation` 判断后 13/13 绿）。定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js` → **87 passed / 0 failed**。
 - **未验证 / 阻塞**：隔离服实机未跑（需服主批准启动测试服、sidecar 需重启加载新代码）；自动反击未实现（attack 默认关闭，曲线逼近/追击/被动动物处置按 TASK-FRAMEWORK §7 待实机定阈值）；`flee()` 保留原语义未改为认敌对实体（自保走独立 `move` 撤离，避免动既有测试预期）；未 push；AstrBot 未重载。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/self_defense.js`（新）、`src/session.js`、`src/server.js`、`test/self-defense.test.js`（新）。
+
+## 撤离落点安全校验（轻量版，2026-12-26 续）
+
+- **背景**：服主问「安全校验是否需要新增复杂逻辑」，判断：落点校验只需复用现有 `HAZARD_BLOCKS` 与 `bot.blockAt`，查候选格脚/头/脚底三格，属轻量确定性逻辑，可直接做；路径可达性/复杂地形与实体二次逼近属复杂项，留给实机，不在此硬做。
+- **复用清单（验收号｜仓库与版本｜已有实现与可复用符号｜现有测试｜上游版本与许可｜直接调用/复制修改/新写｜不能直接用的证据｜最小改动）**：
+  - G05/G09｜根仓 `mcagent-body` @ `9d84990`｜`session.js` 的 `HAZARD_BLOCKS`/`WATER_BLOCK_NAMES`、`self_defense.js` 的 `escapeTarget`｜`test/l1-motion.test.js`、`test/self-defense.test.js`｜mineflayer 生态 MIT（锁定）｜**直接调用** `HAZARD_BLOCKS`/`LIQUID_BLOCKS`/`Vec3`，**新写** `landingSafe` 与候选方向选取；把 `HAZARD_BLOCKS`、`WATER_BLOCK_NAMES` 抽出为 `src/hazard_blocks.js` 单一来源（避免 session→self_defense→session 循环依赖）｜不能直接用的证据：`_startHazardGuard` 只查行进前方、`flee()` 只找 6 格内任意危险方块，都不校验撤离落点支撑｜最小改动：新增 `src/hazard_blocks.js`，`session.js` 改为引用，`self_defense.js` 的 `escapeTarget` 增候选落点过滤。
+- **改动路径**：
+  - 新增 `mcagent-body/src/hazard_blocks.js`：导出 `HAZARD_BLOCKS`、`WATER_BLOCK_NAMES`、`LIQUID_BLOCKS`。
+  - `mcagent-body/src/session.js`：删除本地 `HAZARD_BLOCKS`/`WATER_BLOCK_NAMES` 定义，改 require 共享常量（语义不变）。
+  - `mcagent-body/src/self_defense.js`：`escapeTarget` 在主方向落点危险/无实心支撑时，按 ±45°/±90°/±135°/180° 依次用 `landingSafe` 选第一个安全落点（`landing:'safe'`）；全不安全退回主方向（`landing:'fallback'`，不阻塞逃生）；无 `blockAt` 时 `landing:'unchecked'` 保持原行为；溺水 swim 不受影响。
+  - `mcagent-body/test/self-defense.test.js` 追加 4 项（主方向岩浆改选安全方向、全危险退回主方向、无 blockAt 兼容、溺水不受影响）。
+- **测试命令与结果**：先红后绿：新增 4 项初始 3 红（`landing` 字段未实现），补实现后 17/17 绿；定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js` → **91 passed / 0 failed**。
+- **未验证 / 阻塞**：隔离服实机未跑（需服主批准启测试服 + 重启 sidecar）；`landingSafe` 只查落点三格、不评估路径可达性与沿途危险，复杂地形仍可能 no_path/timeout；未 push；AstrBot 未重载。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/hazard_blocks.js`（新）、`src/session.js`、`src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`。

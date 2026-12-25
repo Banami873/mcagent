@@ -7,6 +7,7 @@
 
 const { HOSTILE_MOBS } = require('./capabilities');
 const { PRIORITY_BANDS } = require('./tasks/registry');
+const { HAZARD_BLOCKS, LIQUID_BLOCKS } = require('./hazard_blocks');
 
 const DEFAULT_CHECK_MS = 200;
 const DEFAULT_COOLDOWN_MS = 4000;
@@ -74,7 +75,37 @@ function assessThreat(bot, options = {}) {
   return null;
 }
 
+// 轻量落点校验：只查候选格脚/头/脚底三格是否危险或有实心支撑，不评估路径可达性。
+// bot 无 blockAt（替身/无世界信息）时给出 unchecked，不阻塞逃生。
+function landingSafe(bot, x, y, z) {
+  if (!bot || typeof bot.blockAt !== 'function') return 'unchecked';
+  let Vec3;
+  try {
+    ({ Vec3 } = require('vec3'));
+  } catch (_) {
+    return 'unchecked';
+  }
+  const at = (dx, dy, dz) => {
+    try {
+      return bot.blockAt(new Vec3(x + dx, y + dy, z + dz));
+    } catch (_) {
+      return null;
+    }
+  };
+  const feet = at(0, 0, 0);
+  const head = at(0, 1, 0);
+  const support = at(0, -1, 0);
+  const name = (b) => (b && b.name ? String(b.name).replace(/^minecraft:/, '') : '');
+  for (const b of [feet, head, support]) {
+    if (HAZARD_BLOCKS.has(name(b))) return false;
+  }
+  // 支撑格必须实心且非液体（不往坑/水里跳）
+  if (!support || support.solid === false || LIQUID_BLOCKS.has(name(support))) return false;
+  return true;
+}
+
 // 纯函数：根据威胁算确定性撤离目标；溺水向上浮，其余沿远离最近威胁的水平方向。
+// 主方向落点危险/悬空时，按 ±45°/±90°/±135°/180° 依次找第一个安全落点；全不安全退回主方向（不阻塞逃生）。
 function escapeTarget(bot, threat, options = {}) {
   const cfg = { escapeDistance: options.escapeDistance ?? DEFAULT_ESCAPE_DISTANCE };
   const p = (bot && bot.entity && bot.entity.position) || { x: 0, y: 64, z: 0 };
@@ -96,15 +127,30 @@ function escapeTarget(bot, threat, options = {}) {
       dz /= len;
     }
   }
-  return {
-    via: 'move',
-    x: Math.round(p.x + dx * cfg.escapeDistance),
-    y: Math.round(p.y),
-    z: Math.round(p.z + dz * cfg.escapeDistance),
-    range: 2,
-    timeout_ms: 8000,
-    request_id: 'self_defense',
+  const candidate = (angle) => {
+    const c = Math.cos(angle);
+    const s = Math.sin(angle);
+    return {
+      via: 'move',
+      x: Math.round(p.x + (dx * c - dz * s) * cfg.escapeDistance),
+      y: Math.round(p.y),
+      z: Math.round(p.z + (dx * s + dz * c) * cfg.escapeDistance),
+      range: 2,
+      timeout_ms: 8000,
+      request_id: 'self_defense',
+    };
   };
+  const angles = [0, Math.PI / 4, -Math.PI / 4, Math.PI / 2, -Math.PI / 2, (3 * Math.PI) / 4, -(3 * Math.PI) / 4, Math.PI];
+  const primary = candidate(0);
+  let fallback = null;
+  for (const angle of angles) {
+    const t = candidate(angle);
+    const verdict = landingSafe(bot, t.x, t.y, t.z);
+    if (verdict === 'unchecked') return { ...t, landing: 'unchecked' };
+    if (verdict === true) return { ...t, landing: 'safe' };
+    if (!fallback) fallback = t;
+  }
+  return { ...(fallback || primary), landing: 'fallback' };
 }
 
 // 常驻反射控制器：tick() 做一次评估；start()/stop() 管理定时器；status() 暴露最近动作。
