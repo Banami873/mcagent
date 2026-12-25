@@ -427,6 +427,34 @@ test('terrain.flatten 挖开含水方块放出的地表水：堵住水源、挖�
   assert.deepEqual(res.data.stock_delta, { dirt: -1, oak_fence: 1 });
 });
 
+test('terrain.flatten 观察后发现区域内有树：先砍树（原木→树叶，含高处树冠），再整平', async () => {
+  const w = createWorld();
+  for (let x = 0; x <= 2; x += 1) {
+    for (let z = 0; z <= 2; z += 1) w.set(x, 62, z, 'stone');
+  }
+  // 一棵树：树干 (1,63..66,1)，树冠最高到 y=67（从地面脚距 4.5+，需要举眼触及/换站位）
+  for (let y = 63; y <= 66; y += 1) w.set(1, y, 1, 'oak_log');
+  w.set(1, 67, 1, 'oak_leaves');
+  w.set(0, 66, 1, 'oak_leaves');
+  w.set(2, 66, 1, 'oak_leaves');
+  w.bot.entity.position = { x: 0, y: 63, z: 0 };
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'f-trees', task: 'terrain.flatten', params: { region: 'pad', height: 63 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.trees_cut, 7);
+  assert.equal(res.data.cut, 7);
+  assert.equal(w.nameAt(1, 67, 1), 'air');
+  assert.equal(w.nameAt(1, 63, 1), 'air');
+  // 先砍原木再砍树叶；高处树冠 y=67 也能砍到
+  const digs = w.world.calls.filter((c) => c[0] === 'dig');
+  assert.equal(digs.length, 7);
+  assert.ok(digs.slice(0, 4).every((c) => c[4] === 'oak_log'), '原木应先于树叶');
+  assert.ok(digs.slice(4).every((c) => c[4] === 'oak_leaves'), '树叶在后');
+  assert.ok(digs.some((c) => c[1] === 1 && c[2] === 67 && c[3] === 1), '高处树冠也要砍掉');
+});
+
 test('terrain.flatten 外围有水（目标面以上贴边开放水）自动围堤：保留已有边界实心、补齐边界缺口、内部水源堵住挖回', async () => {
   const w = createWorld();
   for (let x = 0; x <= 2; x += 1) {

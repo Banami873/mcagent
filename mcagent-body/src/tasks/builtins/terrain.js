@@ -36,6 +36,16 @@ const BLOCK_ID_RE = /^(?:minecraft:)?[a-z0-9_]+$/;
 const FLUID_NAMES = new Set(['water', 'flowing_water', 'lava', 'flowing_lava']);
 // 水生植物方块（含水）：在网格里按水格处理。
 const WATER_PLANT_NAMES = new Set(['seagrass', 'tall_seagrass', 'kelp', 'kelp_plant']);
+
+// 树木方块（原木/木头/菌柄/树叶）：观察后先砍掉，避免树冠高处按常规挖高流程够不到。
+function isTreeBlockName(name) {
+  const bare = String(name || '').replace(/^minecraft:/, '');
+  return bare.endsWith('_log') || bare.endsWith('_wood') || bare.endsWith('_stem') || bare.endsWith('_hyphae') || bare.endsWith('_leaves');
+}
+function isLogName(name) {
+  const bare = String(name || '').replace(/^minecraft:/, '');
+  return bare.endsWith('_log') || bare.endsWith('_wood') || bare.endsWith('_stem') || bare.endsWith('_hyphae');
+}
 const GRAVEL_CANDIDATES = ['gravel', 'sand', 'red_sand'];
 const ORDINARY_CANDIDATES = FILL_PREFERENCE;
 const OPTION_IDS = ['auto', 'gravel', 'sponge', 'hand'];
@@ -43,6 +53,8 @@ const OPTION_PRIORITY = ['gravel', 'sponge', 'hand'];
 const EYE_HEIGHT = 1.62;
 const REACH = 5.3;
 const DIG_REACH = 4.2;
+// 举眼触及（和 dig 能力的眼距上限一致）：树冠等高处从地面举眼可挖。
+const DIG_EYE_REACH = 4.5;
 const REFRESH_EVERY = 24;
 const COLLECT_BATCH = 8;
 const OXYGEN_MIN = 80;
@@ -384,6 +396,7 @@ function registerTerrainFlatten(registry) {
       if (!Number.isInteger(state.drained)) state.drained = 0;
       if (!Number.isInteger(state.wet_sponge)) state.wet_sponge = 0;
       if (!Number.isInteger(state.dikePlaced)) state.dikePlaced = 0;
+      if (!Number.isInteger(state.treesCut)) state.treesCut = 0;
       if (!Array.isArray(state.plugs)) state.plugs = [];
       if (!Number.isInteger(state.flowWaits)) state.flowWaits = 0;
       if (!Number.isInteger(state.actionsSinceRefresh)) state.actionsSinceRefresh = 0;
@@ -448,6 +461,59 @@ function registerTerrainFlatten(registry) {
       };
       const plugNeedOf = (survey, W) => survey.waterCells
         .filter((c) => c.y >= W && c.source && !isBoundaryColumn(c.x, c.z, bounds)).length;
+      // 围堤放置站位：目标周围 2 格内能站（脚底实心、脚可踩水、头可通行）且举眼够得着目标的落脚点。
+      const placeStandSpot = (target, selfPos, W) => {
+        let best = null;
+        for (let dx = -2; dx <= 2; dx += 1) {
+          for (let dz = -2; dz <= 2; dz += 1) {
+            if (dx === 0 && dz === 0) continue;
+            const px = target.x + dx;
+            const pz = target.z + dz;
+            if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
+            for (const feetY of [W, W + 1]) {
+              if (selfPos && Math.floor(selfPos.x) === px && Math.floor(selfPos.z) === pz && Math.floor(selfPos.y) === feetY) continue;
+              if (cellInfo(grid, px, feetY - 1, pz) !== 'solid') continue;
+              const feet = cellInfo(grid, px, feetY, pz);
+              if (feet !== 'passable' && feet !== 'water') continue;
+              if (cellInfo(grid, px, feetY + 1, pz) !== 'passable') continue;
+              if (px === target.x && pz === target.z && (target.y === feetY || target.y === feetY + 1)) continue;
+              const spotEye = { x: px + 0.5, y: feetY + EYE_HEIGHT, z: pz + 0.5 };
+              if (eyeDistance(spotEye, target) > REACH - 0.6) continue;
+              const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
+              if (!best || dist < best.dist) best = { x: px, y: feetY, z: pz, dist };
+            }
+          }
+        }
+        return best ? { x: best.x, y: best.y, z: best.z } : null;
+      };
+      // 砍树站位：目标周围 2 格内能站且举眼够得着目标的落脚点（地面方块顶、浅水底、堤块顶）。
+      const treeStandSpot = (target, selfPos, W) => {
+        let best = null;
+        for (let dx = -2; dx <= 2; dx += 1) {
+          for (let dz = -2; dz <= 2; dz += 1) {
+            if (dx === 0 && dz === 0) continue;
+            const px = target.x + dx;
+            const pz = target.z + dz;
+            if (px < bounds.minX || px > bounds.maxX || pz < bounds.minZ || pz > bounds.maxZ) continue;
+            for (const feetY of [W, W + 1]) {
+              // 已经站着的格不作为“要走过去”的站位，避免原地来回重试
+              if (selfPos && Math.floor(selfPos.x) === px && Math.floor(selfPos.z) === pz && Math.floor(selfPos.y) === feetY) continue;
+              const floor = cellInfo(grid, px, feetY - 1, pz);
+              const feet = cellInfo(grid, px, feetY, pz);
+              const head = cellInfo(grid, px, feetY + 1, pz);
+              if (floor !== 'solid') continue;
+              if (feet !== 'passable' && feet !== 'water') continue;
+              if (head !== 'passable') continue;
+              if (px === target.x && pz === target.z && (target.y === feetY || target.y === feetY + 1)) continue;
+              const spotEye = { x: px + 0.5, y: feetY + EYE_HEIGHT, z: pz + 0.5 };
+              if (eyeDistance(spotEye, target) > DIG_EYE_REACH) continue;
+              const dist = selfPos ? Math.hypot(px + 0.5 - selfPos.x, feetY - selfPos.y, pz + 0.5 - selfPos.z) : 0;
+              if (!best || dist < best.dist) best = { x: px, y: feetY, z: pz, dist };
+            }
+          }
+        }
+        return best ? { x: best.x, y: best.y, z: best.z } : null;
+      };
 
       const stockDelta = (inventory) => {
         const after = inventoryMap(inventory);
@@ -517,7 +583,10 @@ function registerTerrainFlatten(registry) {
           && Math.floor(selfPos.x) === pos.x
           && Math.floor(selfPos.z) === pos.z
           && Math.floor(selfPos.y) - 1 === pos.y;
-        if (!selfPos || standingOn || footDistance(selfPos, pos) > DIG_REACH) {
+        // 触及：脚底或眼睛到方块中心任一在挖掘距离内（树冠等高处举眼可挖）。
+        const inReach = Boolean(selfPos)
+          && (footDistance(selfPos, pos) <= DIG_REACH || eyeDistance(eyeOf(selfPos), pos) <= DIG_EYE_REACH);
+        if (!selfPos || standingOn || !inReach) {
           const pose = findDigPose(grid, bounds, pos, selfPos)
             || (selfPos ? findReachPose(grid, bounds, pos, selfPos) : null);
           if (!pose) {
@@ -1196,6 +1265,7 @@ function registerTerrainFlatten(registry) {
           const dikeNeed = state.dike ? ringNeedOf().need : 0;
           const plugNeed = plugNeedOf(survey, W);
           const cutCells = cutOf(survey);
+          const treeCells = cutCells.filter((c) => isTreeBlockName((grid.blockAt(c) || {}).name));
           const quoted = quoteOptions(
             buildOptions(
               survey,
@@ -1226,6 +1296,7 @@ function registerTerrainFlatten(registry) {
                 fill_cells: survey.fill.length,
                 water: stats,
                 dike: state.dike ? { top: state.dike.top, cells: dikeNeed, blocks_needed: dikeNeed, plug_cells: plugNeed } : null,
+                trees: treeCells.length,
                 options: quoted.options,
                 recommended: quoted.recommended,
                 closest: quoted.closest,
@@ -1309,8 +1380,86 @@ function registerTerrainFlatten(registry) {
             };
           }
           state.ready = true;
-          state.phase = state.dike && ringNeedOf().need > 0 ? 'dike' : 'dig';
-          guard.checkpoint(`survey:${W}:${state.cutCells}:${state.fillCells}:${stats.total}:${state.option}`);
+          state.phase = treeCells.length > 0 ? 'trees' : (state.dike && ringNeedOf().need > 0 ? 'dike' : 'dig');
+          guard.checkpoint(`survey:${W}:${state.cutCells}:${state.fillCells}:${stats.total}:${state.option}:${treeCells.length}`);
+          return undefined;
+        }
+
+        // ---------- P0.2 砍树：观察后先把区域内的树（原木/树叶）砍掉，避免树冠高处按常规挖高流程够不到 ----------
+        if (state.phase === 'trees') {
+          const W = state.walkingY;
+          const survey = surveyArea(grid, bounds, W);
+          if (!survey.ok) {
+            return withData({
+              status: 'blocked',
+              reason: errorReason(survey.errorCode),
+              data: { error_code: survey.errorCode, detail: survey.message },
+            });
+          }
+          const targets = cutOf(survey).filter((c) => isTreeBlockName((grid.blockAt(c) || {}).name));
+          if (targets.length === 0) {
+            if (state.pendingDrops.length > 0) {
+              await collectBatch();
+              guard.checkpoint(`collect:${state.cut}:${state.treesCut}:trees`);
+              return undefined;
+            }
+            state.phase = state.dike && ringNeedOf().need > 0 ? 'dike' : 'dig';
+            guard.checkpoint(`phase:trees-done:${state.treesCut}:${state.cut}`);
+            return undefined;
+          }
+          const selfPos = observedPosition(obs);
+          const eye = eyeOf(selfPos);
+          const sorted = targets.slice().sort((a, b) => {
+            const la = isLogName((grid.blockAt(a) || {}).name) ? 0 : 1;
+            const lb = isLogName((grid.blockAt(b) || {}).name) ? 0 : 1;
+            return (la - lb) || (a.y - b.y) || (a.x - b.x) || (a.z - b.z);
+          });
+          const usable = sorted.filter((c) => !occupies(selfPos, c));
+          const reachableNow = usable
+            .filter((c) => Boolean(eye) && eyeDistance(eye, c) <= DIG_EYE_REACH)
+            .sort((a, b) => {
+              const la = isLogName((grid.blockAt(a) || {}).name) ? 0 : 1;
+              const lb = isLogName((grid.blockAt(b) || {}).name) ? 0 : 1;
+              const da = Math.hypot(a.x + 0.5 - eye.x, a.y + 0.5 - eye.y, a.z + 0.5 - eye.z);
+              const db = Math.hypot(b.x + 0.5 - eye.x, b.y + 0.5 - eye.y, b.z + 0.5 - eye.z);
+              return (la - lb) || (da - db);
+            });
+          let chosen = reachableNow[0] || null;
+          if (!chosen) {
+            // 当前站位够不到：找最近的可行站位（树旁地面/浅水/堤块顶），走过去再砍。
+            const needMove = usable.length > 0 ? usable : sorted;
+            let moveTo = null;
+            for (const cell of needMove) {
+              const spot = treeStandSpot(cell, selfPos, W);
+              if (!spot) continue;
+              const dist = selfPos ? Math.hypot(spot.x + 0.5 - selfPos.x, spot.y - selfPos.y, spot.z + 0.5 - selfPos.z) : 0;
+              if (!moveTo || dist < moveTo.dist) moveTo = { cell, spot, dist };
+            }
+            if (moveTo) {
+              const spotTarget = { x: moveTo.spot.x + 0.5, y: moveTo.spot.y, z: moveTo.spot.z + 0.5 };
+              const moved = await approachTarget(ctx, spotTarget, {
+                range: 0, timeoutMs: moveTimeoutFor(selfPos, spotTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+              });
+              if (moved) return withData(moved, { at: moveTo.cell, spot: moveTo.spot, self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null });
+              guard.checkpoint(`tree_walk:${blockKey(moveTo.cell)}:${moveTo.spot.x},${moveTo.spot.y},${moveTo.spot.z}:${state.treesCut}:${state.cut}`);
+              return undefined;
+            }
+            return withData({
+              status: 'blocked',
+              reason: 'no_work_pose',
+              data: {
+                at: sorted[0],
+                detail: 'tree block is out of reach and has no reachable stand spot',
+                self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null,
+              },
+            });
+          }
+          const res = await digTarget(chosen, obs, guard);
+          if (res.blocked) return res.blocked;
+          if (res.done && !res.skipped) {
+            state.treesCut += 1;
+            if (state.pendingDrops.length >= COLLECT_BATCH) await collectBatch();
+          }
           return undefined;
         }
 
@@ -1344,24 +1493,21 @@ function registerTerrainFlatten(registry) {
               },
             });
           }
-          const innerOf = (cell) => ({
-            x: cell.x === bounds.minX ? cell.x + 1 : (cell.x === bounds.maxX ? cell.x - 1 : cell.x),
-            z: cell.z === bounds.minZ ? cell.z + 1 : (cell.z === bounds.maxZ ? cell.z - 1 : cell.z),
-          });
-          // 内侧相邻格的落脚高度：格子在基准面是实心（未挖的草方块/堤块）就站到它上面，是水/空气就踩在基准面。
-          const innerSpot = (inner) => ({
-            x: inner.x + 0.5,
-            y: cellInfo(grid, inner.x, W, inner.z) === 'solid' ? W + 1 : W,
-            z: inner.z + 0.5,
-          });
           const standOn = pending.find((c) => occupies(selfPos, c));
           if (standOn) {
-            // 站在待筑堤的边界格上：先挪到内侧相邻格，下一轮再放。
-            const spot = innerSpot(innerOf(standOn));
+            // 站在待筑堤的边界格上：先挪到附近能站的落脚点，下一轮再放。
+            const spot = placeStandSpot(standOn, selfPos, W);
+            if (!spot) {
+              return withData({
+                status: 'blocked',
+                reason: 'no_work_pose',
+                data: { at: standOn, detail: 'dike ring cell is occupied and has no stand spot to step aside' },
+              });
+            }
             const moved = await approachTarget(ctx, spot, {
               range: 0, timeoutMs: moveTimeoutFor(selfPos, spot), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
             });
-            if (moved) return withData(moved);
+            if (moved) return withData(moved, { at: standOn, spot, self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null });
             guard.checkpoint(`dike_step:${blockKey(standOn)}:${state.dikePlaced}`);
             return undefined;
           }
@@ -1397,13 +1543,25 @@ function registerTerrainFlatten(registry) {
             return undefined;
           }
           if (nearest) {
-            // 够不到：先走到围堤格内侧相邻格，下一轮再放。
-            const spot = innerSpot(innerOf(nearest.cell));
-            const moved = await approachTarget(ctx, spot, {
-              range: 0, timeoutMs: moveTimeoutFor(selfPos, spot), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
+            // 够不到：先走到围堤格附近能站的落脚点，下一轮再放。
+            const spot = placeStandSpot(nearest.cell, selfPos, W);
+            if (!spot) {
+              return withData({
+                status: 'blocked',
+                reason: 'no_work_pose',
+                data: {
+                  at: nearest.cell,
+                  detail: 'dike ring cell is out of reach and has no reachable stand spot',
+                  self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null,
+                },
+              });
+            }
+            const spotTarget = { x: spot.x + 0.5, y: spot.y, z: spot.z + 0.5 };
+            const moved = await approachTarget(ctx, spotTarget, {
+              range: 0, timeoutMs: moveTimeoutFor(selfPos, spotTarget), reachDistance: 1.5, extra: dataOf(), avoidWater: true,
             });
             if (moved) return withData(moved, { at: nearest.cell, spot, self: selfPos ? { x: selfPos.x, y: selfPos.y, z: selfPos.z } : null });
-            guard.checkpoint(`dike_walk:${blockKey(nearest.cell)}:${state.dikePlaced}`);
+            guard.checkpoint(`dike_walk:${blockKey(nearest.cell)}:${spot.x},${spot.y},${spot.z}:${state.dikePlaced}`);
             return undefined;
           }
           return withData({
@@ -1667,6 +1825,7 @@ function registerTerrainFlatten(registry) {
               placed: { ...state.placed },
               wet_sponge: state.wet_sponge,
               ...(state.dike ? { dike: { top: state.dike.top, placed: state.dikePlaced } } : {}),
+              trees_cut: state.treesCut,
               columns: width * length,
               inspected: verify.data ? verify.data.inspected : null,
               verified: verify.data ? verify.data.verified : null,

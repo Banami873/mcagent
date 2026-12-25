@@ -151,10 +151,15 @@ test('dig 写后核对：方块变化才算成功；未变化报 verification_fa
   await assert.rejects(() => exec.act('dig', { x: 1, y: 64, z: 0 }, meta(ac.signal)), (e) => e.code === 'cancelled');
 });
 
-test('dig 超出触及范围被拒绝', async () => {
+test('dig 超出触及范围被拒绝（脚底与眼睛都够不到），举眼够得着的高处方块可挖', async () => {
   const { exec, set } = makeHarness();
   set(5, 70, 5, 'stone');
   await assert.rejects(() => exec.act('dig', { x: 5, y: 70, z: 5 }, meta()), (e) => e.code === 'out_of_range');
+  // 正上方 y=69：脚距 5.5 超 4.5，但眼距约 3.9 在范围内（树冠高处从地面举眼可挖）
+  set(0, 69, 0, 'stone');
+  const high = await exec.act('dig', { x: 0, y: 69, z: 0 }, meta());
+  assert.equal(high.ok, true);
+  assert.equal(high.dig.after, 'air');
 });
 
 test('place 依赖支持方块、核对主手物品与写后结果', async () => {

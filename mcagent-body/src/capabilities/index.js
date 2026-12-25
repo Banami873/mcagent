@@ -545,7 +545,8 @@ function createCapabilityExecutor(options = {}) {
         throw new TaskError('block_missing', '目标位置没有方块', { target: pos });
       }
       assertBlockWritable(meta.scope, pos, name, '破坏');
-      if (distanceToBlock(bot, pos) > reach) {
+      // 触及按“脚底或眼睛到方块中心”任一 ≤ 4.5 判定：高处方块（树冠）从地面举眼可挖，和原版服务端一致。
+      if (distanceToBlock(bot, pos) > reach && eyeDistanceToBlock(bot, pos) > reach) {
         throw new TaskError('out_of_range', '挖掘目标超出触及范围', { target: pos });
       }
       if (typeof bot.dig !== 'function') throw new TaskError('capability_unavailable', '执行器不支持破坏方块');

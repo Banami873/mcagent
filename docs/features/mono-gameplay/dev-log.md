@@ -1138,5 +1138,21 @@
   - `live-dike-15-1` 首跑 dike 15/27 后 `failed no_path`（围堤移动落点 y 写死 W，内侧格是未挖草方块时目标落在实心内）→ 修 `innerSpot` 按内侧格实心/水取 y。
   - 15x15 地块（3796..3810, 7231..7245）树冠约 125 格，测试前用控制台 `/fill 3796 63 7231 3810 72 7245 air` 清树、`/give Mono_official dirt 128` 补料（测试布置）；清树后 dry_run：cut 87 / water 109 / dike 27 / plug 82 / need 109。
   - `live-dike-15-2` 续跑 `succeeded` 199.9 秒：dike placed 12（累计 27）/ drained 94（12 堤 + 82 堵源）/ cut 87 / verified 225 / stock_delta `{ dirt: +67, oak_log: +1 }`；探针 y=62 边界 56 格全实心、内部 13x13 全空、y=61 实心（部分 clay），堤外 y=62 仍是水、堤内干燥。
-- **未验证 / 待办**：沼泽树冠高处方块（y≥68）在当前 `dig` 脚距 4.5 触及下挖不到，含树 15x15 未做免清树实机；`height=61`（两格高围堤）未实机；未 push；AstrBot 未重启。
+- **未验证 / 待办**：`height=61`（两格高围堤）未实机；未 push；AstrBot 未重启。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`mcagent-body/src/terrain/survey.js`、`mcagent-body/test/tasks-terrain.test.js`。
+
+## 观察后先砍区域内的树（2026-12-25 续）
+
+- **需求**：用户“加一个区域内有树就砍树的逻辑，放在观察之后”——区域内（`cutCells` 内）有原木/树叶等树方块时，观察报价后先砍树，再围堤/挖/排/填。
+- **实现**：
+  - `terrain.js`：`isTreeBlockName`（`_log/_wood/_stem/_hyphae/_leaves`）、`isLogName`（原木优先）；P0 收集 `treeCells = cutCells.filter(isTreeBlockName)`，`state.phase = treeCells.length ? 'trees' : (dike 缺口 ? 'dike' : 'dig')`；新增 P0.2 `trees` 阶段：每轮取可达目标（眼距 ≤ `DIG_EYE_REACH`）或对不可达目标 `treeStandSpot` 找站位 `approachTarget`，排序原木优先、低 y 优先，`digTarget` 挖后 `treesCut += 1`，掉落积到 `COLLECT_BATCH` 再 `collectBatch`；无站位则 `blocked no_work_pose`（带 `detail`）；结果新增 `trees_cut`，`dry_run` 输出 `trees`。
+  - 触及：`DIG_EYE_REACH = 4.5`，`digTarget` 改为脚距 ≤ `DIG_REACH` 或眼距 ≤ `DIG_EYE_REACH` 任一成立；`capabilities/index.js` 的 `dig` 同步为脚距或眼距任一 ≤ reach（树冠高处 y=68 举眼可挖）。
+  - 站位：`placeStandSpot`（围堤放置/让开，脚底 solid、脚 passable/water、头 passable、眼距 ≤ `REACH-0.6`）替代写死 y=W 的落点；`treeStandSpot`（砍树，脚底 solid、脚 passable/water、头 passable、眼距 ≤ `DIG_EYE_REACH`）。
+- **单测**：`tasks-terrain.test.js` 22 项（新增“观察后发现区域内有树：先砍树（原木→树叶，含高处树冠）”“围堤模式把含水植物（海草）当水源处理”）；`tasks-terrain + capabilities + l2-actions + terrain-classification + terrain-verification + session` → **84 passed**。
+- **实机**（原生含树 15x15 沼泽 3820..3834, 7226..7240，`height: 62`）：
+  - `live-trees-15-1` `no_progress`：树冠 y=68 脚距超 4.4 → `DIG_EYE_REACH` 改 4.5 并同步 dig 能力。
+  - `live-trees-15-2` 围堤阶段 `blocked move_timeout`（站位落在非简单 solid/passable 内侧格）→ 改 `placeStandSpot`。
+  - `live-trees-15-3` `blocked repeated_failure`（无 detail，未定位；复跑未再出现）。
+  - `live-trees-15-4` 续跑 `succeeded` 191.2 秒：cut 121 / drained 53 / dike placed 8（累计 27）/ verified 225 / `trees_cut: 0`（树在前几轮已砍完）；探针确认无残留树方块、y=62 边界一圈实心+内部空、y=61 实心、堤外仍是水。
+- **未验证 / 待办**：`repeated_failure` 无 detail 的可诊断性待补；9x9 失败测试残留（3816..3824, 7262..7270 半成品堤）未清；`height=61` 未实机；未 push；AstrBot 未重启。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/builtins/terrain.js`、`mcagent-body/src/capabilities/index.js`、`mcagent-body/test/tasks-terrain.test.js`、`mcagent-body/test/capabilities.test.js`。
