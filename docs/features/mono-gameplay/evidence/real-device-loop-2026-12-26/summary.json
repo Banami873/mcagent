@@ -1,0 +1,86 @@
+{
+  "date": "2026-12-26",
+  "environment": {
+    "astrbot": "4.30.5 (full restart 20:47:28, PID 34456/33568)",
+    "server": "127.0.0.1:25575 (26.3 survival easy)",
+    "character": "Mono_official",
+    "tester": "Tester (temporary mineflayer script)",
+    "sidecar": "http://127.0.0.1:8765 ws 18765",
+    "region": "test_yard (8,108,9..18,116,19)"
+  },
+  "code_under_test": {
+    "plugin": ["94e5cf7", "ab4d247", "a05b3c3", "9990cfd", "13b48e6"],
+    "root": ["f83a308"]
+  },
+  "verdict": {
+    "passed": [
+      "full_restart_loads_plugin_and_mc_platform",
+      "mc_chat_mention_enters_model_and_replies_in_game",
+      "task_notification_success_user_origin_to_mc",
+      "task_notification_success_autonomous_origin_to_mc",
+      "task_notification_failed_and_blocked_to_mc",
+      "player_mentioned_task_origin_mc_completes",
+      "autonomy_idle_and_task_finished_submit_task_origin_autonomous",
+      "manual_exit_and_mention_wake",
+      "stop_without_task_id_prefers_user_task_only_user",
+      "stop_without_task_id_cancels_autonomous_only_autonomous",
+      "execution_preempt_and_auto_resume_with_suspended_resumed_audit",
+      "single_step_action_cancels_autonomous_first",
+      "natural_mc_chat_user_task_preempts_autonomous_at_sidecar_level",
+      "stop_without_task_id_prefers_user_task_when_both_exist"
+    ],
+    "failed": [],
+    "unverified": [
+      "hot_reload_rebinds_mc_platform_instance_13b48e6",
+      "qq_origin_task_notification_back_to_qq_session",
+      "autonomy_speak_qq_private_message",
+      "notification_skipped_when_character_offline",
+      "disallowed_player_message_dropped_when_allowed_players_non_empty",
+      "platform_missing_warning_after_grace_window",
+      "autonomy_go_place_action",
+      "autonomy_silent_giveup_branches"
+    ]
+  },
+  "known_minor_issues": [
+    "stopped task keeps run_status=running in plugin task table (poll only syncs active tasks)"
+  ],
+  "evidence": {
+    "stop_both_coexist_2109": {
+      "auto_task": "char-task-2b0bfcad",
+      "user_task": "char-task-637e5baf",
+      "stop": {"ts": "21:09:23.894", "task_id": "char-task-637e5baf", "ok": true},
+      "sidecar": {
+        "char-task-2b0bfcad": {"attempts": 2, "preempted": 1, "status": "succeeded", "cut": 5},
+        "char-task-637e5baf": {"cancelled": true, "cut": 1, "tree_remaining": 4}
+      },
+      "notify": {"ts": "21:09:45.409", "task_id": "char-task-2b0bfcad", "origin": "autonomous", "status": "completed"}
+    },
+    "natural_preempt_2104": {
+      "auto_task": "char-task-f019811c",
+      "user_task": "char-task-c81079b3",
+      "user_task_result": "failed no_path (cut 0)",
+      "auto_task_result": "succeeded attempts=2 preempted=1 cut=3",
+      "plugin_suspended_audit": false,
+      "note": "suspension window 5.2s shorter than 5s poll interval"
+    },
+    "preempt_audit_2059": {
+      "auto_task": "char-task-2560c6f6",
+      "simulated_user_run": "test-preempt-user2",
+      "suspended_ts": "20:59:03.858",
+      "resumed_ts": "20:59:28.953",
+      "notify_ts": "20:59:39.174"
+    },
+    "single_step_cancel_2101": {
+      "auto_task": "char-task-4717f7e4",
+      "cancelled_for_action_ts": "21:01:16.092",
+      "action": "go_to",
+      "l2_task": "char-do-18572c1f"
+    },
+    "manual_exit_wake": {
+      "offline_ts": "20:32:31.210",
+      "wake_started_ts": "20:32:45.579",
+      "wake_ok_ts": "20:32:46.187",
+      "enter_llm_woke": true
+    }
+  }
+}

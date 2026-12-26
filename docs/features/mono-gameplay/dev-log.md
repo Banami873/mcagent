@@ -1544,3 +1544,18 @@
 - **验证**：插件仓定向运行 `tests/test_tasks.py`、`test_skills.py`、`test_autonomy.py`、`test_autonomy_wiring.py`、`test_task_notifications.py`、`test_mc_chat_entry.py`、`test_context.py`、`test_tools.py`、`test_wake_flow.py`、`test_state.py`、`test_identity.py`、`test_config.py` 共 235 项通过。未实机（未连隔离测试服、未重启 AstrBot）。
 - **已知限制**：自主回合依赖 AstrBot 中存在启用的 `mcagent_mc` 平台实例且其在 `adapters.llm` 中；`autonomy` 重启后从启动时刻重新计算空闲间隔；自主去地点（GO）不产生完成通知；`mc_character` 的非任务单步动作遇自主任务仍按角色忙拒绝（设计只约定 `mc_do` 单步动作先取消自主任务）；4.30.5 的 `wake_main_agent` 路径与真实模型用量回传未在测试环境覆盖（测试环境为 4.28.1，只覆盖 `CronMessageEvent` 路径与钩子单测）。
 - **提交**：插件仓 MC 消息入口 `b6d0925`、自主配置与纯逻辑 `36d68ac`、任务完成通知 `b9bd779`、自主主流程接线 `94e5cf7`（均仅本地 main，尚未推送）；插件提交后已由 post-commit 钩子同步文件到本机 AstrBot 插件目录（未重载）。
+
+### 实机完整闭环复测：MC 消息入口、任务完成通知、自主活动（2026-12-26）
+
+- **起因**：服主在 AstrBot 4.30.5 配好 `mcagent_mc` 平台条目并重启后，在隔离测试服（`127.0.0.1:25575`，角色 `Mono_official`，临时测试玩家 `Tester`）对三项实机闭环做验收；测试期配置 `autonomy.enabled=true`、`require_players=true`、`idle_minutes=1`、`allowed_tasks=["woodcut.gather"]`、`speak_mc=true`、`speak_qq=false`、`mc_chat.bot_names=["mono"]`、`allowed_players=[]`，自主每日额度测试期由 500000 调到 2000000（备份 `E:/tmp/mcagent-testkit/astrbot_plugin_mcagent_config.backup-before-budget.json`）。
+- **实机暴露问题与修复**：
+  - 任务通知在模型回合内直接发公屏，产生 `Mono_official/Mono_official` 假入站消息与会话冲突：`9990cfd` 通知改走角色发言，并在模型回合结束后延迟 5 秒释放会话锁。
+  - 自主回合与 MC 公屏消息交叉、决定行泄漏到公屏：`ab4d247` 串行化 MC 公屏会话回合并拦截决定行。
+  - 插件启动瞬间平台实例尚未创建就告警：`a05b3c3` 启动宽限期 120 秒内不报平台实例缺失。
+  - `woodcut.gather` 对高树干上层原木 `no_path`：`f83a308` 按树干底部高度站位。
+  - 热重载插件后平台实例丢失：AstrBot `star_manager.reload` 只注销 `platform_cls_map` 并 purge 模块，不重建也不 terminate 旧实例，插件模块级 `_platform` 归零；`13b48e6` 启动时从 `platform_manager.platform_insts` 按 `meta().name == "mcagent_mc"` 找回实例（`attach_existing_platform`），`MCChatPlatform` 增加实例级 `_sender`，补 2 项单测。
+  - 自主额度 25 回合约 50 万 Token 耗尽后停止触发（`budget_exhausted`，不写审计）：测试期调高额度后恢复。
+- **验证**：完整重启后 20:47:45 插件加载、20:47:46 WS 连接、20:47:55 `Loading IM platform adapter mcagent_mc(mcagent_mc)`，无假入站消息、`Conversation changed` 0 次、`Wakeup agent failed` 0 次。通过项：MC 公屏点名进模型并公屏回复；点名下线与再次点名唤醒（`character.offline`/`character.wake`/`mc_chat.enter_llm woke=true`）；成功、失败（`no_path`）、缺料暂停（`no_targets`）通知上公屏；`origin=mc` 与 `origin=autonomous` 任务提交与完成；自主 idle 与 task_finished 触发；不指定任务号叫停（仅用户任务、仅自主任务、两任务并存三种情况均优先用户任务）；执行层抢占与自动恢复（`character.task.suspended`/`resumed` 审计与 sidecar `attempts=2, preempted=1`）；单步动作先取消自主任务（`character.autonomous.cancelled_for_action`）；自然公屏提交用户任务触发抢占（21:04 用户任务 `no_path` 失败、自主任务自动恢复完成；挂起窗口 5.2 秒小于 5 秒轮询周期，插件未记挂起审计，任务表终态正确）。插件仓 `tests/test_mc_chat_entry.py` 与 `tests/test_autonomy_wiring.py` 共 47 项通过。证据见 `evidence/real-device-loop-2026-12-26/`。
+- **未验证**：`13b48e6` 热重载兼容（只做了完整重启）、QQ 发起任务回原 QQ 会话、`autonomy.speak_qq` 私聊、角色离线跳过通知、`allowed_players` 非空时名单外丢弃、宽限期后平台缺失告警、自主 GO 地点动作与静默/放弃分支。
+- **已知小问题**：被 `stop` 叫停的任务在任务表里 `status=stopped` 而 `run_status` 仍为 `running`（轮询只回写活跃任务，`task_status` 会显示“后端 running”），不影响取消与恢复。
+- **环境与收尾**：测试树与掉落物清理、插件配置恢复测试前值、停止测试 sidecar 待服主确认；插件仓与根仓提交均仅本地 main，尚未推送。
