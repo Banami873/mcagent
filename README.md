@@ -2,8 +2,8 @@
 
 两个独立仓库，同机/跨机均可部署（默认按跨机设计）：
 
-- [`astrbot-plugin/`](astrbot-plugin/) — AstrBot 插件（Python）：LLM、工具、规则/小 AI 审查、审批、QQ 互通、知识。
-- [`fabric-mod/`](fabric-mod/) — Fabric 服务端模组（Java 25）：数据、命令守卫、假人执行器、注册表导出。
+- [`astrbot-plugin/`](https://github.com/Banami873/mcagent-astrbot-plugin) — AstrBot 插件（Python，独立仓库）：LLM、工具、规则/小 AI 审查、审批、QQ 互通、知识。
+- [`fabric-mod/`](https://github.com/Banami873/mcagent-fabric-mod) — Fabric 服务端模组（Java 25，独立仓库）：数据、命令守卫、假人执行器、注册表导出。
 - [`mcagent-body/`](mcagent-body/) — 根仓库组件（Node 22 sidecar，只监听 `127.0.0.1`）：mono 的游戏角色执行层，mineflayer 后端（ADR 0001；不是独立仓库）。
 - [`docs/`](docs/) — 需求文档、跨机设计、里程碑计划、进度记录。
 
@@ -18,5 +18,5 @@
 ## 快速入口
 
 - 跨机部署说明：`docs/cross-machine.md`
-- 协议规范：`astrbot-plugin/protocol/PROTOCOL.md`（副本在 `fabric-mod/protocol/`）
-- 命令分级表：`astrbot-plugin/protocol/command-policy.json`
+- 协议规范：[astrbot-plugin/protocol/PROTOCOL.md](https://github.com/Banami873/mcagent-astrbot-plugin/blob/main/protocol/PROTOCOL.md)（副本在 [fabric-mod/protocol/](https://github.com/Banami873/mcagent-fabric-mod/tree/main/protocol)）
+- 命令分级表：[astrbot-plugin/protocol/command-policy.json](https://github.com/Banami873/mcagent-astrbot-plugin/blob/main/protocol/command-policy.json)
