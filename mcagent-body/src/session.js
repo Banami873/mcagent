@@ -284,6 +284,10 @@ class Session {
     try { load('mineflayer-pvp', require('mineflayer-pvp').plugin); } catch (err) { this.log(`plugin pvp require failed: ${err.message}`); }
     try { load('mineflayer-armor-manager', require('mineflayer-armor-manager')); } catch (err) { this.log(`plugin armor-manager require failed: ${err.message}`); }
     try { load('mineflayer-auto-eat', require('mineflayer-auto-eat').loader); } catch (err) { this.log(`plugin auto-eat require failed: ${err.message}`); }
+    try {
+      const craftingUtil = require('mineflayer-crafting-util');
+      load('mineflayer-crafting-util', (craftingUtil.plugin || craftingUtil.default)());
+    } catch (err) { this.log(`plugin crafting-util require failed: ${err.message}`); }
     return true;
   }
 

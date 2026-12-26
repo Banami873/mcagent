@@ -11,6 +11,7 @@ const { registerMineCollect } = require('./mine');
 const { registerStorageDeposit, registerStorageWithdraw } = require('./storage');
 const { registerFarmHarvest } = require('./farm');
 const { registerBreedAnimals, registerShearSheep } = require('./livestock');
+const { registerEnsureItem } = require('./ensure');
 
 function registerBuiltinTasks(registry) {
   registerMoveTo(registry);
@@ -26,6 +27,7 @@ function registerBuiltinTasks(registry) {
   registerFarmHarvest(registry);
   registerBreedAnimals(registry);
   registerShearSheep(registry);
+  registerEnsureItem(registry);
   return registry;
 }
 

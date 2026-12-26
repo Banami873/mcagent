@@ -13,6 +13,7 @@ const { lookAt } = require('../primitives/look');
 const { craftItem } = require('../primitives/craft');
 const { smeltInFurnace } = require('../primitives/smelt');
 const { normalizeBlockName, FURNACE_BLOCKS } = require('../primitives/container');
+const { planCraftInventory } = require('../primitives/craftplan');
 const { createContainerCapabilities } = require('./container');
 const {
   CROP_INFO,
@@ -51,11 +52,13 @@ const BASE_CAPABILITIES = Object.freeze([
 // inspect 是只读方块表读取（限授权区域内、有格数上限）；craft 复用 primitives/craft 的窗口点击合成；
 // smelt 用熔炉烧炼（湿海绵→海绵等），复用 mineflayer 的熔炉窗口。
 // entities/feed_animal/shear 为畜牧薄能力：只读授权区域实体、按 entity_id 投喂繁殖、给羊剪毛并回读状态。
+// craft_plan 为只读规划能力：用 mineflayer-crafting-util 生成多级合成计划，执行仍走 craft 能力。
 const NEW_CAPABILITIES = Object.freeze([
   'scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt',
   'container_open', 'container_take', 'container_put', 'container_close',
   'crop_state', 'till', 'plant',
   'entities', 'feed_animal', 'shear',
+  'craft_plan',
 ]);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
@@ -1075,6 +1078,18 @@ function createCapabilityExecutor(options = {}) {
           signal: meta.signal,
         });
         return { ok: true, ...res };
+      });
+    },
+
+    async craft_plan(params, meta) {
+      const item = normalizeItemName(typeof params.item === 'string' ? params.item.trim() : '');
+      if (!item) throw invalid('craft_plan 需要 item（物品 ID）');
+      const count = params.count === undefined ? 1 : params.count;
+      if (!Number.isInteger(count) || count < 1 || count > 64) throw invalid('count 必须为 1–64 的整数');
+      const bot = requireBot(session);
+      return abortable(meta, async () => {
+        const plan = planCraftInventory(bot, item, count);
+        return { ok: true, ...plan };
       });
     },
 
