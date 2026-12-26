@@ -149,9 +149,11 @@ function registerStorageDeposit(registry) {
       if (!state.tried || typeof state.tried !== 'object') state.tried = {};
       if (!Number.isInteger(state.checked) || state.checked < 0) state.checked = 0;
       if (state.lastError === undefined) state.lastError = null;
+      if (state.baseline === undefined) state.baseline = null;
+      if (!Array.isArray(state.containers)) state.containers = [];
 
       return ctx.loop({
-        maxIterations: 96,
+        maxIterations: 160,
         noProgressLimit: 4,
         maxConsecutiveFailures: 2,
       }, async ({ guard }) => {
@@ -159,15 +161,42 @@ function registerStorageDeposit(registry) {
         if (obs && obs.status && obs.status.dead === true) {
           return { status: 'failed', reason: 'dead', data: { region: region.id, item, count: requested } };
         }
-        const invHave = inventoryCount(obs.inventory, item);
-        const target = requested === null ? invHave : requested;
+        const invNow = inventoryCount(obs.inventory, item);
+        if (state.baseline === null) state.baseline = invNow;
+        const target = requested === null ? state.baseline : requested;
+        const deposited = Math.max(0, state.baseline - invNow);
+        const remaining = Math.max(0, target - deposited);
         const base = {
-          region: region.id, item, count: target, needed: target, found: invHave, have: invHave,
+          region: region.id, item, count: target, needed: target, found: invNow, have: invNow, deposited, remaining,
         };
-        if (invHave <= 0) {
+        if (target <= 0) {
           return { status: 'blocked', reason: 'missing_materials', data: { ...base, found: 0, have: 0 } };
         }
-        if (invHave < target) {
+        if (remaining <= 0) {
+          const last = state.containers.length > 0 ? state.containers[state.containers.length - 1] : null;
+          const evidence = {
+            region: region.id,
+            item,
+            count: target,
+            deposited,
+            before: {
+              inventory: state.baseline,
+              container: last ? last.before.container : null,
+            },
+            after: {
+              inventory: invNow,
+              container: last ? last.after.container : null,
+            },
+            inventory_delta: invNow - state.baseline,
+            container_delta: last ? last.after.container - last.before.container : null,
+            containers: state.containers.slice(),
+            containers_checked: state.checked,
+            ...(last ? { container: last.container } : {}),
+          };
+          ctx.progress({ step: 'deposited', ...evidence });
+          return { status: 'succeeded', data: { ...evidence, verified: true } };
+        }
+        if (invNow < remaining) {
           return { status: 'blocked', reason: 'missing_materials', data: base };
         }
 
@@ -187,6 +216,7 @@ function registerStorageDeposit(registry) {
               ...base,
               containers: hits.length,
               attempted: state.checked,
+              trips: state.containers.slice(),
               ...(state.lastError ? { last_error: state.lastError } : {}),
             },
           };
@@ -196,7 +226,7 @@ function registerStorageDeposit(registry) {
         const targetPos = { x: chosen.x, y: chosen.y, z: chosen.z };
         const key = blockKey(targetPos);
         const container = { ...targetPos, block: chosen.name || 'container' };
-        ctx.progress({ step: 'container_found', region: region.id, container, item, count: target });
+        ctx.progress({ step: 'container_found', region: region.id, container, item, count: target, remaining });
 
         const approached = await approachTarget(ctx, targetPos, {
           range: 2,
@@ -242,14 +272,35 @@ function registerStorageDeposit(registry) {
 
         const windowId = opened.windowId;
         const containerBefore = countInWindowSummary(opened.window, item);
+        const want = Math.min(remaining, invNow);
         let putCount = 0;
         let putFailed = null;
+        let containerFull = false;
+        let fullDetail = null;
         try {
-          const res = await ctx.act('container_put', { window_id: windowId, item, count: target });
-          putCount = Number(res && res.state && res.state.put) || 0;
-        } catch (err) {
-          if (err && (err.code === 'cancelled' || err.code === 'preempted')) throw err;
-          putFailed = err;
+          try {
+            const res = await ctx.act('container_put', { window_id: windowId, item, count: want });
+            putCount = Number(res && res.state && res.state.put) || 0;
+          } catch (err) {
+            if (err && (err.code === 'cancelled' || err.code === 'preempted')) throw err;
+            if (err && err.code === 'inventory_full') {
+              containerFull = true;
+              fullDetail = err.detail || null;
+              const capacity = err.detail && Number(err.detail.capacity);
+              if (Number.isFinite(capacity) && capacity > 0) {
+                const retryCount = Math.min(capacity, want);
+                try {
+                  const res = await ctx.act('container_put', { window_id: windowId, item, count: retryCount });
+                  putCount = Number(res && res.state && res.state.put) || 0;
+                } catch (err2) {
+                  if (err2 && (err2.code === 'cancelled' || err2.code === 'preempted')) throw err2;
+                  putFailed = err2;
+                }
+              }
+            } else {
+              putFailed = err;
+            }
+          }
         } finally {
           await closeContainer(ctx, windowId);
         }
@@ -291,11 +342,24 @@ function registerStorageDeposit(registry) {
             data: { ...base, container, code },
           };
         }
-        if (putCount !== target) {
+        if (containerFull && putCount === 0) {
+          state.tried[key] = true;
+          state.checked += 1;
+          state.lastError = {
+            reason: 'inventory_full',
+            stage: 'put',
+            container,
+            ...(fullDetail ? { detail: fullDetail } : {}),
+          };
+          guard.checkpoint(`deposit:full:${key}:${state.checked}`);
+          ctx.progress({ step: 'container_full', container, item, deposited, remaining });
+          return undefined;
+        }
+        if (putCount <= 0 || putCount > want || (!containerFull && putCount !== want)) {
           return {
             status: 'failed',
             reason: 'verification_failed',
-            data: { ...base, container, deposited: putCount, expected: target },
+            data: { ...base, container, deposited: putCount, expected: want },
           };
         }
 
@@ -304,7 +368,7 @@ function registerStorageDeposit(registry) {
           return { status: 'failed', reason: 'dead', data: { ...base, container } };
         }
         const invAfter = inventoryCount(afterObs.inventory, item);
-        const invDelta = invAfter - invHave;
+        const invDelta = invAfter - invNow;
 
         let containerAfter = null;
         let readError = null;
@@ -323,29 +387,58 @@ function registerStorageDeposit(registry) {
           readError = err && err.code ? err.code : 'unknown_error';
         }
 
-        const evidence = {
-          region: region.id,
-          item,
-          count: target,
-          deposited: putCount,
+        const entry = {
           container,
-          before: { inventory: invHave, container: containerBefore },
+          deposited: putCount,
+          before: { inventory: invNow, container: containerBefore },
           after: { inventory: invAfter, container: containerAfter },
           inventory_delta: invDelta,
           container_delta: containerAfter === null ? null : containerAfter - containerBefore,
+        };
+        const failData = {
+          region: region.id,
+          item,
+          count: target,
+          deposited,
+          ...entry,
+          containers: state.containers.slice(),
         };
         if (readError !== null || containerAfter === null) {
           return {
             status: 'failed',
             reason: 'verification_failed',
-            data: { ...evidence, detail: { stage: 'readback', code: readError } },
+            data: { ...failData, detail: { stage: 'readback', code: readError } },
           };
         }
         if (invDelta !== -putCount || containerAfter - containerBefore !== putCount) {
-          return { status: 'failed', reason: 'verification_failed', data: evidence };
+          return { status: 'failed', reason: 'verification_failed', data: failData };
         }
-        ctx.progress({ step: 'deposited', ...evidence });
-        return { status: 'succeeded', data: { ...evidence, verified: true } };
+        state.containers.push(entry);
+        state.checked += 1;
+        const depositedNow = Math.max(0, state.baseline - invAfter);
+        const remainingNow = Math.max(0, target - depositedNow);
+        if (containerFull) {
+          state.tried[key] = true;
+          state.lastError = {
+            reason: 'inventory_full',
+            stage: 'put',
+            container,
+            ...(fullDetail ? { detail: fullDetail } : {}),
+          };
+        }
+        guard.checkpoint(`deposit:trip:${key}:${putCount}:${state.containers.length}`);
+        if (containerFull) {
+          ctx.progress({
+            step: 'container_full',
+            container,
+            item,
+            deposited: depositedNow,
+            remaining: remainingNow,
+          });
+        } else {
+          ctx.progress({ step: 'deposited', partial: true, ...entry });
+        }
+        return undefined;
       });
     },
   });
@@ -383,6 +476,7 @@ function registerStorageWithdraw(registry) {
       if (!Number.isInteger(state.checked) || state.checked < 0) state.checked = 0;
       if (!Number.isInteger(state.withdrawn) || state.withdrawn < 0) state.withdrawn = 0;
       if (state.lastError === undefined) state.lastError = null;
+      if (!Array.isArray(state.containers)) state.containers = [];
 
       const insufficient = (extra = {}) => {
         const found = state.withdrawn;
@@ -399,7 +493,9 @@ function registerStorageWithdraw(registry) {
             needed: target,
             found,
             withdrawn: found,
+            remaining: Math.max(0, target - found),
             containers_checked: state.checked,
+            containers: state.containers.slice(),
             ...(state.lastError ? { last_error: state.lastError } : {}),
             ...extra,
           },
@@ -429,6 +525,7 @@ function registerStorageWithdraw(registry) {
               before: state.baseline,
               after: invNow,
               containers_checked: state.checked,
+              containers: state.containers.slice(),
               verified: true,
             },
           };
@@ -445,7 +542,7 @@ function registerStorageWithdraw(registry) {
         const hits = scan.hits;
         const selfPos = observedPosition(obs);
         const available = sortByDistance(hits, selfPos).filter((h) => !state.visited[blockKey(h)]);
-        if (available.length === 0) return insufficient({ containers: hits.length });
+        if (available.length === 0) return insufficient({ containers_found: hits.length });
 
         const chosen = available[0];
         const targetPos = { x: chosen.x, y: chosen.y, z: chosen.z };
@@ -574,6 +671,13 @@ function registerStorageWithdraw(registry) {
         state.withdrawn = Math.max(0, afterCount - state.baseline);
         state.visited[key] = true;
         state.checked += 1;
+        state.containers.push({
+          container,
+          taken,
+          before: invNow,
+          after: afterCount,
+          increment,
+        });
         guard.checkpoint(`withdraw:${key}:${state.withdrawn}:${state.checked}`);
         ctx.progress({ step: 'withdrawn', ...evidence, withdrawn: state.withdrawn });
         if (state.withdrawn >= target) {
@@ -588,7 +692,7 @@ function registerStorageWithdraw(registry) {
               after: afterCount,
               containers_checked: state.checked,
               verified: true,
-              containers: [{ ...container, taken }],
+              containers: state.containers.slice(),
             },
           };
         }

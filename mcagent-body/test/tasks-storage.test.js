@@ -716,3 +716,113 @@ test('容器能力：窗口编号、scope 校验、断开清理与取消', async
     (err) => err.code === 'cancelled',
   );
 });
+
+test('storage.deposit 跨容器多趟累计：先填满有余量的容器再换下一个', async () => {
+  const w = createWorld();
+  // 第一个箱子只剩 4 个 dirt 空间（1 格 dirt 60 + 26 格 stone 64），第二个箱子为空
+  w.addContainer(1, 64, 0, 'chest', { items: { dirt: 60, stone: 1664 } });
+  w.addContainer(3, 64, 0, 'chest');
+  w.addItem('dirt', 10);
+  const runtime = w.transport();
+
+  const res = await runtime.kernel.submit({
+    run_id: 'm1', task: 'storage.deposit', params: { region: 'store', item: 'dirt', count: 10 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.verified, true);
+  assert.equal(res.data.deposited, 10);
+  assert.equal(res.data.before.inventory, 10);
+  assert.equal(res.data.after.inventory, 0);
+  assert.equal(res.data.inventory_delta, -10);
+  assert.equal(res.data.container.x, 3);
+  assert.equal(res.data.before.container, 0);
+  assert.equal(res.data.after.container, 6);
+  assert.equal(res.data.containers.length, 2);
+  assert.equal(res.data.containers[0].container.x, 1);
+  assert.equal(res.data.containers[0].deposited, 4);
+  assert.equal(res.data.containers[0].before.container, 60);
+  assert.equal(res.data.containers[0].after.container, 64);
+  assert.equal(res.data.containers[1].container.x, 3);
+  assert.equal(res.data.containers[1].deposited, 6);
+  assert.equal(res.data.containers_checked, 2);
+  assert.equal(res.progress.step, 'deposited');
+  assert.equal(w.invCount('dirt'), 0);
+  assert.equal(containerCount(w, '1,64,0', 'dirt'), 64);
+  assert.equal(containerCount(w, '3,64,0', 'dirt'), 6);
+  const deposits = w.calls.filter((c) => c[0] === 'deposit');
+  assert.deepEqual(deposits.map((c) => c[2]), [4, 6]);
+  assert.ok(w.calls.some((c) => c[0] === 'move' && c[1].x === 1));
+  assert.ok(w.calls.some((c) => c[0] === 'move' && c[1].x === 3));
+});
+
+test('storage.deposit 部分容器放不下且没有更多容器时按 inventory_full 阻塞并带回执', async () => {
+  const w = createWorld();
+  w.addContainer(1, 64, 0, 'chest', { items: { dirt: 60, stone: 1664 } });
+  w.addItem('dirt', 10);
+  const runtime = w.transport();
+
+  const res = await runtime.kernel.submit({
+    run_id: 'm2', task: 'storage.deposit', params: { region: 'store', item: 'dirt', count: 10 }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'blocked');
+  assert.equal(res.reason, 'inventory_full');
+  assert.equal(res.data.deposited, 4);
+  assert.equal(res.data.remaining, 6);
+  assert.equal(res.data.found, 6);
+  assert.equal(res.data.needed, 10);
+  assert.equal(res.data.containers, 1);
+  assert.equal(res.data.attempted, 1);
+  assert.equal(res.data.trips.length, 1);
+  assert.equal(res.data.trips[0].deposited, 4);
+  assert.equal(w.invCount('dirt'), 6);
+  assert.equal(containerCount(w, '1,64,0', 'dirt'), 64);
+
+  // 两个容器各只能再放 1 个，背包有 3 个：取出 2 个后仍差 1 个，按 inventory_full 阻塞
+  const two = createWorld();
+  two.addContainer(1, 64, 0, 'chest', { items: { dirt: 63, stone: 1664 } });
+  two.addContainer(3, 64, 0, 'chest', { items: { dirt: 63, stone: 1664 } });
+  two.addItem('dirt', 3);
+  const rtTwo = two.transport();
+  const resTwo = await rtTwo.kernel.submit({
+    run_id: 'm3', task: 'storage.deposit', params: { region: 'store', item: 'dirt', count: 3 }, scope: SCOPE,
+  });
+  assert.equal(resTwo.status, 'blocked');
+  assert.equal(resTwo.reason, 'inventory_full');
+  assert.equal(resTwo.data.deposited, 2);
+  assert.equal(resTwo.data.remaining, 1);
+  assert.equal(resTwo.data.trips.length, 2);
+  assert.equal(two.invCount('dirt'), 1);
+  assert.equal(containerCount(two, '1,64,0', 'dirt'), 64);
+  assert.equal(containerCount(two, '3,64,0', 'dirt'), 64);
+});
+
+test('storage.withdraw 跨容器回执列出每个容器的取出来源，不足时也保留明细', async () => {
+  const okWorld = createWorld();
+  okWorld.addContainer(1, 64, 0, 'chest', { items: { dirt: 3 } });
+  okWorld.addContainer(3, 64, 0, 'chest', { items: { dirt: 2 } });
+  const rtOk = okWorld.transport();
+  const ok = await rtOk.kernel.submit({
+    run_id: 'm4', task: 'storage.withdraw', params: { region: 'store', item: 'dirt', count: 5 }, scope: SCOPE,
+  });
+  assert.equal(ok.status, 'succeeded');
+  assert.equal(ok.data.withdrawn, 5);
+  assert.equal(ok.data.containers.length, 2);
+  assert.equal(ok.data.containers[0].container.x, 1);
+  assert.equal(ok.data.containers[0].taken, 3);
+  assert.equal(ok.data.containers[1].container.x, 3);
+  assert.equal(ok.data.containers[1].taken, 2);
+
+  const shortWorld = createWorld();
+  shortWorld.addContainer(1, 64, 0, 'chest', { items: { dirt: 3 } });
+  shortWorld.addContainer(3, 64, 0, 'chest', { items: { dirt: 2 } });
+  const rtShort = shortWorld.transport();
+  const short = await rtShort.kernel.submit({
+    run_id: 'm5', task: 'storage.withdraw', params: { region: 'store', item: 'dirt', count: 6 }, scope: SCOPE,
+  });
+  assert.equal(short.status, 'blocked');
+  assert.equal(short.reason, 'missing_materials');
+  assert.equal(short.data.withdrawn, 5);
+  assert.equal(short.data.remaining, 1);
+  assert.equal(short.data.containers.length, 2);
+  assert.equal(shortWorld.invCount('dirt'), 5);
+});
