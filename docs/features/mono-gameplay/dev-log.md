@@ -1471,3 +1471,14 @@
 - **验证**：纯文档，未跑测试；与现有任务框架、重构后的能力契约和开发规范逐条对齐。
 - **下一步**：按规范用子代理在独立 worktree 并行接入首批 `smelt.item` 与 `mine.collect`，主模型复核、测试、合并。
 - **回退**：`git revert` 本次文档提交。
+
+### 首批导入任务 smelt.item 与 mine.collect（2026-12-26）
+
+- **起因**：按 `IMPORT-CONVENTIONS.md` 先定规范再并入，用两个子代理在独立 worktree 并行实现首批任务；主模型复核、解决注册入口冲突后合并到 main。
+- **复用清单**：
+  - `smelt.item`：缺口是熔炼多步闭环；上游参考 PhiCraft 的熔炼状态机（只参考流程，不复制代码，其自带 LLM 框架与 AstrBot 唯一大脑冲突）；复用现有 `smelt` 能力/`primitives/smelt.js` 的产物与燃料表、`scan` 找熔炉、`move`/`approachTarget` 靠近、`observe` 回读背包；接入方式为任务层薄适配 + 注册；未新增依赖。
+  - `mine.collect`：缺口是区域采矿/采集闭环；复用已安装的 `mineflayer-collectblock`（MIT，1.6.0，能力层 `collect` 已包装）与现有 `scan`/`dig`/`select_tool`/`inspect`/`move` 能力；接入方式为任务层薄适配 + 注册；未新增依赖。
+- **改动**：新增 `mcagent-body/src/tasks/builtins/smelt.js`（`smelt.item`：region/item/count/fuel，区域内找熔炉→靠近→烧炼→回读背包核对产物增量；缺料/缺燃料返回 blocked `missing_materials` 并带备货请求；无熔炉 blocked `station_not_found`；产物未增加判 `verification_failed`）与 `mine.js`（`mine.collect`：region/block/count，扫描→靠近→选工具→挖→拾取→回读方块消失与背包增量，区分 `mined`/`picked`；无目标 `target_not_found`、背包满 `inventory_full`、未入包不谎报成功），并在 `builtins/index.js` 注册；新增 `test/tasks-smelt.test.js`（9 项）与 `test/tasks-mine-collect.test.js`（10 项），更新 `tasks-builtins.test.js` 目录断言。
+- **验证**：main 上定向运行 `node --test test/tasks-smelt.test.js test/tasks-mine-collect.test.js test/tasks-builtins.test.js` 共 27 项通过、0 失败；未实机（未连隔离测试服），`smelt` 能力本身也尚未实机；未改插件侧与模组。
+- **已知限制**：`smelt.item` 产物名称映射只覆盖 `SMELT_OUTPUT` 常见项，未覆盖物品会报 `verification_failed`；`mine.collect` 掉落物映射只覆盖常见方块、背包满不自动卸货；两者都要求目标熔炉/方块已在授权区域内可见。
+- **提交**：规范 `d2df69c`；`smelt.item` `431ff83`；`mine.collect` `1bce952`（均仅本地 main，尚未推送；本地另有此前两个 MCP 撤回提交未推送）。

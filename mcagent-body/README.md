@@ -58,6 +58,8 @@
 | `terrain.flatten` | `region`、`height?`、`fill?`、`option?`、`dry_run?` | 整平（观察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核），详见 [TERRAIN-FLATTEN.md](../docs/features/mono-gameplay/TERRAIN-FLATTEN.md) |
 | `build.structure` | `region`、`shape`、`width`、`height`、`length`、`material?`、`anchor?` | 房间/墙/塔/金字塔 |
 | `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单；3×3 配方传 `region` 以定位授权区域内工作台，不传 `region` 时不再隐式找附近工作台 |
+| `smelt.item` | `region`、`item`、`count?`、`fuel?` | 在授权区域内找最近熔炉、靠近后烧炼，回读背包核对产物增量；未实机。产物名称映射只覆盖 `primitives/smelt.js` 的 `SMELT_OUTPUT` 常见项，未覆盖的物品会因无法核对而报 `verification_failed`；区域内没有熔炉时阻塞 `station_not_found`；缺原料/燃料阻塞 `missing_materials` 并带备货请求 |
+| `mine.collect` | `region`、`block`、`count?` | 在授权区域内扫描目标方块、靠近、选工具、挖掘、拾取，并回读方块消失与背包掉落物增量，区分 `mined` 与 `picked`；未实机。掉落物名称映射只覆盖常见方块（`stone`→`cobblestone`、矿石→粗矿等），未列出的按同名统计；背包满时阻塞 `inventory_full`，不自动卸货 |
 
 ## 缺料请求接口（`material_request`）
 
