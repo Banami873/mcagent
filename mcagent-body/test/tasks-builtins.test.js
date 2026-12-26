@@ -455,7 +455,7 @@ test('catalog 在启用 inspect/place/equip/craft 等能力后暴露全部内置
   });
   assert.deepEqual(
     runtime.kernel.catalog().map((t) => t.name).sort(),
-    ['build.structure', 'craft.item', 'inventory.unload', 'move.to', 'terrain.flatten', 'woodcut.gather'],
+    ['build.structure', 'craft.item', 'inventory.unload', 'mine.collect', 'move.to', 'terrain.flatten', 'woodcut.gather'],
   );
   const build = runtime.kernel.catalog().find((t) => t.name === 'build.structure');
   assert.deepEqual(Object.keys(build.params), ['region', 'shape', 'width', 'height', 'length', 'material', 'anchor']);

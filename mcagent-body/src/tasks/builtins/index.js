@@ -7,6 +7,7 @@ const { registerTerrainFlatten } = require('./terrain');
 const { registerBuildStructure } = require('./build');
 const { registerCraftItem } = require('./craft');
 const { registerSmeltItem } = require('./smelt');
+const { registerMineCollect } = require('./mine');
 
 function registerBuiltinTasks(registry) {
   registerMoveTo(registry);
@@ -16,6 +17,7 @@ function registerBuiltinTasks(registry) {
   registerBuildStructure(registry);
   registerCraftItem(registry);
   registerSmeltItem(registry);
+  registerMineCollect(registry);
   return registry;
 }
 
