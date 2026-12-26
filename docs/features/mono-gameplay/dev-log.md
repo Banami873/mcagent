@@ -1559,3 +1559,22 @@
 - **未验证**：QQ 发起任务回原 QQ 会话、`autonomy.speak_qq` 私聊、角色离线跳过通知、`allowed_players` 非空时名单外丢弃、宽限期后平台缺失告警、自主 GO 地点动作与静默/放弃分支。
 - **已知小问题**：被 `stop` 叫停的任务在任务表里 `status=stopped` 而 `run_status` 仍为 `running`（轮询只回写活跃任务，`task_status` 会显示“后端 running”），不影响取消与恢复。已修复（插件仓 `c391d09`）：`poll_task_runs` 与 `_sync_run_state` 对已叫停任务只同步后端状态（`finished` 的 `result_status`，即 `cancelled`），`TaskManager.set_run_status` 允许 `stopped`；新增 2 项测试，`test_task_notifications.py`、`test_tasks.py`、`test_skills.py` 共 107 项通过；未实机复验（需重载插件并启动 sidecar）。
 - **环境与收尾**：已按服主选择清理测试树与掉落物、停止测试 sidecar，保留测试期插件配置（`budget.daily_autonomous_tokens=2000000`、`autonomy.enabled=true`、`idle_minutes=1`、`allowed_tasks=["woodcut.gather"]`，测试前备份 `astrbot_plugin_mcagent_config.backup-20261226.json`）；插件仓与根仓提交均仅本地 main，尚未推送。
+
+### 实机使用反馈修复：自然语言指令被要求点任务名/区域（2026-12-26）
+
+- **现象**：服主公屏说“mono 可以把周围的地平了吗”，角色回“平不了/现在没开整平任务/要平多大一圈你说个范围”。审计显示模型调用 `mc_actions(category=tasks)` 只看到 `move.to`、`inventory.unload`、`woodcut.gather` 三个任务。
+- **原因**：一是测试收尾重启 sidecar 时 `MCAGENT_CAPABILITIES` 只带了基础能力和 `scan,dig,select_tool,collect`，缺 `place`、`inspect` 等，侧车任务目录按所需能力过滤，`terrain.flatten` 等 12 个任务未注册；二是任务目录只写了 `region:region_id`，模型看不到已登记授权区域（`a`、`test_yard`），只能反问用户范围。
+- **改动**：插件仓 `c91e729`——`Skills.task_catalog` 追加已登记授权区域（名称与坐标范围）并提示模型按角色位置/用户所说范围自选区域、多个覆盖时选范围最小；`context._EMBODIMENT_LINE` 与 `mc_do` 工具说明补充“任务、区域、地点由你从 mc_actions 里自行选择，不要让用户点任务名或区域 ID”；新增/补充 2 项测试，`test_skills.py`、`test_context.py`、`test_tools.py`、`test_mc_chat_entry.py` 共 131 项通过。运行侧 sidecar 改为完整能力集重启（35 项能力，任务目录现列出 15 个内置任务）。
+- **验证**：sidecar `/tasks/catalog` 列出 15 个任务（含 `terrain.flatten`、`build.structure`、`craft.item` 等）；插件提示改动已同步到 AstrBot 目录，需热重载插件后实机复验自然语言指令；未改配置、未推送。
+
+### 任务参数支持坐标与调用方玩家坐标（2026-12-26）
+
+- **起因**：服主反馈“AI 还是得有看调用方玩家坐标和在参数中填入坐标的能力”，并确认：坐标型参数默认受已登记区域白名单限制，增加布尔配置决定已登记区域是白名单还是黑名单（默认白名单）；在线玩家列表全部显示坐标。
+- **行为改动**：
+  - 会话上下文：MC 公屏/QQ 会话在 `on_llm_request` 里按 `actor.mc_names` 查在线玩家位置，注入“当前在公屏和你说话的是 X，其在游戏中的位置：(x, y, z)”；MC 公屏同时注入角色自身位置；查询失败或不在线则省略，不影响主流程。`mc_status` 的 overview/players 在线玩家列表为每个在线玩家补齐位置（插件逐个 `player.get`，不依赖模组改动）。
+  - 任务参数：`region` 除已登记区域名外，还接受 `{min:[x,y,z], max:[x,y,z]}`、`{center:[x,y,z], radius}`、`"x1,y1,z1,x2,y2,z2"`；`place`/`anchor` 除已登记地点名外，还接受 `{x,y,z,range?}`、`[x,y,z,range?]`、`"x,y,z[,range]"`。插件把坐标规范成 `scope` 里的 `custom_region_N`/`custom_place_N` 并把发给侧车的参数改写为对应 id；插件侧 goal、`task_params` 与审计仍保留模型传入的原始参数。
+  - 授权策略：新增配置 `player_client.regions_whitelist`（默认 `true`）。白名单：坐标区域须完整落在某个已登记区域内、坐标点须在已登记区域内，登记区域名可直接选用，未登记任何区域时坐标请求 fail-closed；黑名单：已登记区域是禁区，坐标区域/地点不得与禁区重叠或落入禁区，区域也不能按名称选用。任务目录按模式列出“已登记授权区域”或“已登记禁区”并说明可用坐标格式。
+  - 提示词与工具说明：`_EMBODIMENT_LINE`、`mc_do`、`mc_character(task_submit)`、`mc_status` 说明同步改为“区域/地点可填名称或坐标，不要填逐块方块清单”。
+- **文档**：`TASK-FRAMEWORK.md` 第 5 节与验收第 6 条、`MC-CHAT-ENTRY.md` 第 4 节补充坐标参数、授权策略与上下文位置行为。
+- **测试**：插件仓新增坐标区域/地点/anchor 解析与参数改写、白名单越界与非法格式拒绝、空区域白名单 fail-closed、黑名单重叠/名称/地点拒绝、任务目录模式文案、上下文调用方与角色位置、QQ 绑定玩家位置、玩家列表位置格式化、`regions_whitelist` 解析共 13 项测试；插件全量 `426 passed, 1 failed`，唯一失败为既有问题 `test_autonomy_wiring.py::test_queue_autonomy_turn_publishes_cron_event_with_marker`（已用 HEAD 独立 worktree 复现，AstrBot 4.30.5 下 `ctx.get_platform_inst` 缺失，与本轮改动无关）。
+- **未验证**：尚未热重载 AstrBot 插件与实机复验自然语言“把周围地平了”；未改配置（`regions_whitelist` 缺省即白名单，现有 `a`、`test_yard` 区域可覆盖角色附近坐标）。
