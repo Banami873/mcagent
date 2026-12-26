@@ -95,24 +95,33 @@ function speciesOf(entity) {
     .replace(/^minecraft:/, '');
 }
 
-// mineflayer 把实体 metadata 存成数字 key 的对象（部分版本可通过 registry.metadataKeys 映射），
-// 测试替身或旧版可能直接给命名 key；这里统一成命名视图，取不到就退回实体上的兜底字段。
+// 26.3 的 minecraft-data 缺少实体 metadataKeys，按 26.3 实测索引兜底（成年/幼年与剪毛前后对比）：
+// 可繁殖动物幼年标志在 16（只有幼年为 true），羊的毛色/剪毛字节在 18（低 4 位毛色，0x10 为已剪毛）。
+const META_FALLBACK = Object.freeze({
+  baby: 16,
+  sheep_wool: 18,
+});
+
+// mineflayer 把实体 metadata 存成数组或数字 key 的对象（部分版本可通过 registry.metadataKeys 映射），
+// 测试替身或旧版可能直接给命名 key；这里统一成命名视图，取不到就按 26.3 实测索引兜底。
 function metadataView(entity, bot) {
   const out = {};
   const md = entity && entity.metadata;
-  if (Array.isArray(md)) {
-    for (const entry of md) {
-      if (entry && typeof entry === 'object' && entry.key !== undefined) {
-        out[String(entry.key)] = entry.value;
-      }
-    }
-    return out;
-  }
-  if (!md || typeof md !== 'object') return out;
   const numeric = [];
-  for (const [key, value] of Object.entries(md)) {
-    if (/^\d+$/.test(key)) numeric.push([Number(key), value]);
-    else out[key] = value;
+  if (Array.isArray(md)) {
+    md.forEach((value, index) => {
+      if (value === null || value === undefined) return;
+      if (value && typeof value === 'object' && value.key !== undefined) {
+        out[String(value.key)] = value.value;
+      } else {
+        numeric.push([index, value]);
+      }
+    });
+  } else if (md && typeof md === 'object') {
+    for (const [key, value] of Object.entries(md)) {
+      if (/^\d+$/.test(key)) numeric.push([Number(key), value]);
+      else out[key] = value;
+    }
   }
   if (numeric.length > 0) {
     const species = speciesOf(entity);
@@ -123,6 +132,11 @@ function metadataView(entity, bot) {
       for (const [index, value] of numeric) {
         const name = keys[index];
         if (name && out[name] === undefined) out[name] = value;
+      }
+    } else {
+      for (const [index, value] of numeric) {
+        if (index === META_FALLBACK.baby && value === true && out.baby === undefined) out.baby = true;
+        if (species === 'sheep' && index === META_FALLBACK.sheep_wool && out.wool === undefined) out.wool = value;
       }
     }
   }

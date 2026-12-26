@@ -678,3 +678,34 @@ test('能力层 entities/feed_animal/shear 的范围、距离、缺料与回读�
   assert.equal(sheared.state.wool_delta, 1);
   assert.ok(!('ok' in sheared.state) && !('reason' in sheared.state) && !('verified' in sheared.state));
 });
+
+test('26.3 实体元数据数组缺少 metadataKeys 时按实测索引识别幼年与羊剪毛', () => {
+  const { readEntityState } = require('../src/primitives/livestock');
+  const bot = { registry: { entitiesByName: { cow: { name: 'cow' }, sheep: { name: 'sheep' } } } };
+  const pos = { x: 0, y: 64, z: 0 };
+  const cowMeta = [null, null, null, null, null, null, null, null, null, 10, null, null, null, null, null, null, null, null, 2, 1];
+  const adultCow = readEntityState({ id: 1, name: 'cow', position: pos, metadata: cowMeta }, bot);
+  assert.equal(adultCow.baby, false);
+  const babyCowMeta = cowMeta.slice();
+  babyCowMeta[16] = true;
+  const babyCow = readEntityState({ id: 2, name: 'cow', position: pos, metadata: babyCowMeta }, bot);
+  assert.equal(babyCow.baby, true);
+  assert.equal(babyCow.breedable, false);
+
+  const sheepMeta = [null, null, null, null, null, null, null, null, null, 8, null, null, null, null, null, null, null, null, 12];
+  const sheep = readEntityState({ id: 3, name: 'sheep', position: pos, metadata: sheepMeta }, bot);
+  assert.equal(sheep.sheared, false);
+  assert.equal(sheep.wool_color, 12);
+  assert.equal(sheep.shearable, true);
+  const shearedMeta = sheepMeta.slice();
+  shearedMeta[18] = 28;
+  const sheared = readEntityState({ id: 4, name: 'sheep', position: pos, metadata: shearedMeta }, bot);
+  assert.equal(sheared.sheared, true);
+  assert.equal(sheared.wool_color, 12);
+  assert.equal(sheared.shearable, false);
+  const babySheepMeta = sheepMeta.slice();
+  babySheepMeta[16] = true;
+  const babySheep = readEntityState({ id: 5, name: 'sheep', position: pos, metadata: babySheepMeta }, bot);
+  assert.equal(babySheep.baby, true);
+  assert.equal(babySheep.shearable, false);
+});
