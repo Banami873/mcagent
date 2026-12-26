@@ -54,7 +54,7 @@
 |---|---|---|
 | `move.to` | `place` | 走到已登记地点 |
 | `inventory.unload` | — | 背包满时按 `discard_items` 清出空位 |
-| `woodcut.gather` | `region`、`species?`、`count?` | 找树、砍净、拾取、背包管理 |
+| `woodcut.gather` | `region`、`species?`、`count?` | 找树、逐棵砍、拾取、背包管理（已知问题，2026-12-26 实机记录：移动目标取原木自身 y 且 range=2，高出地面脚底 2 格的直树干原木可能站位不可达报 `no_path`；且收工不检查 `collect` 是否确认，不保证掉落全部拾入包） |
 | `terrain.flatten` | `region`、`height?`、`fill?`、`option?`、`dry_run?` | 整平（观察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核），详见 [TERRAIN-FLATTEN.md](../docs/features/mono-gameplay/TERRAIN-FLATTEN.md) |
 | `build.structure` | `region`、`shape`、`width`、`height`、`length`、`material?`、`anchor?` | 房间/墙/塔/金字塔 |
 | `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单；3×3 配方传 `region` 以定位授权区域内工作台，不传 `region` 时不再隐式找附近工作台 |

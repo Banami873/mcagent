@@ -1,7 +1,7 @@
 # 架构审查与重构方案完整报告
 
 日期：2026-12-26
-状态：**设计定稿快照，后续代码已按方案实施**。本报告写于实施之前（当时 pvp 改动未提交、各检查点未落地），正文中的行号、「待拍板 Q1–Q7」和「现状」描述对应报告写作时点；报告里建议的默认选项已被采纳（保留直达写但加准入、`mc_character` 标过渡、单步写不抢占、审批流只出方案、`combat.defend` 不任务化、eat/sort 并入确认）。实施顺序、进度与验证结果以 [`ARCH-REFACTOR-PLAN-2026-12-26.md`](ARCH-REFACTOR-PLAN-2026-12-26.md) 和 [`dev-log.md`](dev-log.md) 为准。另注：7.3 第 3 步提到的「第六节映射表」当时在对话中给出、未附进本报告正文，最终各能力的 `state` 字段以实现代码 `mcagent-body/src/capabilities/index.js` 为准。
+状态：**设计定稿快照，后续代码已按方案实施**。本报告写于实施之前（当时 pvp 改动未提交、各检查点未落地），正文中的行号、「待拍板 Q1–Q7」和「现状」描述对应报告写作时点；报告里建议的默认选项已被采纳（保留直达写但加准入、`mc_character` 标过渡、单步写不抢占、审批流只出方案、`combat.defend` 不任务化、eat/sort 并入确认）。实施顺序、进度与验证结果以 [`ARCH-REFACTOR-PLAN-2026-12-26.md`](ARCH-REFACTOR-PLAN-2026-12-26.md) 和 [`dev-log.md`](dev-log.md) 为准。隔离服直接调用层实机复测已于 2026-12-26 完成（见 [`evidence/refactor-verify-2026-12-26/`](evidence/refactor-verify-2026-12-26/)），暴露的 `woodcut` 既有问题等未决项已如实记录、留待后续处理。另注：7.3 第 3 步提到的「第六节映射表」当时在对话中给出、未附进本报告正文，最终各能力的 `state` 字段以实现代码 `mcagent-body/src/capabilities/index.js` 为准。
 依据：根仓库 `E:/mcagent` 当时工作区代码；`docs/features/mono-gameplay/ARCH-AUDIT-2026-12-26.md`；四份外部参考（均已按指定 commit 读取原文）。
 
 ---

@@ -1457,3 +1457,9 @@
 - **未覆盖**：真人 QQ/AstrBot 对话驱动模型的端到端链路；`terrain.flatten` 的水域排水、围堤、gravel/sponge 与缺料报价停等分支；`smelt`（默认关闭）；`attack` 与自动反击自保；审批流。
 - **环境收尾**：`spawn_mobs`、`spawn_phantoms` 已恢复为 `true`，forceload 已移除，平台上掉落物已清；`Mono_official` 与临时测试号 `Mono_probe_pal` 均已离线，测试 sidecar 进程已停止；服主客户端 `Banami873` 全程未动，测试服（25575）与控制台桥接（25576）保持运行。测试平台及建好的墙、整平的 7×7 区域保留在原处供服主查看。
 - **证据位置**：`evidence/refactor-verify-2026-12-26/`（`summary.json` 与各场景原始结果 JSON）。
+
+### 重构文档收尾核对（2026-12-26）
+
+- **起因**：服主问重构文档是否已收尾，复查发现计划文档进度注记仍写「隔离服实机复测尚未做」（此前只同步了 `TODO.md`），且 `TASK-FRAMEWORK.md` 的阶段表与 `mcagent-body/README.md` 未反映本轮实机结论。
+- **改动（纯文档，无代码变更）**：更新 `ARCH-REFACTOR-PLAN-2026-12-26.md` 进度注记（七包已实施且直接调用层实机复测已做、列明通过范围与未测链路）与 `ARCH-REFACTOR-REPORT-2026-12-26.md` 头注；`TASK-FRAMEWORK.md` 补 `woodcut.gather` 两条已知实机问题，T2–T5 状态改为按实际已验证范围标注（保留 `[ ]` 不提前勾完成）；`mcagent-body/README.md` 的 `woodcut.gather` 说明补已知限制。
+- **验证**：纯文档修订，未跑测试；所有改动已提交推送至 main。
