@@ -11,6 +11,7 @@
 | `mineflayer-pvp` | `1.3.2` | MIT | 跟随攻击（`bot.pvp.attack/stop`） | L1 `attack` 优先实现；敌对名单/范围仍由 scope 校验 |
 | `mineflayer-auto-eat` | `5.0.3` | MIT | 自动进食（`bot.autoEat.enableAuto/eat`） | spawn 后开启后台反射；L1 `eat` 优先实现 |
 | `mineflayer-armor-manager` | `2.0.1` | MIT | 自动穿甲（`bot.armorManager.equipAll`） | L2 `equip` 未指定物品时的护甲槽实现 |
+| `mineflayer-crafting-util` | `0.5.0` | MIT | 多级合成链规划（`bot.craftingUtil` 规划合成依赖树） | 任务 `ensure.item` 的配方规划；只读取其规划结果，执行仍走现有 `craft` 能力 |
 | `zod` | `3.25.76` | MIT | 运行时 schema 校验 | `src/terrain/schema.js`、`src/building/schema.js` |
 | `vec3` | `0.1.10` | BSD-3-Clause | 向量类型 | mineflayer 与 `src/skills/l2/perception.js`、`src/terrain/verification.js` 直接使用 |
 | `prismarine-world` | `3.7.0` | MIT | 世界射线迭代器 | `src/skills/l2/perception.js` 的 `RaycastIterator` |

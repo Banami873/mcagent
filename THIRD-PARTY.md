@@ -101,6 +101,7 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 | `mineflayer-pvp` | 安装时锁定（参考 `1.3.2`） | MIT | 战斗 |
 | `mineflayer-auto-eat` | 安装时锁定（参考 `5.0.3`） | MIT | 自动进食 |
 | `mineflayer-armor-manager` | 安装时锁定（参考 `2.0.1`） | MIT | 自动穿甲 |
+| `mineflayer-crafting-util` | `0.5.0` | MIT | 多级合成链规划（`ensure.item`） |
 | `prismarine-viewer` | 安装时锁定（参考 `1.33.0`） | MIT | 画面/截图（验收另认定） |
 | `zod` | `3.25.76` | MIT | 运行时 schema 校验（`terrain/schema.js`、`building/schema.js`） |
 | `vec3` | `0.1.10` | BSD-3-Clause | 向量类型（mineflayer 与 `perception.js`、`verification.js` 直接使用） |
