@@ -1366,3 +1366,14 @@
 - **验证**：`E:/miniforge3/python.exe -m pytest -p no:cacheprovider tests/test_config.py tests/test_player_client.py tests/test_approval_flow.py` → 36 passed。插件仓提交 `88099ef`，post-commit 已同步 3 个文件到本机 AstrBot 插件目录（未重载）。
 - **未验证 / 阻塞**：未实机；插件仓库的 `protocol/PROTOCOL.md` 与 `fabric-mod/protocol/PROTOCOL.md` 当前内容一致，待模组清理分支合并后把同一份改动复制过去，保持两端一致。
 - **回退**：`git revert 88099ef`（插件仓）。
+
+### 两个并行工作包合并与插件侧忙提示（2026-12-26）
+
+- **背景**：模组假人残留清理与写入口准入检查点两个子代理分支回来（用户指示不必细审），由主模型合并。
+- **改动路径**：
+  - 根仓合并 `refactor/write-admission-2026-12-26`（merge 提交 `68bab36`）：内核新增 `admit('write')` 与 `admit('task')`；`server.js` 对 12 个 L1 写路由加 `assertWriteAdmission()`，`/l2/run` 除 `observe` 外的动作同样过门禁，拒绝返回 409 `{error:'busy', reason, active}`。测试新增于 `test/server.test.js` 与 `test/tasks-kernel.test.js`。
+  - 模组仓合并 `refactor/fabric-cleanup-2026-12-26`（快进合并，main 由 `b5d488e` 到 `344e736`）：删除 `Limits` 的四个假人字段与整个 `Features` 类及对应校验、示例配置项与 README 预留行；`PROTOCOL.md` 删除旧预留方法、把已实现的 `approval.prompt`/`approval.reply` 移入正式方法、`is_bot` 说明改为 mono 角色；`Protocol.java` 注释修正；`ModConfigTest` 增旧配置加载测试。
+  - 插件仓提交 `c2ada8e`：同步 `protocol/PROTOCOL.md` 副本（与 fabric-mod 一致）；`player_client.py` 把 409 `busy` 拒绝转成可读提示（区分任务占用与自保占用，带任务名与 `run_id`），使 `mc_character` 与 `mc_do` 两条路径都能拿到明确原因。
+- **验证**：`node --test test/server.test.js test/tasks-kernel.test.js` → 40 passed / 0 failed；模组 `./gradlew test` 退出码 0，`build/test-results/test` 全部 `failures="0" errors="0"`；插件 `pytest tests/test_player_client.py tests/test_skills.py` 98 passed（合并前 `test_config/test_player_client/test_approval_flow` 36 passed）。插件 post-commit 已同步文件到本机 AstrBot 插件目录（未重载）。两仓已 push，worktree 与临时分支已清理。
+- **未验证 / 阻塞**：未实机验证准入拒绝（需开隔离测试服 + sidecar，并经服主同意）；插件仓被同步的文件尚未在运行中的 AstrBot 生效；其余工作包（完成判定补证据、中断后状态残留清理等）仍等待 pvp 未提交改动处理。
+- **回退**：根仓 `git revert -m 1 68bab36`；模组仓逐提交 revert（`344e736` 起回至 `69f22ad`）；插件仓 `git revert c2ada8e`。
