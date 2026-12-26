@@ -487,40 +487,46 @@ test('go_to 按真实移动结果判失败：no_path/timeout/stopped/disconnecte
   h.session.move = original;
 });
 
-test('open / take / put / close：窗口摘要、数量核对与失败原因', async () => {
+test('open / take / put / close：窗口编号、摘要、数量核对与失败原因', async () => {
   const h = makeHarness();
   const opened = await ok(h.l2.run('open', { x: 1, y: 64, z: 0 }));
+  const wid = opened.data.window_id;
+  assert.ok(wid, 'open 必须返回 window_id');
   assert.equal(opened.data.window.type, 'minecraft:chest');
   assert.deepEqual(opened.data.window.items, [{ slot: 0, name: 'dirt', count: 5 }]);
   h.withWindow();
 
-  const taken = await ok(h.l2.run('take', { item: 'dirt', count: 2 }));
+  const noId = await h.l2.run('take', { item: 'dirt', count: 1 });
+  assert.equal(noId.reason, 'invalid_params');
+  const wrongId = await h.l2.run('take', { item: 'dirt', count: 1, window_id: 'other' });
+  assert.equal(wrongId.reason, 'no_open_window');
+
+  const taken = await ok(h.l2.run('take', { item: 'dirt', count: 2, window_id: wid }));
   assert.deepEqual(taken.data, { item: 'dirt', taken: 2, remaining: 3 });
   assert.equal(h.session.inventory().items.find((i) => i.name === 'dirt').count, 5);
 
-  const put = await ok(h.l2.run('put', { item: 'dirt', count: 1 }));
+  const put = await ok(h.l2.run('put', { item: 'dirt', count: 1, window_id: wid }));
   assert.deepEqual(put.data, { item: 'dirt', put: 1, remaining: 4 });
   assert.equal(h.chestStacks[0].count, 4);
 
-  const missing = await h.l2.run('take', { item: 'diamond', count: 1 });
+  const missing = await h.l2.run('take', { item: 'diamond', count: 1, window_id: wid });
   assert.equal(missing.ok, false);
   assert.equal(missing.reason, 'target_not_found');
 
-  const tooMany = await ok(h.l2.run('take', { item: 'dirt', count: 99 }));
+  const tooMany = await ok(h.l2.run('take', { item: 'dirt', count: 99, window_id: wid }));
   assert.equal(tooMany.data.taken, 4);
 
-  const closed = await ok(h.l2.run('close', {}));
+  const closed = await ok(h.l2.run('close', { window_id: wid }));
   assert.equal(closed.data.closed, true);
   assert.equal(h.bot.currentWindow, null);
 
-  h.bot.currentWindow = undefined;
-  h.l2.state.window = null;
-  const noWindow = await h.l2.run('take', { item: 'dirt' });
+  const noWindow = await h.l2.run('take', { item: 'dirt', window_id: wid });
   assert.equal(noWindow.ok, false);
   assert.equal(noWindow.reason, 'no_open_window');
 
-  const closeAgain = await ok(h.l2.run('close', {}));
-  assert.equal(closeAgain.data.closed, false);
+  const closeAgain = await h.l2.run('close', { window_id: wid });
+  assert.equal(closeAgain.ok, false);
+  assert.equal(closeAgain.reason, 'no_open_window');
 
   const outOfReach = await h.l2.run('open', { x: 30, y: 64, z: 0 });
   assert.equal(outOfReach.ok, false);
@@ -531,11 +537,13 @@ test('open / take / put / close：窗口摘要、数量核对与失败原因', a
   assert.equal(far.reason, 'out_of_range'); // 超出触及范围
 });
 
-test('容器窗口：关闭/断线/死亡后清掉 state.window，失效句柄明确报错且不操作旧窗口', async () => {
+test('容器窗口：关闭/断线/死亡后清掉窗口与编号，失效句柄明确报错且不操作旧窗口', async () => {
   const h = makeHarness();
+  let wid = null;
   const openWindow = async () => {
     const opened = await ok(h.l2.run('open', { x: 1, y: 64, z: 0 }));
     assert.equal(opened.ok, true);
+    wid = opened.data.window_id;
     h.withWindow();
     assert.ok(h.l2.state.window);
   };
@@ -543,31 +551,31 @@ test('容器窗口：关闭/断线/死亡后清掉 state.window，失效句柄�
   await openWindow();
   h.bot.emit('windowClose', h.window);
   assert.equal(h.l2.state.window, null);
-  assert.equal(h.l2.state.openedAt, null);
-  const takeClosed = await h.l2.run('take', { item: 'dirt' });
+  assert.equal(h.l2.state.windowId, null);
+  const takeClosed = await h.l2.run('take', { item: 'dirt', window_id: wid });
   assert.equal(takeClosed.ok, false);
   assert.equal(takeClosed.reason, 'no_open_window');
-  const putClosed = await h.l2.run('put', { item: 'dirt' });
+  const putClosed = await h.l2.run('put', { item: 'dirt', window_id: wid });
   assert.equal(putClosed.ok, false);
   assert.equal(putClosed.reason, 'no_open_window');
 
   await openWindow();
   h.bot.currentWindow = null;
-  const staleTake = await h.l2.run('take', { item: 'dirt' });
+  const staleTake = await h.l2.run('take', { item: 'dirt', window_id: wid });
   assert.equal(staleTake.ok, false);
   assert.equal(staleTake.reason, 'no_open_window');
   assert.equal(h.l2.state.window, null);
 
   await openWindow();
   h.bot.currentWindow = null;
-  const stalePut = await h.l2.run('put', { item: 'dirt' });
+  const stalePut = await h.l2.run('put', { item: 'dirt', window_id: wid });
   assert.equal(stalePut.ok, false);
   assert.equal(stalePut.reason, 'no_open_window');
   assert.equal(h.l2.state.window, null);
 
   await openWindow();
   h.bot.currentWindow = null;
-  const staleClose = await h.l2.run('close', {});
+  const staleClose = await h.l2.run('close', { window_id: wid });
   assert.equal(staleClose.ok, false);
   assert.equal(staleClose.reason, 'no_open_window');
   assert.equal(h.l2.state.window, null);
@@ -577,7 +585,7 @@ test('容器窗口：关闭/断线/死亡后清掉 state.window，失效句柄�
   h.bot.emit('death');
   assert.equal(h.l2.state.window, null);
   for (const action of ['take', 'put', 'close']) {
-    const res = await h.l2.run(action, action === 'close' ? {} : { item: 'dirt' });
+    const res = await h.l2.run(action, action === 'close' ? { window_id: wid } : { item: 'dirt', window_id: wid });
     assert.equal(res.ok, false, `dead ${action}`);
     assert.equal(res.reason, 'dead', `dead ${action}`);
   }
@@ -588,7 +596,7 @@ test('容器窗口：关闭/断线/死亡后清掉 state.window，失效句柄�
   h.bot.emit('end');
   assert.equal(h.l2.state.window, null);
   for (const action of ['take', 'put', 'close']) {
-    const res = await h.l2.run(action, action === 'close' ? {} : { item: 'dirt' });
+    const res = await h.l2.run(action, action === 'close' ? { window_id: wid } : { item: 'dirt', window_id: wid });
     assert.equal(res.ok, false, `disconnected ${action}`);
     assert.equal(res.reason, 'not_connected', `disconnected ${action}`);
   }
@@ -596,8 +604,28 @@ test('容器窗口：关闭/断线/死亡后清掉 state.window，失效句柄�
   h.session.state = 'connected';
   h.bot.currentWindow = null;
   await openWindow();
-  const taken = await ok(h.l2.run('take', { item: 'dirt', count: 1 }));
+  const taken = await ok(h.l2.run('take', { item: 'dirt', count: 1, window_id: wid }));
   assert.equal(taken.data.taken, 1);
+});
+
+test('craft：不再隐式找附近工作台，显式 station_radius 才搜索附近工作台', async () => {
+  const h = makeHarness();
+  const tableBlock = h.bot.blockAt({ x: 0, y: 64, z: 1 });
+  assert.equal(tableBlock.name, 'crafting_table');
+  let searches = 0;
+  h.bot.findBlock = () => { searches += 1; return tableBlock; };
+  const implicit = await h.l2.run('craft', { item: 'iron_pickaxe', count: 1 });
+  assert.equal(implicit.ok, false);
+  assert.equal(implicit.reason, 'station_required');
+  assert.equal(searches, 0, '未传 station_radius 不应搜索附近工作台');
+  const explicit = await h.l2.run('craft', { item: 'iron_pickaxe', count: 1, station_radius: 5 });
+  assert.equal(explicit.ok, false);
+  assert.equal(explicit.reason, 'missing_materials');
+  assert.ok(searches >= 1, '显式 station_radius 应触发附近工作台搜索');
+  const badRadius = await h.l2.run('craft', { item: 'iron_pickaxe', station_radius: -1 });
+  assert.equal(badRadius.reason, 'invalid_params');
+  const hand = await ok(h.l2.run('craft', { item: 'oak_planks', count: 1 }));
+  assert.equal(hand.data.crafted, 1);
 });
 
 test('craft：合成成功核对产出，缺料返回 missing_materials 与清单，需要工作台返回 station_required', async () => {

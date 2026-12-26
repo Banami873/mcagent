@@ -260,7 +260,8 @@ async function craftItem(bot, session, params = {}) {
   if (signal && signal.aborted) throw abortError(signal);
   const item = itemByName(bot, itemName);
 
-  // 工作台：显式给定优先；否则只在附近（近距）有工作台时使用，不自动长途寻路（移动由上层计划负责）。
+  // 工作台：显式给定 station 优先；或显式给定 station_radius（>0）时在该半径内找工作台。
+  // 两者都不给时不隐式找工作台：2×2 手搓照常，需要工作台的配方走 station_required。
   let table = null;
   if (params.station && typeof params.station.x === 'number') {
     const pos = { x: Math.floor(params.station.x), y: Math.floor(params.station.y), z: Math.floor(params.station.z) };
@@ -268,8 +269,8 @@ async function craftItem(bot, session, params = {}) {
     if (!table || blockName(table) !== 'crafting_table') {
       throw new TaskError('station_not_found', '指定位置不是工作台', { station: pos });
     }
-  } else {
-    table = findNearbyTable(bot, params.station_radius === undefined ? 4 : params.station_radius);
+  } else if (params.station_radius !== undefined && Number(params.station_radius) > 0) {
+    table = findNearbyTable(bot, params.station_radius);
   }
 
   let recipes = bot.recipesFor(item.id, null, 1, table || null) || [];

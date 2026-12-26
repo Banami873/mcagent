@@ -26,13 +26,13 @@ const ACTION_CATALOG = Object.freeze([
   { name: 'go_to', summary: '走到一个位置', params: { x: 'number', y: 'number', z: 'number', range: 'number?' } },
   { name: 'dig_block', summary: '挖掉指定坐标的一个方块', params: { x: 'number', y: 'number', z: 'number' } },
   { name: 'place_block', summary: '把背包里的方块放到指定坐标', params: { x: 'number', y: 'number', z: 'number', item: 'string', against: 'string?' } },
-  { name: 'open', summary: '打开箱子/熔炉/附魔台/工作台并返回窗口内容', params: { x: 'number', y: 'number', z: 'number' } },
-  { name: 'take', summary: '从已打开的容器/站点取出物品', params: { item: 'string', count: 'int?' } },
-  { name: 'put', summary: '把背包物品放进已打开的容器/站点', params: { item: 'string', count: 'int?' } },
-  { name: 'craft', summary: '合成物品（缺料返回 missing_materials）', params: { item: 'string', count: 'int?', station: '{x,y,z}?' } },
+  { name: 'open', summary: '打开箱子/熔炉/工作台等并返回 window_id 与窗口内容（后续 take/put/close 必须带这个 window_id）', params: { x: 'number', y: 'number', z: 'number' } },
+  { name: 'take', summary: '从窗口编号对应的已打开容器取出物品', params: { window_id: 'string', item: 'string', count: 'int?' } },
+  { name: 'put', summary: '把背包物品放进窗口编号对应的已打开容器', params: { window_id: 'string', item: 'string', count: 'int?' } },
+  { name: 'craft', summary: '合成物品（3×3 配方必须显式给 station 或 station_radius，2×2 手搓不需要；缺料返回 missing_materials）', params: { item: 'string', count: 'int?', station: '{x,y,z}?', station_radius: 'number?' } },
   { name: 'equip', summary: '装备物品或一键穿甲', params: { item: 'string?', destination: 'hand|off-hand|head|torso|legs|feet?' } },
-  { name: 'eat', summary: '进食', params: { item: 'string?' } },
-  { name: 'close', summary: '关闭当前打开的容器/站点窗口', params: {} },
+  { name: 'eat', summary: '进食（不传 item 时自选背包里第一种食物）', params: { item: 'string?' } },
+  { name: 'close', summary: '关闭指定窗口编号的容器/站点窗口', params: { window_id: 'string' } },
   { name: 'observe', summary: '观察自身状态、背包、脚边与周围可见方块、地标和附近实体', params: { radius: 'number?', block: 'string?' } },
 ]);
 
@@ -78,11 +78,13 @@ function createL2Actions(options = {}) {
   const act = options.act;
   if (typeof act !== 'function') throw new TaskError('invalid_kernel', 'createL2Actions 需要 act');
   const reach = options.reach === undefined ? 4.5 : options.reach;
-  const state = { window: null, openedAt: null };
+  const state = { window: null, windowId: null, openedAt: null };
   const watchedBots = new WeakSet();
+  let windowSeq = 0;
 
   const clearWindow = () => {
     state.window = null;
+    state.windowId = null;
     state.openedAt = null;
   };
 
@@ -126,6 +128,17 @@ function createL2Actions(options = {}) {
       throw new TaskError('no_open_window', '窗口已关闭或失效，请重新打开容器');
     }
     return open || state.window || null;
+  };
+
+  const requireWindowOf = (bot, params) => {
+    const raw = params && params.window_id;
+    const windowId = raw === undefined || raw === null ? '' : String(raw).trim();
+    if (!windowId) throw new TaskError('invalid_params', '需要 window_id（先用 open 打开容器取得）');
+    const window = currentWindowOf(bot);
+    if (!window || state.windowId !== windowId) {
+      throw new TaskError('no_open_window', 'window_id 与当前打开的窗口不一致或窗口已关闭，请重新 open');
+    }
+    return window;
   };
 
   const impl = {
@@ -180,7 +193,7 @@ function createL2Actions(options = {}) {
       const bot = requireBot(session);
       // 先把目标方块拿到主手（会改主手，走 equip 原语并核对）
       await act('equip', { item, destination: 'hand' }, meta);
-      const out = { x: pos.x, y: pos.y, z: pos.z, ...(params.against ? { against: String(params.against) } : {}) };
+      const out = { x: pos.x, y: pos.y, z: pos.z, item, ...(params.against ? { against: String(params.against) } : {}) };
       const res = await act('place', out, meta);
       void bot;
       return { placed: (res.state && res.state.placed) || { ...pos, item } };
@@ -203,8 +216,9 @@ function createL2Actions(options = {}) {
       const window = await openBlockWindow(bot, block, pos);
       watchBot(bot);
       state.window = window;
+      state.windowId = String(++windowSeq);
       state.openedAt = { pos, block: name, at: Date.now() };
-      return { target: { ...pos, block: name }, window: summarizeWindow(window) };
+      return { target: { ...pos, block: name }, window_id: state.windowId, window: summarizeWindow(window) };
     },
 
     async take(params, meta) {
@@ -212,8 +226,7 @@ function createL2Actions(options = {}) {
       if (!item) throw new TaskError('invalid_params', 'take 需要 item');
       const count = readCount(params, 1);
       const bot = containerBot();
-      const window = currentWindowOf(bot);
-      if (!window) throw new TaskError('no_open_window', '没有已打开的容器或站点');
+      const window = requireWindowOf(bot, params);
       const res = await takeFromWindow(bot, session, window, item, count);
       return res;
     },
@@ -223,8 +236,7 @@ function createL2Actions(options = {}) {
       if (!item) throw new TaskError('invalid_params', 'put 需要 item');
       const count = readCount(params, 1);
       const bot = containerBot();
-      const window = currentWindowOf(bot);
-      if (!window) throw new TaskError('no_open_window', '没有已打开的容器或站点');
+      const window = requireWindowOf(bot, params);
       const res = await putToWindow(bot, session, window, item, count);
       return res;
     },
@@ -242,6 +254,10 @@ function createL2Actions(options = {}) {
         station = readBlockPos({ target: params.station }, '工作台');
         const scope = normalizeScope(meta.scope);
         assertWritable(scope, station, '使用工作台');
+      }
+      if (params.station_radius !== undefined
+        && (!finite(params.station_radius) || params.station_radius < 0 || params.station_radius > 16)) {
+        throw new TaskError('invalid_params', 'station_radius 必须为 0–16 的数字');
       }
       const res = await craftItem(bot, session, {
         item, count, station, station_radius: params.station_radius, signal: meta.signal,
@@ -273,10 +289,9 @@ function createL2Actions(options = {}) {
       return out;
     },
 
-    async close(_params, _meta) {
+    async close(params, _meta) {
       const bot = containerBot();
-      if (!bot.currentWindow && !state.window) return { closed: false, note: '当前没有打开的窗口' };
-      const win = currentWindowOf(bot);
+      const win = requireWindowOf(bot, params);
       const type = win.type || null;
       if (typeof bot.closeWindow === 'function') {
         await bot.closeWindow(win);
@@ -372,7 +387,7 @@ function createL2Actions(options = {}) {
     if (name === 'go_to') return `已到达 ${data.moved.x},${data.moved.y},${data.moved.z}`;
     if (name === 'dig_block') return `已挖掉方块 ${data.block.x},${data.block.y},${data.block.z}`;
     if (name === 'place_block') return `已放置 ${data.placed.item} 到 ${data.placed.x},${data.placed.y},${data.placed.z}`;
-    if (name === 'open') return `已打开 ${data.target.block}，窗口 ${data.window ? data.window.items.length : 0} 种物品`;
+    if (name === 'open') return `已打开 ${data.target.block}（窗口编号 ${data.window_id}），窗口 ${data.window ? data.window.items.length : 0} 种物品`;
     if (name === 'take') return `取出 ${data.item} x${data.taken}`;
     if (name === 'put') return `存入 ${data.item} x${data.put}`;
     if (name === 'craft') return `合成 ${data.item} x${data.crafted}`;

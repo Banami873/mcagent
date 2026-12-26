@@ -175,17 +175,17 @@ test('place 依赖支持方块、核对主手物品与写后结果', async () =>
   const { exec, bot, set } = makeHarness();
   const base = meta();
   bot.heldItem = { name: 'dirt', count: 5 };
-  const res = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down' }, base);
+  const res = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, base);
   assert.equal(res.ok, true);
   assert.equal(res.reason, null);
   assert.equal('verified' in res.state, false);
   assert.equal(res.state.placed.item, 'dirt');
 
   // 目标已被占用
-  await assert.rejects(() => exec.act('place', { x: 0, y: 64, z: 0, against: 'down' }, base), (e) => e.code === 'target_occupied');
+  await assert.rejects(() => exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, base), (e) => e.code === 'target_occupied');
   // 没有依托
   set(0, 66, 4, 'air');
-  await assert.rejects(() => exec.act('place', { x: 0, y: 66, z: 4, against: 'down' }, base), (e) => e.code === 'invalid_support');
+  await assert.rejects(() => exec.act('place', { x: 0, y: 66, z: 4, against: 'down', item: 'dirt' }, base), (e) => e.code === 'invalid_support');
   // 指定物品与主手不一致
   set(0, 65, 0, 'air');
   set(0, 64, 0, 'stone');
@@ -197,7 +197,7 @@ test('place 依赖支持方块、核对主手物品与写后结果', async () =>
   set(0, 65, 0, 'air');
   bot.placeBlock = async () => {};
   await assert.rejects(
-    () => exec.act('place', { x: 0, y: 65, z: 0, against: 'down' }, base),
+    () => exec.act('place', { x: 0, y: 65, z: 0, against: 'down', item: 'dirt' }, base),
     (e) => e.code === 'verification_failed',
   );
 });
@@ -650,7 +650,7 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   // 眼睛在脚上方 1.62 格；依托 (0,62,0) 中心距眼 3.2 格，可达
   set(0, 62, 0, 'stone');
   set(0, 63, 0, 'air');
-  const near = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down' }, base);
+  const near = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down', item: 'dirt' }, base);
   assert.equal(near.state.placed.face, 'down');
   assert.ok(near.state.placed.distance < 4);
 
@@ -661,7 +661,7 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   const origPlace = bot.placeBlock;
   bot.placeBlock = async (...args) => { sent += 1; return origPlace.apply(bot, args); };
   await assert.rejects(
-    () => exec.act('place', { x: 4, y: 64, z: 4, against: 'down' }, base),
+    () => exec.act('place', { x: 4, y: 64, z: 4, against: 'down', item: 'dirt' }, base),
     (e) => e.code === 'out_of_range' && e.detail && e.detail.reach === 5.3,
   );
   assert.equal(sent, 0, '超距不应下发放置包');
@@ -671,7 +671,7 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   set(0, 62, 0, 'air');
   set(0, 63, 0, 'air');
   set(1, 63, 0, 'stone');
-  const side = await exec.act('place', { x: 0, y: 63, z: 0, against: ['down', 'east'] }, base);
+  const side = await exec.act('place', { x: 0, y: 63, z: 0, against: ['down', 'east'], item: 'dirt' }, base);
   assert.equal(side.state.placed.face, 'east');
   assert.equal(side.state.placed.item, 'dirt');
 
@@ -679,12 +679,19 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   set(0, 62, 0, 'stone');
   set(0, 63, 0, 'water');
   await assert.rejects(
-    () => exec.act('place', { x: 0, y: 63, z: 0, against: 'down' }, base),
+    () => exec.act('place', { x: 0, y: 63, z: 0, against: 'down', item: 'dirt' }, base),
     (e) => e.code === 'target_occupied',
   );
-  const replaced = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down', allow_fluid: true }, base);
+  const replaced = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down', item: 'dirt', allow_fluid: true }, base);
   assert.equal(replaced.ok, true);
   assert.equal(replaced.state.placed.item, 'dirt');
+
+  // 不传 item：即使主手有物品也按参数缺失拒绝
+  set(0, 63, 0, 'air');
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 63, z: 0, against: 'down' }, base),
+    (e) => e.code === 'invalid_params',
+  );
 
   await assert.rejects(
     () => exec.act('place', { x: 0, y: 63, z: 0, against: ['bogus'] }, base),

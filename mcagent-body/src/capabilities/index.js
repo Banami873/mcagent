@@ -873,9 +873,9 @@ function createCapabilityExecutor(options = {}) {
         });
       }
       const held = bot.heldItem && bot.heldItem.name ? String(bot.heldItem.name) : '';
-      const item = params.item === undefined ? held : String(params.item).trim();
-      if (!item) throw new TaskError('no_held_item', '主手没有可放置物品');
-      if (params.item !== undefined && normalizeBlockName(held) !== normalizeBlockName(item)) {
+      const item = params.item === undefined || params.item === null ? '' : String(params.item).trim();
+      if (!item) throw invalid('place 需要显式 item');
+      if (normalizeBlockName(held) !== normalizeBlockName(item)) {
         throw new TaskError('wrong_item', `主手物品 ${held || '(空)'} 不是要放置的 ${item}`, { item, held });
       }
       if (typeof bot.placeBlock !== 'function') throw new TaskError('capability_unavailable', '执行器不支持放置方块');

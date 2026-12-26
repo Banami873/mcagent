@@ -36,6 +36,13 @@
 - `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
 - 权限范围 `scope`：`regions`、`places`、`allowedBlocks`、`protectedBlocks`、`allowDiscard`、`discardItems`、`attackRange`；写动作前校验，越界/受保护返回 `out_of_scope` / `protected_block` / `block_not_allowed`。
 
+## L2 基本动作与参数约定（`/l2/run`）
+
+- **容器窗口显式编号**：`open` 返回 `window_id`；`take`/`put`/`close` 必须传同一个 `window_id`。不传 `window_id` 报 `invalid_params`，编号不符或窗口已关闭/失效报 `no_open_window`（不再默认操作“最近打开过的窗口”）。
+- **放置显式物品**：L1 `place` 与 L2 `place_block` 都必须显式传 `item`（且与主手已装备物品一致），不再默认取主手。L1 能力层返回统一为 `{ ok, reason, state }`，证据在 `state` 里，不带 `verified`。
+- **合成显式工作台**：需要 3×3 工作台的配方必须显式传 `station`（工作台坐标）或 `station_radius`（搜索半径 0–16，`>0` 才搜索附近工作台），两者都不传时不再隐式找附近 4 格工作台，而是报 `station_required`；2×2 手搓配方（如木板、木棍）不需要传，照常合成。
+- **进食的明确例外**：`eat` 不传 `item` 时会自选背包里第一种食物，这是有意保留的便捷行为，已在动作目录说明中写明。
+
 ## 内置任务（`src/tasks/builtins/`）
 
 | 任务 | 参数 | 说明 |
@@ -45,7 +52,7 @@
 | `woodcut.gather` | `region`、`species?`、`count?` | 找树、砍净、拾取、背包管理 |
 | `terrain.flatten` | `region`、`height?`、`fill?`、`option?`、`dry_run?` | 整平（观察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核），详见 [TERRAIN-FLATTEN.md](../docs/features/mono-gameplay/TERRAIN-FLATTEN.md) |
 | `build.structure` | `region`、`shape`、`width`、`height`、`length`、`material?`、`anchor?` | 房间/墙/塔/金字塔 |
-| `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单 |
+| `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单；3×3 配方传 `region` 以定位授权区域内工作台，不传 `region` 时不再隐式找附近工作台 |
 
 ## 缺料请求接口（`material_request`）
 

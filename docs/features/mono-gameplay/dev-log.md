@@ -1406,3 +1406,15 @@
   - `docs/features/mono-gameplay/TASK-FRAMEWORK.md` §8 补回执约定说明；同步更新相关测试断言与 mock。
 - **验证**：`node --test` 跑 `capabilities`（含 inspect-craft）、`smelt-provision`、`l2-actions`、`self-defense`、`tasks-kernel`、`tasks-builtins`、`tasks-build`、`tasks-craft`、`tasks-terrain`、`server`、`tasks-routes` 共 12 个测试文件 → 185 pass / 0 fail（新增 2 项必要测试：`select_tool` 的 `require_harvest` 无工具回执、内核 `ok:false` 映射）。未跑全量测试，未实机。
 - **回退**：`git revert` 本次提交（与后续「隐式依赖显式化」有先后依赖，需一并回退）。
+
+### 隐式依赖显式化（2026-12-26）
+
+- **目标**：容器取放/关闭、放置物品、合成工作台不再依赖隐式上下文；进食物品例外保留并写明。三项取舍经用户确认采用推荐方案。
+- **改动路径**：
+  - `skills/l2/index.js`：`open` 返回 `window_id` 并记入 `state.windowId`（`clearWindow` 同步清空）；`take`/`put`/`close` 要求显式传 `window_id`（缺省 `invalid_params`，编号不符或窗口失效 `no_open_window`），`close` 无窗口或编号不符不再静默返回 `closed:false` 而是明确报 `no_open_window`；`place_block` 调 L1 `place` 时显式带上 `item`（修复原先只装备主手、不传 `item` 的隐式依赖）；`craft` 校验 `station_radius`（0–16）并透传；`ACTION_CATALOG` 与 `summarize` 同步写明新参数与 `eat` 不传 `item` 自选食物的例外。
+  - `primitives/craft.js`：`craftItem` 不再默认按半径 4 隐式找工作台，只有显式传 `station` 或显式传 `station_radius > 0` 才用工作台；2×2 手搓配方照常，需工作台配方报 `station_required`。
+  - `capabilities/index.js`：L1 `place` 强制显式 `item`，未传或空串报 `invalid_params`（位置/依托等校验顺序不变）。
+  - 插件仓 `main.py`：`mc_do` docstring 补充容器 `window_id` 流程、`place_block` 显式物品、`craft` 3×3 显式工作台与 `eat` 自选说明（`mc_actions` 目录从后端实时拉取，自动带出新参数说明）；插件回执成功路径已自动带上 `open` 的 `data.window_id`。
+  - `mcagent-body/README.md`：新增 L2 参数约定小节并更新 `craft.item` 说明。
+- **验证**：sidecar 相关测试 `l2-actions`、`capabilities`、`capabilities-inspect-craft`、`tasks-craft`、`tasks-builtins`、`l1-routes`、`server`、`tasks-terrain`、`tasks-build` 117 pass / 0 fail；`primitives`/`smelt-provision`/`session` 39 pass / 0 fail。插件 `pytest tests/test_skills.py` 82 passed。未实机验证。
+- **回退**：分别 `git revert` 根仓与插件仓本次提交（依赖上一包 cb2493d，需按逆序回退）。
