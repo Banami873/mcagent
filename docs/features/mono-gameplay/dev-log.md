@@ -1532,3 +1532,15 @@
 - **文档**：新增 [`MC-CHAT-ENTRY.md`](MC-CHAT-ENTRY.md)、[`TASK-NOTIFICATIONS.md`](TASK-NOTIFICATIONS.md)、[`AUTONOMY.md`](AUTONOMY.md)，并更新 `ARCHITECTURE.md` 的自主模块说明。
 - **验证**：本轮只写文档，未改代码、未跑测试、未实机。
 - **下一步**：按三篇文档改插件代码、补定向测试；服主在 AstrBot WebUI 添加 `mcagent_mc` 平台条目并重启后做实机验收。
+
+### 实机闭环实现：MC 消息入口、任务完成通知、自主活动（2026-12-26）
+
+- **起因**：按已确认的三篇设计文档（`MC-CHAT-ENTRY.md`、`TASK-NOTIFICATIONS.md`、`AUTONOMY.md`）实现插件侧代码，让插件具备实机完整闭环能力。
+- **改动**：
+  - MC 消息入口：新增 `mcagent/mc_platform.py`（注册 AstrBot 平台适配器 `mcagent_mc`，公屏消息转成群聊事件，模型回复经角色公屏说出）、配置 `mc_chat`（`bot_names`、`allowed_players`，禁止 `mcagent_mc` 进入 `adapters.ops`）、`IdentityService.resolve_mc_chat`（管理员按 `mc_name` 认，其余放行玩家为成员）、上下文注入区分 MC 公屏与 QQ、`main.py` 入口准入/点名判定/确定性叫醒/丢弃审计，`tests/test_mc_chat_entry.py`（19 项）。
+  - 任务完成通知：新增 `mcagent/notifications.py`（固定模板、原因翻译、`TaskNotifier` 轮询与路由：QQ 回原会话、MC 公屏、自主任务 MC + 可选服主私聊）、状态库 v8 增加 `origin_kind`/`origin_ref`/`notified`/`notify_detail`、`TaskManager` 未通知终态查询与标记、`skills.poll_task_runs` 后台回写与 blocked 摘要、`main.py` 维护循环轮询与发送，`tests/test_task_notifications.py`。
+  - 自主活动：新增 `mcagent/autonomy.py`（触发检查、回合上下文、决定解析、预算预留结算、`AutonomyRunner`）、配置 `autonomy` 段、`BudgetManager` 接入插件（每日自主额度）；`TaskManager` 允许一条用户根任务与一条自主根任务并存（同来源仍单条），`skills.submit_task` 支持 `source="autonomous"` 与 `priority=100`，`run_do` 单步动作遇自主任务先取消并等执行层释放，`stop` 不指定任务号时优先叫停用户任务；`skills._sync_run_state` 把执行层 `suspended` 映射为暂停、恢复后回到运行中；`main.py` 维护循环触发自主回合，模型回合在 AstrBot 4.30.5 走 `wake_main_agent`、4.28.1 回退 `CronMessageEvent`，输出经 `on_llm_response` 捕获（含用量）并由 `on_decorating_result` 拦截不直接公屏，`on_llm_request` 注入自主上下文并移除全部工具；决定执行覆盖提交任务、去已登记地点、说话（按 `speak_mc`/`speak_qq`）与静默/放弃；新增 `tests/test_autonomy.py` 与 `tests/test_autonomy_wiring.py`（21 项）。
+  - 文档：三篇设计文档状态改为已实现（待实机复测）。
+- **验证**：插件仓定向运行 `tests/test_tasks.py`、`test_skills.py`、`test_autonomy.py`、`test_autonomy_wiring.py`、`test_task_notifications.py`、`test_mc_chat_entry.py`、`test_context.py`、`test_tools.py`、`test_wake_flow.py`、`test_state.py`、`test_identity.py`、`test_config.py` 共 235 项通过。未实机（未连隔离测试服、未重启 AstrBot）。
+- **已知限制**：自主回合依赖 AstrBot 中存在启用的 `mcagent_mc` 平台实例且其在 `adapters.llm` 中；`autonomy` 重启后从启动时刻重新计算空闲间隔；自主去地点（GO）不产生完成通知；`mc_character` 的非任务单步动作遇自主任务仍按角色忙拒绝（设计只约定 `mc_do` 单步动作先取消自主任务）；4.30.5 的 `wake_main_agent` 路径与真实模型用量回传未在测试环境覆盖（测试环境为 4.28.1，只覆盖 `CronMessageEvent` 路径与钩子单测）。
+- **提交**：插件仓 MC 消息入口 `b6d0925`、自主配置与纯逻辑 `36d68ac`、任务完成通知 `b9bd779`、自主主流程接线 `94e5cf7`（均仅本地 main，尚未推送）；插件提交后已由 post-commit 钩子同步文件到本机 AstrBot 插件目录（未重载）。
