@@ -1385,3 +1385,13 @@
 - **恢复方式**：`git stash apply stash@{0}` 或 `git stash pop`（若之后恢复，需要与已合入的重构结果手工合并）。
 - **未验证**：本次未跑测试（仅工作区状态变更，无新代码）。
 - **回退**：即上面的 stash 恢复命令。
+
+### 完成判定补证据与中断后状态残留清理合并（2026-12-26）
+
+- **背景**：pvp 未提交改动已备份到 stash、依赖解除后，两个子代理分支并行完成并返回，由主模型合并进根仓 `main`。
+- **改动路径**：
+  - 「完成判定补证据」（提交 `90a56fd`、`b164774`）：`capabilities/index.js` 中 `collect` 改为核对背包物品增量、`interact` 核对目标方块状态/属性变化、`follow` 核对距离进入 `range` 或缩短至少 1 格、`sort` 核对整理前后背包快照（排序后槽位分布）变化；`primitives/food.js` 中进食核对食物数量真实减少。以上结果新增 `confirmed` 字段与证据字段（如 `distance_before`/`distance_after`、`arrived`），短窗口（0.5–1.5 秒）内未观察到证据时 `confirmed: false`，不抛错、不改 `ok: true`（动作本身未执行成功的失败仍按原路径抛错）。
+  - 「中断后状态残留清理」（提交 `0b480de`、`9696cc8`、`c849208`，merge 提交 `d1a1d5a`）：`session.js` 的 `move` 提前失败时清理本次 `motion` 状态；`skills/l2/index.js` 的容器窗口在失效（关闭/掉线等）后清理引用并明确报错；`self_defense.js` 的 `stop` 中止在途反击并清理暂停状态。
+- **验证**：合并后定向跑 `node --test test/capabilities.test.js test/primitives.test.js test/session.test.js test/l2-actions.test.js test/self-defense.test.js` → 119 pass / 0 fail；`node --test test/tasks-terrain.test.js` → 24 pass / 0 fail。grep 确认任务层没有读取 `collect` 的旧 `verified` 字段。已推送至 `d1a1d5a`，两个分支的 worktree 与本地分支已删除。
+- **未验证 / 阻塞**：未实机验证（确认窗口 500ms/1500ms 是否合适需隔离测试服实测）；L1 能力返回值形状仍未统一（`verified` 与 `confirmed` 并存，留给「能力返回形状统一」包处理）。
+- **回退**：`git revert -m 1 d1a1d5a` 以及 `git revert` 完成判定合并提交。
