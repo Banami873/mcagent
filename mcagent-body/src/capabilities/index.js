@@ -14,6 +14,14 @@ const { craftItem } = require('../primitives/craft');
 const { smeltInFurnace } = require('../primitives/smelt');
 const { normalizeBlockName, FURNACE_BLOCKS } = require('../primitives/container');
 const { createContainerCapabilities } = require('./container');
+const {
+  CROP_INFO,
+  CROP_BY_BLOCK,
+  cropStateInBox,
+  tillSoil,
+  plantCrop,
+  normalizeName: normalizeCropName,
+} = require('../primitives/farm');
 
 let Vec3 = null;
 try {
@@ -36,6 +44,7 @@ const BASE_CAPABILITIES = Object.freeze([
 const NEW_CAPABILITIES = Object.freeze([
   'scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt',
   'container_open', 'container_take', 'container_put', 'container_close',
+  'crop_state', 'till', 'plant',
 ]);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
@@ -1240,6 +1249,92 @@ function createCapabilityExecutor(options = {}) {
           clearTimeout(timer);
           if (meta.signal) meta.signal.removeEventListener('abort', onAbort);
         }
+      }, { stopOnAbort: true });
+    },
+
+    async crop_state(params, meta) {
+      const box = readBox(params);
+      let filter = null;
+      if (params.crops !== undefined) {
+        if (!Array.isArray(params.crops) || params.crops.length === 0
+          || params.crops.some((n) => typeof n !== 'string' || !n.trim())) {
+          throw invalid('crops 必须为非空作物名数组');
+        }
+        filter = new Set();
+        for (const raw of params.crops) {
+          const name = normalizeCropName(raw);
+          if (CROP_INFO[name]) {
+            filter.add(name);
+            continue;
+          }
+          const byBlock = CROP_BY_BLOCK.get(name);
+          if (!byBlock) throw invalid(`未知作物: ${raw}`, { crop: raw });
+          filter.add(byBlock.crop);
+        }
+      }
+      const scope = meta.scope || normalizeScope(null);
+      const regions = Array.isArray(scope.regions) ? scope.regions : [];
+      const authorized = regions.some((r) => (
+        box.min.x >= r.min.x && box.min.y >= r.min.y && box.min.z >= r.min.z
+        && box.max.x <= r.max.x && box.max.y <= r.max.y && box.max.z <= r.max.z
+      ));
+      if (!authorized) {
+        throw new TaskError('out_of_scope', '作物读取区域超出授权区域', { min: box.min, max: box.max });
+      }
+      const total = (box.max.x - box.min.x + 1) * (box.max.y - box.min.y + 1) * (box.max.z - box.min.z + 1);
+      if (total > MAX_INSPECT_CELLS) {
+        throw new TaskError('region_too_large', '作物读取区域过大，请拆分授权区域', { cells: total, max: MAX_INSPECT_CELLS });
+      }
+      const bot = requireBot(session);
+      if (typeof bot.blockAt !== 'function') {
+        throw new TaskError('capability_unavailable', '执行器不支持方块读取');
+      }
+      return abortable(meta, async () => {
+        const res = await cropStateInBox(bot, box, { crops: filter, signal: meta.signal });
+        const crops = res.crops;
+        return {
+          ok: true,
+          bounds: box,
+          crops,
+          count: crops.length,
+          mature_count: crops.filter((c) => c && c.mature === true).length,
+          unobserved: res.unobserved,
+          complete: res.unobserved.length === 0,
+        };
+      });
+    },
+
+    async till(params, meta) {
+      const pos = readBlockPos(params, '耕地');
+      assertWritable(meta.scope, pos, '耕地');
+      const timeoutMs = params.timeout_ms === undefined ? 1000 : readPositive(params, 'timeout_ms', 1000, 15000);
+      const bot = requireBot(session);
+      const block = blockAt(bot, pos);
+      if (!block) throw new TaskError('block_missing', '目标方块不存在或未加载', { target: pos });
+      assertBlockWritable(meta.scope, pos, String(block.name || ''), '耕地');
+      if (distanceToBlock(bot, pos) > reach && eyeDistanceToBlock(bot, pos) > reach) {
+        throw new TaskError('out_of_range', '耕地目标超出触及范围', { target: pos });
+      }
+      return abortable(meta, async () => {
+        const res = await tillSoil(bot, session, { position: pos, timeoutMs, signal: meta.signal });
+        return { ok: true, ...res };
+      }, { stopOnAbort: true });
+    },
+
+    async plant(params, meta) {
+      const pos = readBlockPos(params, '播种');
+      const item = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!item) throw invalid('plant 需要 item（种子或作物）');
+      assertWritable(meta.scope, pos, '播种');
+      assertWritable(meta.scope, { x: pos.x, y: pos.y - 1, z: pos.z }, '播种');
+      const timeoutMs = params.timeout_ms === undefined ? 1500 : readPositive(params, 'timeout_ms', 1500, 15000);
+      const bot = requireBot(session);
+      if (eyeDistanceToBlock(bot, pos) > placeReach) {
+        throw new TaskError('out_of_range', '播种目标超出触及范围', { target: pos });
+      }
+      return abortable(meta, async () => {
+        const res = await plantCrop(bot, session, { position: pos, item, timeoutMs, signal: meta.signal });
+        return { ok: true, ...res };
       }, { stopOnAbort: true });
     },
   };

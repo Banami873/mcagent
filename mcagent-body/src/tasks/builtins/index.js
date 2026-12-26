@@ -9,6 +9,7 @@ const { registerCraftItem } = require('./craft');
 const { registerSmeltItem } = require('./smelt');
 const { registerMineCollect } = require('./mine');
 const { registerStorageDeposit, registerStorageWithdraw } = require('./storage');
+const { registerFarmHarvest } = require('./farm');
 
 function registerBuiltinTasks(registry) {
   registerMoveTo(registry);
@@ -21,6 +22,7 @@ function registerBuiltinTasks(registry) {
   registerMineCollect(registry);
   registerStorageDeposit(registry);
   registerStorageWithdraw(registry);
+  registerFarmHarvest(registry);
   return registry;
 }
 
