@@ -1350,3 +1350,11 @@
 - **测试命令与结果**：先红后绿：新增 12 项初跑 `node --test test/self-defense.test.js` → **41 pass / 8 fail**（默认关闭/超半径/无 id/能力未启用 4 项本就应通过，其余 8 项红）；实现后补 2 项集成，`node --test test/self-defense.test.js` → **51 passed / 0 failed**；定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js test/capabilities.test.js test/primitives.test.js test/l2-actions.test.js test/tasks-terrain.test.js` → **185 passed / 0 failed**。
 - **未验证 / 阻塞**：未实机（需服主开测试服；sidecar 启动时需 `MCAGENT_CAPABILITIES` 含 `attack` 且 `MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=true`；默认关闭，不改变现有纯撤离）；阈值（`leashRadius=4`/`attackTimeoutMs=3000`/`attackRetryMs=10000`）待实机调优；`mineflayer-pvp` 是否已装待确认（未装走 builtin 轮询，不会自动贴近目标，需目标已在挥击距离内）；26.3 敌对实体 `id`/`isDead` 行为待实机；`combat.defend` 内置任务、副手盾、武器自动评分、逐实体「正在攻击/阻碍工作」判定均未做（骨架外）；聊天端展示未做；未 push；AstrBot 未重载。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/self_defense.js`、`src/session.js`、`src/server.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`。
+
+### 重构分步计划文档（2026-12-26）
+
+- **背景**：架构审查与四份外部参考已出完整报告 `ARCH-REFACTOR-REPORT-2026-12-26.md`；按新版 `AGENT.md`（2026-12-26 重写）的规则，先把重构拆成可分别交付的工作包，再决定并行与先后。
+- **改动路径**：新增 `docs/features/mono-gameplay/ARCH-REFACTOR-PLAN-2026-12-26.md`，含七个工作包（模组假人残留清理、写入口准入检查点、完成判定补证据、中断后状态残留清理、能力返回形状统一、隐式依赖显式化、文档同步）、依赖与并行安排，以及两段可直接派发的子代理提示词（模组清理、写入口准入）。前提已写明：pvp 未提交改动与三个待改文件重叠，相关包需等其处理；插件仓 post-commit 钩子不分分支，插件侧改动不派 worktree 子代理。
+- **验证**：纯文档，无代码改动，未跑测试。
+- **未验证 / 阻塞**：模组清理与写入口准入可立即并行；其余工作包等待 pvp 改动处理及前序包合并。
+- **回退**：`git revert` 对应提交（仅文档）。
