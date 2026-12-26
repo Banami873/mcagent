@@ -74,6 +74,9 @@ const MAX_INSPECT_CELLS = 65536;
 
 // 动作返回后等待物理结果的短窗口：足够覆盖服务端晚一两个 tick 的同步包，又不会拖住调用方。
 const COLLECT_VERIFY_MS = 500;
+// 刚挖掉方块时掉落物实体的生成包会晚到；开捡前若视野内暂无掉落物，短暂等待其出现。
+const DROP_APPEAR_WAIT_MS = 600;
+const DROP_APPEAR_POLL_MS = 50;
 const INTERACT_VERIFY_MS = 500;
 const FOLLOW_VERIFY_MS = 1500;
 const VERIFY_POLL_MS = 50;
@@ -1366,13 +1369,6 @@ function createCapabilityExecutor(options = {}) {
           && distanceBetween(e.position, center) <= radius);
       };
       return abortable(meta, async () => {
-        const beforeInv = readInventorySafe(session);
-        const beforeCounts = inventoryCounts(beforeInv);
-        const dropInfo = new Map();
-        for (const entity of listDrops()) {
-          const info = droppedItemInfo(entity);
-          if (info) dropInfo.set(String(entity.id), info);
-        }
         const local = new AbortController();
         const onAbort = () => local.abort(meta.signal && meta.signal.aborted ? meta.signal.reason : 'cancelled');
         if (meta.signal) {
@@ -1381,6 +1377,17 @@ function createCapabilityExecutor(options = {}) {
         }
         const timer = setTimeout(() => local.abort('timeout'), timeoutMs);
         try {
+          const waitDeadline = Date.now() + Math.min(DROP_APPEAR_WAIT_MS, timeoutMs);
+          while (listDrops().length === 0 && Date.now() < waitDeadline) {
+            await sleepAbortable(Math.min(DROP_APPEAR_POLL_MS, Math.max(1, waitDeadline - Date.now())), local.signal);
+          }
+          const beforeInv = readInventorySafe(session);
+          const beforeCounts = inventoryCounts(beforeInv);
+          const dropInfo = new Map();
+          for (const entity of listDrops()) {
+            const info = droppedItemInfo(entity);
+            if (info) dropInfo.set(String(entity.id), info);
+          }
           const res = await collectDrops(bot, session, {
             center, radius, count, timeoutMs, signal: local.signal, listDrops,
           });

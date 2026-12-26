@@ -314,6 +314,20 @@ test('collect 背包数量晚到能等到证据；一直不到与无掉落物都
   await assert.rejects(() => exec.act('collect', { x: 0, y: 64, z: 0, radius: 0 }, meta()), (e) => e.code === 'invalid_params');
 });
 
+test('collect 掉落物实体晚到时短暂等待后再拾取', async () => {
+  const { exec, bot } = makeHarness();
+  bot.entities = {};
+  setTimeout(() => {
+    bot.entities[40] = {
+      id: 40, name: 'item', position: { x: 1, y: 64, z: 0 }, getDroppedItem: () => ({ name: 'dirt', count: 1 }),
+    };
+  }, 150);
+  const res = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
+  assert.deepEqual(res.state.collected, [40]);
+  assert.equal(res.state.confirmed, true);
+  assert.equal(res.state.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
+});
+
 test('toss 未授权不得丢弃，授权后核对数量；move 取消会停止会话', async () => {
   const { exec, bot, session } = makeHarness();
   await assert.rejects(() => exec.act('toss', { item: 'dirt', count: 2 }, meta()), (e) => e.code === 'discard_not_allowed');
