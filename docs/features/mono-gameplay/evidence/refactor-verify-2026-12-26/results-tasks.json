@@ -1,0 +1,102 @@
+{
+  "woodcut": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "wood_zone",
+      "species": "oak_log",
+      "cut": 4,
+      "target": 4,
+      "last": {
+        "x": -391,
+        "y": 91,
+        "z": -255,
+        "block": "oak_log",
+        "distance": 2.35
+      }
+    },
+    "elapsed_ms": 4656,
+    "oak_log_in_inv": 2,
+    "pass": false
+  },
+  "woodcut_tall_finding": {
+    "note": "单棵 4 格高直树干在第 3 格（y=92）报 no_path；/move 到 (-396,92,-255,range=2) 实测 timeout，最近站位 distance=2.12>2，属 woodcut 移动目标 y 取值问题，非回执重构引起",
+    "prior": {
+      "status": "failed",
+      "reason": "no_path",
+      "data": {
+        "cut": 2,
+        "target": 4
+      },
+      "elapsed_ms": 14269,
+      "oak_log_in_inv": 2,
+      "pass": false
+    }
+  },
+  "build": {
+    "status": "blocked",
+    "reason": "repeated_failure",
+    "data": null,
+    "elapsed_ms": 2690,
+    "oak_planks_left": 32,
+    "pass": false
+  },
+  "craft": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "item": "iron_pickaxe",
+      "count": 1,
+      "crafted": 1,
+      "produced": 1,
+      "station": {
+        "x": -368,
+        "y": 90,
+        "z": -255
+      },
+      "before": 0,
+      "after": 1,
+      "supplements": [
+        {
+          "item": "oak_planks",
+          "count": 1,
+          "crafted": 1,
+          "produced": 4
+        },
+        {
+          "item": "stick",
+          "count": 1,
+          "crafted": 1,
+          "produced": 4
+        }
+      ],
+      "verified": true
+    },
+    "elapsed_ms": 1595,
+    "iron_pickaxe_in_inv": 1,
+    "pass": true
+  },
+  "terrain": {
+    "status": "blocked",
+    "reason": "unbreakable_block",
+    "data": {
+      "region": "flatten_zone",
+      "walking_y": 91,
+      "option": null,
+      "phase": "survey",
+      "cut": 0,
+      "filled": 0,
+      "drained": 0,
+      "placed": {
+        "gravel": 0,
+        "hand": 0,
+        "sponge": 0
+      },
+      "wet_sponge": 0,
+      "error_code": "UNBREAKABLE_BLOCK",
+      "detail": "unbreakable block at (-361, 88, -259)"
+    },
+    "elapsed_ms": 88,
+    "pass": false
+  }
+}

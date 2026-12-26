@@ -1,0 +1,213 @@
+{
+  "date": "2026-12-26",
+  "scope": "2026-12-26 架构重构后的隔离服直接调用层实机复测（mcagent-body HTTP / 内核 / L2 / L1 能力执行器与插件 PlayerClient）",
+  "server": {
+    "address": "127.0.0.1:25575",
+    "version": "26.3",
+    "difficulty": "easy",
+    "gamemode": "survival",
+    "platform": {
+      "x": [
+        -400,
+        -340
+      ],
+      "z": [
+        -262,
+        -214
+      ],
+      "stone_top_y": 89
+    }
+  },
+  "commits_tested": [
+    "cb2493d",
+    "d38b430",
+    "76cb977",
+    "f3198da",
+    "8f923c1"
+  ],
+  "pass": {
+    "craft_item_task": {
+      "result": "通过",
+      "detail": "craft.item 铁镐 succeeded，自动补 oak_planks/stick，data.crafted=1（修复前此处为 undefined），station 来自授权区域扫描"
+    },
+    "build_structure_task": {
+      "result": "通过（复测点）",
+      "detail": "平台中央 build_zone_2 墙 4×2×1 succeeded，placed=8/satisfied=8，覆盖 inspectBox 解包、equip.state 与 place 显式 item"
+    },
+    "terrain_flatten_task": {
+      "result": "通过（复测区域）",
+      "detail": "7×7 区域 height=91 fill=dirt succeeded，cut=10、filled=24、verified=49 列，行走面 y=91 全核对"
+    },
+    "l2_container_window_id": {
+      "result": "通过",
+      "detail": "open 返回 window_id；take/put/close 缺编号 invalid_params、错编号 no_open_window、关窗后旧编号 no_open_window；正确编号取 4 铁锭、放 2 苹果，关窗后背包铁锭 4、苹果 1"
+    },
+    "l2_craft_station": {
+      "result": "通过",
+      "detail": "旁边有工作台时 iron_pickaxe 不传 station/station_radius 返回 station_required；传 station_radius=5 或显式 station 均成功；oak_planks 2×2 不传参成功"
+    },
+    "l2_place_explicit_item": {
+      "result": "通过",
+      "detail": "带 item 成功放置且回执无 verified；缺 item 报 invalid_params、拿错 item 报 wrong_item"
+    },
+    "write_admission_409_and_plugin_message": {
+      "result": "通过",
+      "detail": "move.to 期间 POST /turn 与 L2 写动作 dig_block 均 409 busy 且任务最终 succeeded；L2 observe 200 放行；插件 PlayerClient 抛 PlayerClientError，消息为「身体正被任务 move.to（run_id=...） 占用，请稍后再试或先取消该任务」",
+      "raw": {
+        "move_accepted": true,
+        "lease_during": {
+          "run_id": "verify-admit-move-1798270671619",
+          "task": "move.to",
+          "priority": 500
+        },
+        "turn_busy": {
+          "status": 409,
+          "body": {
+            "error": "busy",
+            "reason": "busy",
+            "active": {
+              "run_id": "verify-admit-move-1798270671619",
+              "task": "move.to",
+              "priority": 500
+            }
+          }
+        },
+        "l2_dig_busy": {
+          "status": 409,
+          "body": {
+            "error": "busy",
+            "reason": "busy",
+            "active": {
+              "run_id": "verify-admit-move-1798270671619",
+              "task": "move.to",
+              "priority": 500
+            }
+          }
+        },
+        "l2_observe_allowed": {
+          "status": 200,
+          "ok": true
+        },
+        "plugin": {
+          "turn": {
+            "raised": true,
+            "message": "身体正被任务 move.to（run_id=verify-admit-move-1798270671619） 占用，请稍后再试或先取消该任务"
+          },
+          "l2_dig": {
+            "raised": true,
+            "message": "身体正被任务 move.to（run_id=verify-admit-move-1798270671619） 占用，请稍后再试或先取消该任务"
+          },
+          "l2_observe": {
+            "ok": true,
+            "action": "observe"
+          }
+        },
+        "move_final": {
+          "result_status": "succeeded",
+          "result_reason": null
+        }
+      }
+    },
+    "capability_receipts_and_confirmed_probe": {
+      "result": "通过",
+      "detail": "直连 Session + createCapabilityExecutor：sort/interact(拉杆 powered false->true)/collect(2 钻石)/eat(面包 food 14->19)/follow(临时二号 Mono_probe_pal) 的 state.confirmed 均 true；select_tool 对黑曜石 require_harvest:true 且无钻石镐返回 ok:false reason=no_tool state.tool=null；可选模式仍 ok:true tool=null；所有回执 state 内无 verified/ok/reason",
+      "cases": {
+        "sort": {
+          "ok": true,
+          "reason": null,
+          "confirmed": true
+        },
+        "interact": {
+          "ok": true,
+          "reason": null,
+          "confirmed": true
+        },
+        "select_tool_harvest_ok": {
+          "ok": true,
+          "reason": null,
+          "tool": "stone_shovel"
+        },
+        "select_tool_no_tool": {
+          "ok": false,
+          "reason": "no_tool",
+          "tool": null
+        },
+        "select_tool_optional": {
+          "ok": true,
+          "reason": null,
+          "tool": "stone_shovel"
+        },
+        "collect": {
+          "ok": true,
+          "reason": null,
+          "confirmed": true
+        },
+        "food_before_eat": 14,
+        "eat": {
+          "ok": true,
+          "reason": null,
+          "confirmed": true
+        },
+        "follow": {
+          "ok": true,
+          "reason": null,
+          "confirmed": true
+        }
+      }
+    }
+  },
+  "findings": [
+    {
+      "id": "woodcut-tall-trunk-range2",
+      "severity": "中（既有行为，非回执重构引起）",
+      "result": "失败（高树干场景）",
+      "detail": "单棵 1×1 四格高树干在第 3 格（y=92，高出地面脚底 2 格）报 no_path（cut=2）；单独 POST /move 到 (-396,92,-255,range=2) 返回 timeout，distance=2.12>2。原因是 woodcut.gather 移动目标直接取 target.y 且 range=2，上方原木周围地面三维距离恒大于 2。两棵两格高树复测循环跑通且 status=succeeded（cut=4），但当刻背包仅 2 个原木。"
+    },
+    {
+      "id": "woodcut-finish-drops",
+      "severity": "低/中（既有行为）",
+      "result": "待评估",
+      "detail": "woodcut 每次砍后调用 collect（其 confirmed 可能为 false 但不抛错，woodcut 未检查返回值），收工条件只看 state.cut 与当前树剩余原木，存在收工时部分原木尚未拾取入包的情况（清理测试平台时共清掉 33 个掉落物实体，含其他任务掉落）。"
+    },
+    {
+      "id": "window-open-bot-inventory-stale",
+      "severity": "低（mineflayer 语义风险）",
+      "result": "观察记录",
+      "detail": "容器窗口开着时，L2 take/put 内部用 window 槽位核对已成功（关窗后背包数量完全正确），但同期直接读 session.inventory()（bot.inventory）仍显示旧值（取 4 铁锭后立刻读为 0，放入 2 苹果后立刻读仍为 3）。若后续任务在容器开着时依赖 observe().inventory 判断背包数量需注意。"
+    },
+    {
+      "id": "kernel-loop-repeated-failure-drops-detail",
+      "severity": "低（排障可读性）",
+      "result": "观察记录",
+      "detail": "loop.js 连续失败收口生成 detail.code/attempts，但内核任务视图 result_data 未带 detail（显示 null）；build.structure 在平台北缘第一次建墙因此只报 repeated_failure、data=null，放到中央后一次通过。且 build 对 place 抛出的未列错误码（如 bot.placeBlock 无 code 的普通异常或 invalid_params）会直接 throw 触发该兜底。"
+    },
+    {
+      "id": "pre-test-craft-res-state-bug-fixed",
+      "severity": "已在测前修复",
+      "result": "通过",
+      "detail": "复测前静态核对发现 craft.item 成功返回仍读 res.crafted/res.station，已修为 res.state 并经定向测试与本轮实机验证（提交 f3198da）。文档 HIGH-LEVEL-TOOLS-PLAN 材料范围误写亦已修正（8f923c1）。"
+    }
+  ],
+  "not_covered": [
+    "通过 QQ / AstrBot 对话驱动模型的端到端实机链路（本轮直接 HTTP 调 sidecar，并直接 Python import 插件 PlayerClient 验证 409 提示，未启动或重载 AstrBot）",
+    "terrain.flatten 的水域排水/围堤/gravel/sponge 分支与缺料报价停等（本轮为无水 7×7 挖高填低）",
+    "smelt 能力实机（默认关闭且本轮未测）",
+    "attack 与自动反击自保开启场景（本轮保持默认关闭）",
+    "审批流（插件侧审批不在本轮重构包范围）"
+  ],
+  "environment_restored": {
+    "gamerules_restored": {
+      "spawn_mobs": true,
+      "spawn_phantoms": true
+    },
+    "difficulty_unchanged": "easy",
+    "forceload_removed": true,
+    "test_accounts_offline": [
+      "Mono_official",
+      "Mono_probe_pal"
+    ],
+    "test_platform_left_for_inspection": "x=-400..-340, z=-262..-214, 石顶 y=89（已清理掉落物；建造墙在 (-384..-381,90..91,-245)，整平 7×7 在 x=-361..-355,z=-259..-253 顶面 y=90）",
+    "sidecar_stopped": true,
+    "user_client_untouched": "Banami873（全程未踢未动）"
+  }
+}

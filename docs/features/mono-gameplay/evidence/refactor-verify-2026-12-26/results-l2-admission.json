@@ -1,0 +1,209 @@
+{
+  "container_mid_clear_reopen": {
+    "widBefore": "1",
+    "reopenedNote": "清背包后重新 open 拿新编号"
+  },
+  "container": {
+    "open_ok": true,
+    "wid": "1",
+    "wid2": "2",
+    "wid3": "3",
+    "take_missing": {
+      "ok": false,
+      "reason": "invalid_params",
+      "code": "invalid_params"
+    },
+    "take_wrong": {
+      "ok": false,
+      "reason": "no_open_window",
+      "code": "no_open_window"
+    },
+    "take_ok": {
+      "ok": true,
+      "reason": null,
+      "data": {
+        "item": "iron_ingot",
+        "taken": 4,
+        "remaining": 6
+      }
+    },
+    "iron_ingot_after_take": 0,
+    "put_missing": {
+      "ok": false,
+      "reason": "invalid_params",
+      "code": "invalid_params"
+    },
+    "put_ok": {
+      "ok": true,
+      "reason": null,
+      "data": {
+        "item": "apple",
+        "put": 2,
+        "remaining": 1
+      }
+    },
+    "apple_left_after_put2": 0,
+    "close_wrong": {
+      "ok": false,
+      "reason": "no_open_window",
+      "code": "no_open_window"
+    },
+    "close_missing": {
+      "ok": false,
+      "reason": "invalid_params",
+      "code": "invalid_params"
+    },
+    "close_ok": {
+      "ok": true,
+      "closed": true
+    },
+    "after_close_take": {
+      "ok": false,
+      "reason": "no_open_window",
+      "code": "no_open_window"
+    }
+  },
+  "craft_explicit": {
+    "no_station": {
+      "ok": false,
+      "reason": "station_required",
+      "code": "station_required"
+    },
+    "station_radius": {
+      "ok": true,
+      "reason": null,
+      "data": {
+        "item": "iron_pickaxe",
+        "crafted": 1,
+        "produced": 1,
+        "station": {
+          "x": -368,
+          "y": 90,
+          "z": -242
+        },
+        "via": "window-clicks"
+      }
+    },
+    "station_explicit": {
+      "ok": true,
+      "reason": null,
+      "data": {
+        "item": "iron_pickaxe",
+        "crafted": 1,
+        "produced": 1,
+        "station": {
+          "x": -368,
+          "y": 90,
+          "z": -242
+        },
+        "via": "window-clicks"
+      }
+    },
+    "hand_craft_2x2": {
+      "ok": true,
+      "reason": null,
+      "data": {
+        "item": "oak_planks",
+        "crafted": 1,
+        "produced": 4,
+        "station": null,
+        "via": "window-clicks"
+      }
+    },
+    "iron_pickaxe_after_radius": 1,
+    "iron_pickaxe_after_explicit": 2,
+    "oak_planks_after_hand": 4
+  },
+  "place_explicit": {
+    "ok_place": {
+      "ok": true,
+      "reason": null,
+      "data": {
+        "placed": {
+          "x": -364,
+          "y": 90,
+          "z": -242,
+          "item": "cobblestone",
+          "face": "down",
+          "support": {
+            "x": -364,
+            "y": 89,
+            "z": -242
+          },
+          "distance": 3.08
+        }
+      }
+    },
+    "missing_item": {
+      "ok": false,
+      "reason": "invalid_params",
+      "code": "invalid_params"
+    },
+    "wrong_item": {
+      "ok": false,
+      "reason": "target_not_found",
+      "code": "item_not_found"
+    }
+  },
+  "admission": {
+    "move_accepted": true,
+    "lease_during": {
+      "run_id": "verify-admit-move-1798270671619",
+      "task": "move.to",
+      "priority": 500
+    },
+    "turn_busy": {
+      "status": 409,
+      "body": {
+        "error": "busy",
+        "reason": "busy",
+        "active": {
+          "run_id": "verify-admit-move-1798270671619",
+          "task": "move.to",
+          "priority": 500
+        }
+      }
+    },
+    "l2_dig_busy": {
+      "status": 409,
+      "body": {
+        "error": "busy",
+        "reason": "busy",
+        "active": {
+          "run_id": "verify-admit-move-1798270671619",
+          "task": "move.to",
+          "priority": 500
+        }
+      }
+    },
+    "l2_observe_allowed": {
+      "status": 200,
+      "ok": true
+    },
+    "plugin": {
+      "turn": {
+        "raised": true,
+        "message": "身体正被任务 move.to（run_id=verify-admit-move-1798270671619） 占用，请稍后再试或先取消该任务"
+      },
+      "l2_dig": {
+        "raised": true,
+        "message": "身体正被任务 move.to（run_id=verify-admit-move-1798270671619） 占用，请稍后再试或先取消该任务"
+      },
+      "l2_observe": {
+        "ok": true,
+        "action": "observe"
+      }
+    },
+    "move_final": {
+      "result_status": "succeeded",
+      "result_reason": null
+    }
+  },
+  "pass": {
+    "container": false,
+    "craft": true,
+    "place": true,
+    "admission": true,
+    "all": false
+  }
+}

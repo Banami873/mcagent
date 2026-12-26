@@ -1,0 +1,329 @@
+{
+  "sort": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "sorted": {
+          "merges": 0,
+          "clicks": 0
+        },
+        "inventory": {
+          "items": [
+            {
+              "slot": 36,
+              "name": "bread",
+              "count": 4,
+              "metadata": 0,
+              "display_name": "Bread"
+            },
+            {
+              "slot": 37,
+              "name": "oak_planks",
+              "count": 12,
+              "metadata": 0,
+              "display_name": "Oak Planks"
+            },
+            {
+              "slot": 38,
+              "name": "cobblestone",
+              "count": 4,
+              "metadata": 0,
+              "display_name": "Cobblestone"
+            },
+            {
+              "slot": 39,
+              "name": "stick",
+              "count": 4,
+              "metadata": 0,
+              "display_name": "Stick"
+            },
+            {
+              "slot": 40,
+              "name": "stone_shovel",
+              "count": 1,
+              "metadata": 0,
+              "display_name": "Stone Shovel"
+            }
+          ],
+          "total_count": 25,
+          "held_slot": 1,
+          "held_item": {
+            "slot": 37,
+            "name": "oak_planks",
+            "count": 12,
+            "metadata": 0,
+            "display_name": "Oak Planks"
+          },
+          "equipment": {
+            "head": null,
+            "torso": null,
+            "legs": null,
+            "feet": null,
+            "offhand": null
+          },
+          "food": 16,
+          "health": 20
+        },
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "interact": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "interacted": {
+          "name": "lever",
+          "x": -369,
+          "y": 90,
+          "z": -224
+        },
+        "state_before": {
+          "powered": false,
+          "facing": "north",
+          "face": "wall"
+        },
+        "state_after": {
+          "powered": true,
+          "facing": "north",
+          "face": "wall"
+        },
+        "changed": true,
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "select_tool_harvest_ok": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "tool": "stone_shovel",
+        "changed": true,
+        "block": "dirt"
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "select_tool_no_tool": {
+    "receipt": {
+      "ok": false,
+      "reason": "no_tool",
+      "state": {
+        "tool": null,
+        "changed": false,
+        "block": "obsidian"
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "select_tool_optional": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "tool": "stone_shovel",
+        "changed": false,
+        "block": "obsidian"
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "collect": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "collected": [
+          26540
+        ],
+        "via": "collectblock",
+        "inventory_after": {
+          "items": [
+            {
+              "slot": 36,
+              "name": "bread",
+              "count": 4,
+              "metadata": 0,
+              "display_name": "Bread"
+            },
+            {
+              "slot": 37,
+              "name": "oak_planks",
+              "count": 12,
+              "metadata": 0,
+              "display_name": "Oak Planks"
+            },
+            {
+              "slot": 38,
+              "name": "cobblestone",
+              "count": 4,
+              "metadata": 0,
+              "display_name": "Cobblestone"
+            },
+            {
+              "slot": 39,
+              "name": "stick",
+              "count": 4,
+              "metadata": 0,
+              "display_name": "Stick"
+            },
+            {
+              "slot": 40,
+              "name": "stone_shovel",
+              "count": 1,
+              "metadata": 0,
+              "display_name": "Stone Shovel"
+            },
+            {
+              "slot": 41,
+              "name": "diamond",
+              "count": 2,
+              "metadata": 0,
+              "display_name": "Diamond"
+            }
+          ],
+          "total_count": 27,
+          "held_slot": 4,
+          "held_item": {
+            "slot": 40,
+            "name": "stone_shovel",
+            "count": 1,
+            "metadata": 0,
+            "display_name": "Stone Shovel"
+          },
+          "equipment": {
+            "head": null,
+            "torso": null,
+            "legs": null,
+            "feet": null,
+            "offhand": null
+          },
+          "food": 16,
+          "health": 20
+        },
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "food_before_eat": 14,
+  "eat": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "ate": {
+          "name": "bread",
+          "count": 1
+        },
+        "via": "auto-eat",
+        "food_before": 14,
+        "food_after": 19,
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "follow": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "following": true,
+        "player": "Mono_probe_pal",
+        "range": 3,
+        "distance_before": 9,
+        "distance_after": 7.92,
+        "arrived": false,
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "pass": true
+}

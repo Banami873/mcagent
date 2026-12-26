@@ -1,0 +1,14 @@
+{
+  "turn": {
+    "raised": true,
+    "message": "身体正被任务 move.to（run_id=verify-admit-move-1798270671619） 占用，请稍后再试或先取消该任务"
+  },
+  "l2_dig": {
+    "raised": true,
+    "message": "身体正被任务 move.to（run_id=verify-admit-move-1798270671619） 占用，请稍后再试或先取消该任务"
+  },
+  "l2_observe": {
+    "ok": true,
+    "action": "observe"
+  }
+}

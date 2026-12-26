@@ -1,0 +1,95 @@
+{
+  "container_clean": {
+    "open_ok": true,
+    "wid": "4",
+    "take": {
+      "item": "iron_ingot",
+      "taken": 4,
+      "remaining": 6
+    },
+    "put": {
+      "item": "apple",
+      "put": 2,
+      "remaining": 1
+    },
+    "close": {
+      "closed": true,
+      "window_type": "minecraft:generic_9x3"
+    },
+    "inv_during_after_take_iron": 0,
+    "inv_during_after_put_apple": 3,
+    "inv_closed_iron": 4,
+    "inv_closed_apple": 1,
+    "chestDump": {
+      "raw": [
+        ""
+      ],
+      "hit": null
+    },
+    "pass": true
+  },
+  "build_center": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "build_zone_2",
+      "shape": "wall",
+      "width": 4,
+      "height": 2,
+      "length": 1,
+      "origin": {
+        "x": -384,
+        "y": 90,
+        "z": -245,
+        "dimension": "overworld"
+      },
+      "material": "oak_planks",
+      "blocks": 8,
+      "phases": 1,
+      "placed": 8,
+      "satisfied": 8,
+      "geometry_hash": "bacda3571d66d7ef0e1c238aba9ee8aa60b5c9614b62d462b9bae8ff0a23df49",
+      "verified": true
+    },
+    "oak_planks_left": 24,
+    "elapsed_ms": 2660,
+    "pass": true
+  },
+  "terrain_clean": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "flatten_zone_2",
+      "walking_y": 91,
+      "bounds": {
+        "minX": -361,
+        "maxX": -355,
+        "minY": 89,
+        "maxY": 95,
+        "minZ": -259,
+        "maxZ": -253
+      },
+      "option": "gravel",
+      "cut": 10,
+      "filled": 24,
+      "drained": 0,
+      "placed": {
+        "gravel": 0,
+        "hand": 0,
+        "sponge": 0
+      },
+      "wet_sponge": 0,
+      "trees_cut": 0,
+      "columns": 49,
+      "inspected": 196,
+      "verified": 49,
+      "geometry_hash": "6c3104a3b51cd0c92eb6ec53679a804ab9022030fefffce5bb27801d4df9f725",
+      "verified_result": "flatten_area_verified",
+      "stock_delta": {
+        "dirt": -13
+      }
+    },
+    "elapsed_ms": 21341,
+    "pass": true
+  }
+}

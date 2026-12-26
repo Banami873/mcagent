@@ -1434,3 +1434,26 @@
 - **报告入库**：将此前未跟踪的 `ARCH-AUDIT-2026-12-26.md` 与 `ARCH-REFACTOR-REPORT-2026-12-26.md` 补加「历史快照/实施已完成」说明后一并提交，并在 `ARCH-REFACTOR-PLAN-2026-12-26.md` 工作包表加完成进度注记。报告 7.3 提到的 23 行映射表当时只在对话给出未落正文，已注明以代码为准。
 - **验证**：纯文档改动，未跑测试；核对过链接相对路径与当前代码事实（依赖、环境变量、`/status` 字段、`pause` 语义、`stale` 重观察）。
 - **回退**：`git revert` 本次文档提交。
+
+### 重构实机复测（2026-12-26，隔离服直接调用层）
+
+- **起因与批准**：服主批准做重构后的实机复测，并要求测试过程在游戏内聊天播报。测试全程只连隔离测试服（127.0.0.1:25575，26.3，survival，难度 Easy），未启动或重载 AstrBot，未碰正式服；播报通过 sidecar `/chat` 以角色名义发送并已在服务端日志确认（`<Mono_official>` 发言多条）。
+- **复测前查改的小问题（已单独提交推送）**：
+  - 写测试前静态核对发现 `tasks/builtins/craft.js` 成功返回仍读 `res.crafted`/`res.station`（统一回执时漏改，会让 `result_data.crafted` 为 `undefined`），改为 `res.state.crafted`/`res.state.station`，补定向测试断言，跑 `tasks-craft.test.js` 9 项通过；提交 `f3198da`。
+  - 修正 `HIGH-LEVEL-TOOLS-PLAN.md` 中「`build.structure` 材料已不限于木板族」的误写（代码仍是 `PLANK_MATERIALS` 木板枚举）；提交 `8f923c1`。
+- **测试搭建**：新辟独立平台 x=-400..-340、z=-262..-214，石顶 y=89、外铺 y=88 基岩。搭建时曾因 `fill` 空气体积 50813 超 32768 上限失败且未注意，把角色 `tp` 进了山体岩石里导致两次窒息；分段清空到 y=169 并核对脚下 `stone`、头腿 `air` 后正常。测试期间临时关闭 `spawn_mobs`/`spawn_phantoms`。
+- **实机结果（通过的项）**：
+  - `craft.item`：给 3 铁锭 + 3 原木、区域内放工作台，合成 `iron_pickaxe` 1 个 → `succeeded`；先在 `region` 内 `scan` 到工作台（`(-368,90,-255)`），自动补 `oak_planks`（crafted 1 / produced 4）和 `stick`（crafted 1 / produced 4），最终 `data.crafted=1`、`produced=1`、背包铁镐 1，耗时约 1.6 秒。
+  - `build.structure`（复测点）：平台中央 `wall` 4×2×1、`oak_planks`、`anchor:'corner'` → `succeeded`，`placed=8`、`satisfied=8`，核对 `inspectBox` 对 `inspect` `.state` 的解包、`equip` 读 `eq.state.equipped.name`、`place` 显式 `item` 均正常。
+  - `terrain.flatten`（复测区域）：7×7 区域（内 5×5 dirt y=90 + 3×3 土包 y=91 + 中心 y=92，外圈凹槽），参数 `height:91, fill:'dirt'` → `succeeded`，`cut=10`、`filled=24`、`verified=49` 列、`verified_result=flatten_area_verified`（覆盖 `inspectBox` 解包、`place` 显式 `item`、背包读取 `beforeRes.state`/`afterRes.state`）。
+  - L2 容器窗口编号：`open` 返回 `window_id`；`take`/`put`/`close` 漏传编号 `invalid_params`、错编号 `no_open_window`、关窗后旧编号 `no_open_window`；正确编号从箱子取 4 个铁锭（箱子剩 6）、放入 3 个苹果中的 2 个，关窗后角色背包铁锭 4、苹果 1，窗口编号递增（`1`→`2`→`3`→`4`）不串号。
+  - L2 合成与放置显式参数：附近 2 格内就有工作台时，`craft` `iron_pickaxe` 不传 `station`/`station_radius` 仍返回 `station_required`（不再隐式搜 4 格）；传 `station_radius:5` 或显式 `station` 均合成成功；`oak_planks`（2×2）不传参照常成功。`place_block` 带 `item` 正常放置且回执无 `verified`；缺 `item` 报 `invalid_params`、主手/背包物品不符报 `wrong_item`。
+  - 写准入与插件忙提示：`move.to` 活动期间 `POST /turn` 与 `POST /l2/run`（`dig_block`）均返回 HTTP 409 `{error:'busy', reason:'busy', active:{task:'move.to', run_id}}`，只读 `observe` 返回 200 放行，移动任务最终 `succeeded`。用 `E:/miniforge3/python.exe` 直接 import 插件 `McagentBodyClient` 调 `turn`/`l2_run('dig_block')`，均抛 `PlayerClientError`，消息为「身体正被任务 move.to（run_id=...） 占用，请稍后再试或先取消该任务」，插件侧 `l2_run('observe')` 正常返回 `ok:true`。
+  - 原子能力探针（sidecar 停止后，临时脚本直连 `Session` + `createCapabilityExecutor`，`selfDefense:false, autoEat:false`）：`sort`、`interact`（拉杆 `powered` false→true，`changed:true`）、`collect`（拾取 2 个钻石）、`eat`（饥饿药水降饱食到 14 后吃面包到 19）、`follow`（临时二号 `Mono_probe_pal` 距离 9 格、range=3，1.5 秒核对窗内接近到 7.92 格，`confirmed:true`、`arrived:false`，符合「接近 ≥1 格即确认在跟随」规则）的 `state.confirmed` 全为 `true`。`select_tool` 对黑曜石 `require_harvest:true` 且无钻石镐返回 `ok:false, reason:'no_tool'`、`state:{tool:null, changed:false, block:'obsidian'}`；不传 `require_harvest` 时返回 `ok:true, state.tool:null`。所有回执均严格为 `{ok, reason, state}`，`state` 内无 `verified`/`ok`/`reason`。
+- **实机暴露的问题（未修，待服主决定是否另开任务处理）**：
+  - `woodcut.gather` 高树干可达性（既有逻辑问题，非回执重构引起）：单棵 1×1 四格高树干在第 3 格（y=92）报 `no_path`（已砍 2 格、拾取 2 格）。单独 `POST /move` 到 `(-396, 92, -255, range=2)` 返回 `timeout`，最近站位 `distance=2.12 > 2`——`woodcut` 把 `move` 目标 y 设为原木自身 y、range=2，地面脚底到 y≥脚底+2 的原木三维距离必大于 2。换两棵两格高的树复测时循环与多树切换跑通、`status:succeeded`（`cut:4`），但任务刚结束时背包只有 2 个原木：`woodcut` 每次砍后调 `collect` 但未检查其 `confirmed` 返回值，收工条件也不看掉落是否拾净（测试后清理平台共清掉 33 个掉落物实体，含各任务掉落）。
+  - 容器开着时 `session.inventory()` 读旧值：L2 `take`/`put` 原语内部用 `window` 的库存槽核对均成功且关窗后背包完全正确，但窗口开着时直接调 `/inventory`（`bot.inventory`）仍读到旧值（取 4 铁锭后读为 0、放 2 苹果后读仍为 3），与 mineflayer 开窗期间槽位更新挂在 `currentWindow` 的语义一致。后续若有任务在容器开着时看 `observe().inventory` 需留意。
+  - `repeated_failure` 丢细节：`loop.js` 连续失败返回了 `detail:{code, attempts}`，但内核 `entryView.result_data` 只取 `result.data`（为 null），排障看不到真实失败码；`build.structure` 首轮在平台北缘第一块砖报 `repeated_failure`、`result_data:null`（移到平台中央后一次通过，疑与站位/依托或 `bot.placeBlock` 普通异常未被 `build` 捕获列表覆盖有关），`loop.js` 的 `detail` 透出与 `build` 错误码兜底可后续补强。
+- **未覆盖**：真人 QQ/AstrBot 对话驱动模型的端到端链路；`terrain.flatten` 的水域排水、围堤、gravel/sponge 与缺料报价停等分支；`smelt`（默认关闭）；`attack` 与自动反击自保；审批流。
+- **环境收尾**：`spawn_mobs`、`spawn_phantoms` 已恢复为 `true`，forceload 已移除，平台上掉落物已清；`Mono_official` 与临时测试号 `Mono_probe_pal` 均已离线，测试 sidecar 进程已停止；服主客户端 `Banami873` 全程未动，测试服（25575）与控制台桥接（25576）保持运行。测试平台及建好的墙、整平的 7×7 区域保留在原处供服主查看。
+- **证据位置**：`evidence/refactor-verify-2026-12-26/`（`summary.json` 与各场景原始结果 JSON）。
