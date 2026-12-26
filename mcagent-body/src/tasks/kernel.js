@@ -622,6 +622,14 @@ function createKernel(options = {}) {
           active: { run_id: active.run_id, task: active.def.name, priority: active.priority },
         });
       }
+      // 暂停栈非空且无活动任务：身体由自保反射占用（pause 挂起了原任务），新提交同样拒绝。
+      if (!active && suspended.length > 0) {
+        const pausedEntry = suspended[suspended.length - 1];
+        throw new TaskError('busy', `身体正被自保反射占用（${pausedEntry.def.name} 暂停中）`, {
+          active: { run_id: pausedEntry.run_id, task: pausedEntry.def.name, priority: pausedEntry.priority },
+          reason: 'self_defense_paused',
+        });
+      }
 
       const entry = createEntry({
         run_id: runId,
@@ -701,6 +709,63 @@ function createKernel(options = {}) {
     });
   }
 
+  // 自保/安全反射用：暂停当前活动任务（不取消），挂到 suspended 栈顶；期间身体由反射占用，
+  // 新提交按 busy 拒绝；威胁解除后由 resume() 走既有恢复机制（重新观察世界，不沿用旧路径）。
+  async function pause(reason = 'preempted') {
+    return serial(async () => {
+      if (typeof reason !== 'string' || !reason.trim()) {
+        throw new TaskError('invalid_params', '暂停原因必须为非空字符串');
+      }
+      const cur = active;
+      if (!cur) return { paused: false, run_id: null };
+      cur.preempted_count += 1;
+      cur.state = 'suspended';
+      suspended.push(cur);
+      const attempt = cur.attempt;
+      attempt.revoked = true;
+      attempt.revokedBy = 'preempted';
+      clearAttemptTimer(attempt);
+      active = null;
+      emit('task_preempted', {
+        run_id: cur.run_id,
+        task: cur.def.name,
+        priority: cur.priority,
+        by: reason,
+        by_run_id: null,
+        by_priority: null,
+      });
+      if (!attempt.controller.signal.aborted) attempt.controller.abort('preempted');
+      if (!attempt.settled) {
+        await new Promise((resolve) => {
+          let done = false;
+          let timer = null;
+          const finish = () => {
+            if (done) return;
+            done = true;
+            if (timer) clearTimeout(timer);
+            resolve();
+          };
+          timer = setTimeout(finish, settleMs);
+          attempt.settledPromise.then(finish);
+        });
+      }
+      return { paused: true, run_id: cur.run_id, task: cur.def.name };
+    });
+  }
+
+  function resume(reason = 'resumed') {
+    return serial(() => {
+      if (typeof reason !== 'string' || !reason.trim()) {
+        throw new TaskError('invalid_params', '恢复原因必须为非空字符串');
+      }
+      if (active !== null) return { resumed: false, run_id: null };
+      const next = suspended[suspended.length - 1];
+      if (!next || next.finished) return { resumed: false, run_id: null };
+      resumeNext();
+      return { resumed: true, run_id: next.run_id, task: next.def.name };
+    });
+  }
+
   // 任务结果里的结构化数据（备货报价、勘察摘要等）随状态暴露给上层；
   // 超过上限时退化为截断预览，避免长时间运行的多次结果把状态响应撑大。
   function viewResultData(entry) {
@@ -760,7 +825,7 @@ function createKernel(options = {}) {
     return registry.catalog(caps);
   }
 
-  return { submit, start, cancel, stopAll, status, events, onEvent, catalog };
+  return { submit, start, cancel, stopAll, pause, resume, status, events, onEvent, catalog };
 }
 
 module.exports = {

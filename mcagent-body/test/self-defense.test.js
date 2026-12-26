@@ -40,6 +40,8 @@ function fakeKernel(extra = {}) {
   return {
     calls,
     stopAll(reason) { calls.push(reason); return Promise.resolve({ stopped: [], count: 0 }); },
+    pause(reason) { calls.push(reason); return Promise.resolve({ paused: true, run_id: 'task-1', task: 'user.walk' }); },
+    resume(reason) { calls.push(reason); return Promise.resolve({ resumed: true, run_id: 'task-1', task: 'user.walk' }); },
     ...extra,
   };
 }
@@ -426,4 +428,93 @@ test('escapeTarget 溺水时不在水中（异常快照）仍退回原 +4 目标
   const esc = escapeTarget(bot, t, {});
   assert.equal(esc.via, 'swim');
   assert.equal(esc.y, 68);
+});
+
+test('常驻自保：威胁时暂停内核任务而非取消，威胁解除并撤离结束后恢复', async () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const pauses = [];
+  const resumes = [];
+  let now = 1000;
+  const kernel = {
+    pause(reason) { pauses.push(reason); return Promise.resolve({ paused: true, run_id: 'task-1', task: 'user.walk' }); },
+    resume(reason) { resumes.push(reason); return Promise.resolve({ resumed: true, run_id: 'task-1', task: 'user.walk' }); },
+    stopAll() { throw new Error('不应调用 stopAll'); },
+  };
+  const defense = createSelfDefense({
+    session, kernel,
+    options: { cooldownMs: 60000, resumeDelayMs: 2000, now: () => now },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  assert.equal(act.preempted, 1);
+  assert.deepEqual(act.paused, { run_id: 'task-1', task: 'user.walk' });
+  assert.deepEqual(pauses, ['self_defense']);
+  assert.equal(defense.status().paused.run_id, 'task-1');
+
+  // 威胁仍在：不恢复
+  session.motion = null;
+  now += 5000;
+  assert.equal(await defense.tick(), null);
+  assert.equal(resumes.length, 0);
+
+  // 威胁解除但撤离仍在途：不恢复
+  bot.entities = {};
+  session.motion = { requestId: 'self_defense' };
+  now += 3000;
+  assert.equal(await defense.tick(), null);
+  assert.equal(resumes.length, 0);
+
+  // 撤离结束 + 威胁解除满 resumeDelayMs：恢复
+  session.motion = null;
+  now += 2000;
+  assert.equal(await defense.tick(), null);
+  assert.deepEqual(resumes, ['self_defense']);
+  assert.equal(defense.status().paused, null);
+  assert.deepEqual(defense.status().last_resume, { at: now, run_id: 'task-1', task: 'user.walk' });
+});
+
+test('常驻自保：威胁反复出现会重置解除计时，不提前恢复', async () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const resumes = [];
+  let now = 1000;
+  const kernel = {
+    pause() { return Promise.resolve({ paused: true, run_id: 'task-1', task: 'user.walk' }); },
+    resume(reason) { resumes.push(reason); return Promise.resolve({ resumed: true, run_id: 'task-1', task: 'user.walk' }); },
+  };
+  const defense = createSelfDefense({
+    session, kernel,
+    options: { cooldownMs: 60000, resumeDelayMs: 2000, now: () => now },
+  });
+  await defense.tick();
+  session.motion = null;
+  bot.entities = {};
+  now = 2000;
+  assert.equal(await defense.tick(), null); // clearSince=2000
+  bot.entities = hostile('z', 'zombie', 3, 64, 0);
+  now = 3000;
+  assert.equal(await defense.tick(), null); // 冷却内不重复动作，但重置解除计时
+  bot.entities = {};
+  now = 4000;
+  assert.equal(await defense.tick(), null); // clearSince=4000
+  now = 5500;
+  assert.equal(await defense.tick(), null);
+  assert.equal(resumes.length, 0);
+  now = 6000;
+  assert.equal(await defense.tick(), null);
+  assert.equal(resumes.length, 1);
+});
+
+test('常驻自保：内核不支持 pause 时回退 stopAll 取消', async () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const stops = [];
+  const kernel = { stopAll(reason) { stops.push(reason); return Promise.resolve({ stopped: ['r1'], count: 1 }); } };
+  const defense = createSelfDefense({ session, kernel, options: { cooldownMs: 60000 } });
+  const act = await defense.tick();
+  assert.deepEqual(stops, ['self_defense']);
+  assert.equal(act.preempted, 1);
+  assert.equal(act.paused, undefined);
+  assert.equal(defense.status().paused, null);
 });

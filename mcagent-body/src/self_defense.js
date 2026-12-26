@@ -11,6 +11,7 @@ const { HAZARD_BLOCKS, LIQUID_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_bl
 
 const DEFAULT_CHECK_MS = 200;
 const DEFAULT_COOLDOWN_MS = 4000;
+const DEFAULT_RESUME_DELAY_MS = 2000; // 威胁解除后观察窗口：连续无威胁这么久才归还原任务
 const DEFAULT_HOSTILE_RADIUS = 8;
 const DEFAULT_ESCAPE_DISTANCE = 8;
 const DEFAULT_LOW_HEALTH = 12;
@@ -231,6 +232,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
   const cfg = {
     checkMs: options.checkMs ?? DEFAULT_CHECK_MS,
     cooldownMs: options.cooldownMs ?? DEFAULT_COOLDOWN_MS,
+    resumeDelayMs: options.resumeDelayMs ?? DEFAULT_RESUME_DELAY_MS,
     hostileRadius: options.hostileRadius ?? DEFAULT_HOSTILE_RADIUS,
     escapeDistance: options.escapeDistance ?? DEFAULT_ESCAPE_DISTANCE,
     lowHealth: options.lowHealth ?? DEFAULT_LOW_HEALTH,
@@ -242,11 +244,15 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
   let timer = null;
   let last = null;
   let submergedSince = null;
+  let paused = null; // 被自保暂停的内核任务 { run_id, task, since }
+  let clearSince = null; // 威胁首次解除的时间，用于 resumeDelayMs 观察窗口
+  let lastResume = null;
 
   async function tick() {
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) {
       submergedSince = null;
+      clearSince = null;
       return null;
     }
     let oxygenOverride;
@@ -260,17 +266,47 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
       }
     }
     const threat = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride });
-    if (!threat) return null;
+    const nowMs = cfg.now();
+    if (!threat) {
+      // 威胁解除：连续无威胁满 resumeDelayMs 且自保撤离已收口后，归还原任务（内核重新观察后继续）。
+      if (clearSince === null) clearSince = nowMs;
+      if (paused) {
+        const motionBusy = Boolean(session.motion && session.motion.requestId === 'self_defense');
+        if (!motionBusy && nowMs - clearSince >= cfg.resumeDelayMs) {
+          const activeKernel = typeof getKernel === 'function' ? getKernel() : kernel;
+          if (activeKernel && typeof activeKernel.resume === 'function') {
+            const res = await activeKernel.resume('self_defense');
+            if (res && res.resumed) {
+              lastResume = { at: nowMs, run_id: res.run_id || null, task: res.task || null };
+              cfg.log(`self-defense resume ${res.task || ''} (${res.run_id || ''})`.trim());
+            }
+          }
+          paused = null;
+        }
+      }
+      return null;
+    }
+    clearSince = null;
     // 冷却：同/低优先级不重复；更高优先级（如 safety 打断 defense）可立即抢占。
     const escalation = Boolean(last && threat.priority > last.priority);
-    if (last && cfg.now() - last.at < cfg.cooldownMs && threat.priority <= last.priority) return null;
+    if (last && nowMs - last.at < cfg.cooldownMs && threat.priority <= last.priority) return null;
     // 正在执行自保撤离时不重复发起移动；但威胁升级时可打断并重选撤离方向。
     if (session.motion && session.motion.requestId === 'self_defense' && !escalation) return null;
 
-    // 抢占身体：先停内核任务（使其 ctx.act 收到取消信号、不再发起写动作），再停在途移动。
+    // 抢占身体（TASK-FRAMEWORK §7）：优先暂停内核任务（不取消，威胁解除后恢复并重新观察），
+    // 内核不支持 pause 时回退旧的 stopAll 取消语义。
     let preempted = 0;
+    let pausedInfo = null;
     const activeKernel = typeof getKernel === 'function' ? getKernel() : kernel;
-    if (activeKernel && typeof activeKernel.stopAll === 'function') {
+    if (activeKernel && typeof activeKernel.pause === 'function') {
+      const res = await activeKernel.pause('self_defense');
+      if (res && res.paused) {
+        preempted = 1;
+        pausedInfo = { run_id: res.run_id || null, task: res.task || null };
+        paused = { ...pausedInfo, since: nowMs };
+        clearSince = null;
+      }
+    } else if (activeKernel && typeof activeKernel.stopAll === 'function') {
       const res = await activeKernel.stopAll('self_defense');
       preempted = res && typeof res.count === 'number' ? res.count : 0;
     }
@@ -283,13 +319,14 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
       session.move(target).catch((err) => cfg.log(`self-defense move failed: ${err && err.message}`));
     }
     last = {
-      at: cfg.now(),
+      at: nowMs,
       level: threat.level,
       priority: threat.priority,
       reason: threat.reason,
       nearest: threat.nearest ? { name: threat.nearest.name, distance: threat.nearest.distance } : null,
       target,
       preempted,
+      ...(pausedInfo ? { paused: pausedInfo } : {}),
     };
     cfg.log(`self-defense ${threat.level}/${threat.reason}: ${target.via} -> ${target.x},${target.y},${target.z}`);
     return last;
@@ -309,7 +346,12 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
   }
 
   function status() {
-    return { enabled: true, last };
+    return {
+      enabled: true,
+      last,
+      paused: paused ? { run_id: paused.run_id, task: paused.task, since: paused.since } : null,
+      last_resume: lastResume,
+    };
   }
 
   return { start, stop, tick, status };
@@ -321,4 +363,5 @@ module.exports = {
   createSelfDefense,
   DEFAULT_CHECK_MS,
   DEFAULT_COOLDOWN_MS,
+  DEFAULT_RESUME_DELAY_MS,
 };

@@ -1029,3 +1029,189 @@ test('catalog 按已启用能力过滤，任务失败/阻塞以结构化结果�
   assert.equal(failed.reason, 'blocked_path');
   assert.equal(kernel.status().lease, null);
 });
+
+test('pause 挂起活动任务不取消，暂停期间拒绝新提交，resume 重新观察后恢复', async () => {
+  const timeline = [];
+  const started = deferred();
+  let observeCount = 0;
+  let actCalls = 0;
+  const abortable = (signal) => new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new Error('aborted')); return; }
+    started.resolve();
+    signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  });
+  const observe = async (meta) => {
+    observeCount += 1;
+    timeline.push(`observe:${meta.task}#${observeCount}`);
+    return { pos: { x: observeCount, y: 64, z: 0 } };
+  };
+  const act = async (name, params, meta) => {
+    actCalls += 1;
+    timeline.push(`act:${meta.task}#${actCalls}`);
+    if (actCalls === 1) await abortable(meta.signal);
+    return { moved: true };
+  };
+  const tasks = [
+    makeDef({
+      name: 'user.walk',
+      params: { region: 'region_id' },
+      preempt: 'restart-step',
+      requires: ['move'],
+      async run(ctx, params) {
+        return ctx.loop({ maxIterations: 10, noProgressLimit: 5 }, async () => {
+          const obs = await ctx.observe();
+          await ctx.act('move', { region: params.region });
+          ctx.checkpoint(`x:${obs.pos.x}`);
+          return { status: 'succeeded', data: { x: obs.pos.x } };
+        });
+      },
+    }),
+  ];
+  const { kernel, events } = createHarness({ tasks, capabilities: ['move'], act, observe });
+  const runPromise = kernel.submit({ run_id: 'root-1', task: 'user.walk', params: { region: 'yard' } });
+  await started.promise;
+
+  const paused = await kernel.pause('self_defense');
+  assert.deepEqual(paused, { paused: true, run_id: 'root-1', task: 'user.walk' });
+  assert.equal(kernel.status().lease, null);
+  assert.deepEqual(kernel.status().suspended.map((e) => [e.run_id, e.state]), [['root-1', 'suspended']]);
+
+  await assert.rejects(
+    () => kernel.submit({ run_id: 'x-1', task: 'user.walk', params: { region: 'yard' } }),
+    (err) => err instanceof TaskError && err.code === 'busy' && err.detail.reason === 'self_defense_paused',
+  );
+
+  const resumed = await kernel.resume('self_defense');
+  assert.deepEqual(resumed, { resumed: true, run_id: 'root-1', task: 'user.walk' });
+  const res = await runPromise;
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.attempts, 2);
+  assert.equal(res.preempted, 1);
+  assert.deepEqual(res.data, { x: 2 }, '恢复后必须重新观察，使用新的世界状态');
+  assert.equal(observeCount, 2);
+  assert.equal(actCalls, 2);
+  assert.equal(kernel.status().suspended.length, 0);
+
+  assert.deepEqual(coreEvents(events), [
+    'task_started:user.walk:',
+    'task_preempted:user.walk:',
+    'task_resumed:user.walk:',
+    'task_done:user.walk:succeeded',
+  ]);
+  const preemptedEvent = events.find((ev) => ev.type === 'task_preempted');
+  assert.equal(preemptedEvent.by, 'self_defense');
+  assert.equal(preemptedEvent.by_run_id, null);
+  const resumedEvent = events.find((ev) => ev.type === 'task_resumed');
+  assert.equal(resumedEvent.attempt, 2);
+  for (let i = 1; i < events.length; i += 1) assert.equal(events[i].seq, events[i - 1].seq + 1);
+});
+
+test('pause/resume 空内核幂等：无活动任务 paused:false，无可恢复任务 resumed:false', async () => {
+  const { kernel } = createHarness({ tasks: [makeDef()] });
+  assert.deepEqual(await kernel.pause('self_defense'), { paused: false, run_id: null });
+  assert.deepEqual(await kernel.resume('self_defense'), { resumed: false, run_id: null });
+});
+
+test('暂停中的任务可被 cancel 或 stopAll 取消，取消后 resume 不再恢复', async () => {
+  const tasks = [
+    makeDef({
+      name: 'user.walk',
+      params: { region: 'region_id' },
+      requires: ['move'],
+      async run(ctx, params) {
+        await ctx.act('move', { region: params.region });
+        return { status: 'succeeded' };
+      },
+    }),
+  ];
+  const makeBlockingAct = () => {
+    const started = deferred();
+    const act = async (name, params, meta) => {
+      started.resolve();
+      await new Promise((resolve, reject) => {
+        if (meta.signal.aborted) { reject(new Error('aborted')); return; }
+        meta.signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+      });
+      return { moved: true };
+    };
+    return { started, act };
+  };
+
+  const h1 = makeBlockingAct();
+  const k1 = createHarness({ tasks, capabilities: ['move'], act: h1.act }).kernel;
+  const p1 = k1.submit({ run_id: 'c-1', task: 'user.walk', params: { region: 'yard' } });
+  await h1.started.promise;
+  await k1.pause('self_defense');
+  const cancelled = await k1.cancel('c-1', 'user_stop');
+  assert.equal(cancelled.cancelled, true);
+  assert.equal((await p1).status, 'cancelled');
+  assert.equal(k1.status().suspended.length, 0);
+  assert.deepEqual(await k1.resume('self_defense'), { resumed: false, run_id: null });
+
+  const h2 = makeBlockingAct();
+  const k2 = createHarness({ tasks, capabilities: ['move'], act: h2.act }).kernel;
+  const p2 = k2.submit({ run_id: 's-1', task: 'user.walk', params: { region: 'yard' } });
+  await h2.started.promise;
+  await k2.pause('self_defense');
+  const stopped = await k2.stopAll('server_quit');
+  assert.deepEqual(stopped, { stopped: ['s-1'], count: 1 });
+  assert.equal((await p2).status, 'cancelled');
+  assert.equal(k2.status().suspended.length, 0);
+  assert.deepEqual(await k2.resume('self_defense'), { resumed: false, run_id: null });
+});
+
+test('resume 在已有活动任务时不抢占恢复，返回 resumed:false', async () => {
+  const rootStarted = deferred();
+  const defenseStarted = deferred();
+  const defenseGate = deferred();
+  const tasks = [
+    makeDef({
+      name: 'user.walk',
+      params: { region: 'region_id' },
+      requires: ['move'],
+      async run(ctx, params) {
+        await ctx.act('move', { region: params.region });
+        return { status: 'succeeded' };
+      },
+    }),
+    makeDef({
+      name: 'defend.fight',
+      priority: PRIORITY_BANDS.defense,
+      params: {},
+      requires: ['fight'],
+      async run(ctx) {
+        await ctx.act('fight', {});
+        return { status: 'succeeded' };
+      },
+    }),
+  ];
+  const abortable = (signal) => new Promise((resolve, reject) => {
+    if (signal.aborted) { reject(new Error('aborted')); return; }
+    signal.addEventListener('abort', () => reject(new Error('aborted')), { once: true });
+  });
+  let rootCalls = 0;
+  const act = async (name, params, meta) => {
+    if (meta.task === 'user.walk') {
+      rootCalls += 1;
+      if (rootCalls === 1) {
+        rootStarted.resolve();
+        await abortable(meta.signal);
+      }
+      return { moved: true };
+    }
+    defenseStarted.resolve();
+    await defenseGate.promise;
+    return { fought: true };
+  };
+  const { kernel } = createHarness({ tasks, capabilities: ['move', 'fight'], act });
+  const rootPromise = kernel.submit({ run_id: 'root-1', task: 'user.walk', params: { region: 'yard' } });
+  await rootStarted.promise;
+  const defensePromise = kernel.submit({ run_id: 'def-1', task: 'defend.fight', params: {} });
+  await defenseStarted.promise;
+  assert.deepEqual(await kernel.resume('self_defense'), { resumed: false, run_id: null });
+  assert.equal(kernel.status().lease.run_id, 'def-1');
+  defenseGate.resolve();
+  const [rootRes, defRes] = await Promise.all([rootPromise, defensePromise]);
+  assert.equal(defRes.status, 'succeeded');
+  assert.equal(rootRes.status, 'succeeded');
+});

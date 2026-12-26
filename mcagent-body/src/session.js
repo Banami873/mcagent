@@ -135,6 +135,7 @@ class Session {
           lowHealth: options.selfDefenseLowHealth,
           criticalHealth: options.selfDefenseCriticalHealth,
           lowOxygen: options.selfDefenseLowOxygen,
+          resumeDelayMs: options.selfDefenseResumeDelayMs,
           now: options.selfDefenseNow,
           log: this.log,
         },
@@ -462,6 +463,8 @@ class Session {
       last_guard: this.lastGuard,
       last_follow: this.lastFollow,
       last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
+      self_defense_paused: this.selfDefense ? this.selfDefense.status().paused : null,
+      last_self_defense_resume: this.selfDefense ? this.selfDefense.status().last_resume : null,
     };
   }
 
