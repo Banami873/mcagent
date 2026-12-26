@@ -1358,3 +1358,11 @@
 - **验证**：纯文档，无代码改动，未跑测试。
 - **未验证 / 阻塞**：模组清理与写入口准入可立即并行；其余工作包等待 pvp 改动处理及前序包合并。
 - **回退**：`git revert` 对应提交（仅文档）。
+
+### 插件配置提示清理（2026-12-26）
+
+- **背景**：模组假人残留清理里属于插件仓库的一小块（子代理只负责 fabric-mod 仓库）。`fallback_to_mc` 开关在插件里只被解析、从未被读取，而 MC 内审批通道（`approval.prompt` / `approval.reply`）已经实现并随 QQ 私聊通道一起投递，旧提示「P0 未实现；开启也不会生效」已过时；「角色控制（L1，MCC 桥接）」与「默认后端只调用 health/status/chat/move/stop」两处描述也落后于现在的 mcagent-body 执行后端。
+- **改动路径**：`astrbot-plugin/_conf_schema.json` 删除 `fallback_to_mc` 配置项，改写 embodiment 描述与 hint、player_client 的 hint；`astrbot-plugin/mcagent/config.py` 删除 `ApprovalConfig.fallback_to_mc` 字段及其解析；`astrbot-plugin/mcagent/channels.py` 更新模块说明（QQ 私聊与 MC 内私聊两个通道一起投递）。
+- **验证**：`E:/miniforge3/python.exe -m pytest -p no:cacheprovider tests/test_config.py tests/test_player_client.py tests/test_approval_flow.py` → 36 passed。插件仓提交 `88099ef`，post-commit 已同步 3 个文件到本机 AstrBot 插件目录（未重载）。
+- **未验证 / 阻塞**：未实机；插件仓库的 `protocol/PROTOCOL.md` 与 `fabric-mod/protocol/PROTOCOL.md` 当前内容一致，待模组清理分支合并后把同一份改动复制过去，保持两端一致。
+- **回退**：`git revert 88099ef`（插件仓）。
