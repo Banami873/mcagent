@@ -90,6 +90,13 @@ function makeHarness() {
         if (Math.abs(d.position.x - opts.x) < 1 && Math.abs(d.position.z - opts.z) < 1) {
           bot.entity.position = { x: opts.x, y: opts.y, z: opts.z };
           delete bot.entities[d.id];
+          const info = typeof d.getDroppedItem === 'function' ? d.getDroppedItem() : (d.item || d.droppedItem);
+          if (info && info.name) {
+            const count = Number(info.count) || 1;
+            const stack = items.find((it) => it.name === info.name);
+            if (stack) stack.count += count;
+            else items.push({ name: info.name, count });
+          }
         }
       }
       return { result: 'arrived', request_id: opts.request_id || null };
@@ -236,17 +243,65 @@ test('attack 只打防御半径内敌对生物，击杀后核对；拒绝玩家�
   assert.ok(atAbort - before >= 1);
 });
 
-test('collect 走近掉落物并核对实体消失', async () => {
+test('collect 走近掉落物后等背包数量确认；实体消失但数量未涨只标未确认', async () => {
   const { exec, bot, session } = makeHarness();
   bot.entities = {
-    20: { id: 20, name: 'item', position: { x: 1, y: 64, z: 0 } },
-    21: { id: 21, name: 'item', position: { x: 2, y: 64, z: 0 } },
+    20: { id: 20, name: 'item', position: { x: 1, y: 64, z: 0 }, getDroppedItem: () => ({ name: 'dirt', count: 1 }) },
+    21: { id: 21, name: 'item', position: { x: 2, y: 64, z: 0 }, getDroppedItem: () => ({ name: 'stone', count: 2 }) },
   };
   const res = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 2 }, meta());
   assert.deepEqual(res.collected, [20, 21]);
-  assert.equal(res.verified, true);
+  assert.equal(res.via, 'move');
+  assert.equal(res.confirmed, true);
+  assert.equal('verified' in res, false);
+  const counts = Object.fromEntries(res.inventory_after.items.map((it) => [it.name, it.count]));
+  assert.equal(counts.dirt, 6);
+  assert.equal(counts.stone, 5);
   const moves = session.calls.filter((c) => c[0] === 'move');
   assert.equal(moves.length, 2);
+});
+
+test('collect 背包数量晚到能等到证据；一直不到与无掉落物都不抛错', async () => {
+  const { exec, bot, session } = makeHarness();
+  bot.entities = {
+    30: { id: 30, name: 'item', position: { x: 1, y: 64, z: 0 }, getDroppedItem: () => ({ name: 'dirt', count: 1 }) },
+  };
+  session.move = async (opts) => {
+    session.calls.push(['move', opts]);
+    delete bot.entities[30];
+    setTimeout(() => {
+      const stack = bot.inventory.items().find((it) => it.name === 'dirt');
+      stack.count += 1;
+    }, 120);
+    return { result: 'arrived' };
+  };
+  const late = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
+  assert.deepEqual(late.collected, [30]);
+  assert.equal(late.confirmed, true);
+  assert.equal(late.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
+
+  // 实体消失但背包始终不涨（自然消失或被抢）：不抛错，只标未确认
+  bot.entities = {
+    31: { id: 31, name: 'item', position: { x: 1, y: 64, z: 0 }, getDroppedItem: () => ({ name: 'dirt', count: 1 }) },
+  };
+  session.move = async (opts) => {
+    session.calls.push(['move', opts]);
+    delete bot.entities[31];
+    return { result: 'arrived' };
+  };
+  const miss = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
+  assert.deepEqual(miss.collected, [31]);
+  assert.equal(miss.confirmed, false);
+  assert.equal(miss.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
+
+  // 没有掉落物：collected 为空、不抛错，无期望增量视为已确认
+  bot.entities = {};
+  const empty = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
+  assert.deepEqual(empty.collected, []);
+  assert.equal(empty.confirmed, true);
+
+  await assert.rejects(() => exec.act('collect', { x: 9, y: 64, z: 0 }, meta()), (e) => e.code === 'out_of_scope');
+  await assert.rejects(() => exec.act('collect', { x: 0, y: 64, z: 0, radius: 0 }, meta()), (e) => e.code === 'invalid_params');
 });
 
 test('toss 未授权不得丢弃，授权后核对数量；move 取消会停止会话', async () => {
@@ -336,13 +391,240 @@ test('scan 只在授权区域内按方块名/正则扫描，拒绝无区域、�
   );
 });
 
-test('interact 校验区域与触及范围；observer 汇总状态与背包', async () => {
-  const { exec, set } = makeHarness();
-  set(0, 65, 0, 'lever');
+test('interact 交互后等方块属性变化确认；拉杆/门翻转、按钮瞬态、未变化只标未确认', async () => {
+  const { exec, session, blocks, key } = makeHarness();
+  const lever = {
+    name: 'lever',
+    position: { x: 0, y: 65, z: 0 },
+    powered: false,
+    getProperties() { return { powered: this.powered, face: 'floor' }; },
+  };
+  blocks.set(key(0, 65, 0), lever);
+  session.interact = async (x, y, z) => {
+    session.calls.push(['interact', x, y, z]);
+    setTimeout(() => { lever.powered = true; }, 120);
+    return { interacted: { x, y, z } };
+  };
   const res = await exec.act('interact', { x: 0, y: 65, z: 0 }, meta());
-  assert.equal(res.verified, true);
-  await assert.rejects(() => exec.act('interact', { x: 9, y: 65, z: 0 }, meta()), (e) => e.code === 'out_of_scope');
+  assert.equal(res.ok, true);
+  assert.equal(res.changed, true);
+  assert.equal(res.confirmed, true);
+  assert.equal(res.state_before.powered, false);
+  assert.equal(res.state_after.powered, true);
+  assert.deepEqual(res.interacted, { x: 0, y: 65, z: 0 });
+  assert.equal('verified' in res, false);
 
+  // 按钮瞬态：窗口内短暂 powered=true 后回弹，捕获到即可确认
+  const button = {
+    name: 'stone_button',
+    position: { x: 1, y: 65, z: 0 },
+    powered: false,
+    getProperties() { return { powered: this.powered }; },
+  };
+  blocks.set(key(1, 65, 0), button);
+  session.interact = async (x, y, z) => {
+    session.calls.push(['interact', x, y, z]);
+    setTimeout(() => { button.powered = true; }, 60);
+    setTimeout(() => { button.powered = false; }, 140);
+    return { interacted: { x, y, z } };
+  };
+  const buttonRes = await exec.act('interact', { x: 1, y: 65, z: 0 }, meta());
+  assert.equal(buttonRes.confirmed, true);
+  assert.equal(buttonRes.changed, true);
+  assert.equal(buttonRes.state_after.powered, true);
+
+  // 门本来就开着，交互后关上也算翻转
+  const door = {
+    name: 'oak_door',
+    position: { x: 2, y: 65, z: 0 },
+    open: true,
+    getProperties() { return { open: this.open }; },
+  };
+  blocks.set(key(2, 65, 0), door);
+  session.interact = async (x, y, z) => {
+    session.calls.push(['interact', x, y, z]);
+    setTimeout(() => { door.open = false; }, 80);
+    return { interacted: { x, y, z } };
+  };
+  const doorRes = await exec.act('interact', { x: 2, y: 65, z: 0 }, meta());
+  assert.equal(doorRes.confirmed, true);
+  assert.equal(doorRes.state_before.open, true);
+  assert.equal(doorRes.state_after.open, false);
+
+  // 一直没变化：不抛错，confirmed:false
+  const stillLever = {
+    name: 'lever',
+    position: { x: 3, y: 65, z: 0 },
+    powered: false,
+    getProperties() { return { powered: this.powered }; },
+  };
+  blocks.set(key(3, 65, 0), stillLever);
+  session.interact = async (x, y, z) => {
+    session.calls.push(['interact', x, y, z]);
+    return { interacted: { x, y, z } };
+  };
+  const unchanged = await exec.act('interact', { x: 3, y: 65, z: 0 }, meta());
+  assert.equal(unchanged.changed, false);
+  assert.equal(unchanged.confirmed, false);
+  assert.deepEqual(unchanged.state_after, unchanged.state_before);
+});
+
+test('interact 无属性时退回 stateId 比对；原有区域/范围/方块存在检查仍抛错', async () => {
+  const { exec, session, blocks, key } = makeHarness();
+  const trapdoor = { name: 'oak_trapdoor', position: { x: 0, y: 65, z: 0 }, stateId: 10 };
+  blocks.set(key(0, 65, 0), trapdoor);
+  session.interact = async (x, y, z) => {
+    session.calls.push(['interact', x, y, z]);
+    setTimeout(() => { trapdoor.stateId = 11; }, 100);
+    return { interacted: { x, y, z } };
+  };
+  const res = await exec.act('interact', { x: 0, y: 65, z: 0 }, meta());
+  assert.equal(res.confirmed, true);
+  assert.equal(res.state_before.stateId, 10);
+  assert.equal(res.state_after.stateId, 11);
+
+  await assert.rejects(() => exec.act('interact', { x: 9, y: 65, z: 0 }, meta()), (e) => e.code === 'out_of_scope');
+  await assert.rejects(() => exec.act('interact', { x: 0, y: 66, z: 0 }, meta()), (e) => e.code === 'block_missing');
+  blocks.set(key(4, 69, 4), { name: 'lever', position: { x: 4, y: 69, z: 4 }, getProperties() { return { powered: false }; } });
+  await assert.rejects(() => exec.act('interact', { x: 4, y: 69, z: 4 }, meta()), (e) => e.code === 'out_of_range');
+});
+
+test('follow 发起后在短窗口内确认靠近或到位；未靠近只标未确认且继续跟随', async () => {
+  const { exec, bot, session } = makeHarness();
+  bot.entity.position = { x: 0, y: 64, z: 0 };
+  bot.players = { Alex: { entity: { position: { x: 10, y: 64, z: 0 } } } };
+  let followOpts = null;
+  session.follow = async (name, opts) => {
+    followOpts = opts;
+    session.calls.push(['follow', name]);
+    return { following: true, player: name };
+  };
+
+  setTimeout(() => { bot.players.Alex.entity.position = { x: 8.5, y: 64, z: 0 }; }, 120);
+  const closer = await exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 5000 }, meta());
+  assert.equal(closer.ok, true);
+  assert.equal(closer.following, true);
+  assert.equal(closer.player, 'Alex');
+  assert.equal(closer.range, 2);
+  assert.equal(closer.distance_before, 10);
+  assert.equal(closer.distance_after, 8.5);
+  assert.equal(closer.arrived, false);
+  assert.equal(closer.confirmed, true);
+  assert.equal(followOpts.timeout_ms, 5000);
+  assert.equal(session.calls.some((c) => c[0] === 'stop'), false, '确认窗口结束不应停止后台跟随');
+
+  // 到位：distance_after <= range
+  bot.players.Alex.entity.position = { x: 4, y: 64, z: 0 };
+  setTimeout(() => { bot.players.Alex.entity.position = { x: 1.5, y: 64, z: 0 }; }, 100);
+  const arrived = await exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 5000 }, meta());
+  assert.equal(arrived.arrived, true);
+  assert.equal(arrived.confirmed, true);
+  assert.ok(arrived.distance_after <= 2);
+
+  // 一直没靠近：窗口结束标未确认，不抛错；默认窗口明显短于 follow 的 60s 超时
+  bot.players.Alex.entity.position = { x: 30, y: 64, z: 0 };
+  const started = Date.now();
+  const stuck = await exec.act('follow', { player: 'Alex', range: 2 }, meta());
+  const elapsed = Date.now() - started;
+  assert.equal(stuck.following, true);
+  assert.equal(stuck.confirmed, false);
+  assert.equal(stuck.arrived, false);
+  assert.equal(followOpts.timeout_ms, 60000);
+  assert.ok(elapsed >= 1300 && elapsed < 3000, `确认窗口应约 1.5s，实际 ${elapsed}ms`);
+  assert.equal(session.calls.some((c) => c[0] === 'stop'), false);
+
+  // timeout_ms 小于确认窗口时窗口不超过 timeout_ms
+  const shortStart = Date.now();
+  const short = await exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 200 }, meta());
+  assert.equal(short.confirmed, false);
+  assert.ok(Date.now() - shortStart < 1200);
+
+  await assert.rejects(() => exec.act('follow', {}, meta()), (e) => e.code === 'invalid_params');
+  await assert.rejects(() => exec.act('follow', { player: 'Alex', range: 0 }, meta()), (e) => e.code === 'invalid_params');
+});
+
+test('follow 确认窗口内被取消会停止跟随，且不误停其他 motion', async () => {
+  const { exec, bot, session } = makeHarness();
+  bot.players = { Alex: { entity: { position: { x: 20, y: 64, z: 0 } } } };
+  session.follow = async (name) => {
+    session.calls.push(['follow', name]);
+    return { following: true, player: name };
+  };
+  session.motion = { type: 'follow' };
+  const ac = new AbortController();
+  const pending = exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 60000 }, meta(ac.signal));
+  setTimeout(() => ac.abort('cancelled'), 80);
+  await assert.rejects(() => pending, (e) => e.code === 'cancelled');
+  assert.ok(session.calls.some((c) => c[0] === 'stop'), '取消后应停止跟随');
+
+  // 若当前 motion 已不是 follow（跟随已结束、别的动作在跑），取消不应误停
+  session.calls.length = 0;
+  session.motion = { type: 'move' };
+  const ac2 = new AbortController();
+  const pending2 = exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 60000 }, meta(ac2.signal));
+  setTimeout(() => ac2.abort('preempted'), 80);
+  await assert.rejects(() => pending2, (e) => e.code === 'preempted');
+  assert.equal(session.calls.some((c) => c[0] === 'stop'), false);
+});
+
+test('eat 核对食物消耗：晚到的数量减少/饱食度上升可确认，无变化只标未确认', async () => {
+  const { exec, bot, session } = makeHarness();
+  bot.food = 18;
+  const bread = { name: 'bread', count: 2 };
+  bot.inventory.items().push(bread);
+  session.eat = async (item) => {
+    session.calls.push(['eat', item]);
+    setTimeout(() => { bread.count -= 1; bot.food += 4; }, 120);
+    return { ate: { name: item || 'bread', count: 1 }, food_before: 18, food_after: 18 };
+  };
+  const res = await exec.act('eat', {}, meta());
+  assert.equal(res.confirmed, true);
+  assert.equal(res.food_after, 22);
+  assert.equal(res.ate.name, 'bread');
+  assert.deepEqual(session.calls.find((c) => c[0] === 'eat'), ['eat', null]);
+
+  // 服务端一直没扣食物也没涨饱食度：不抛错，confirmed:false
+  bot.food = 18;
+  const apple = { name: 'apple', count: 1 };
+  bot.inventory.items().push(apple);
+  session.eat = async (item) => {
+    session.calls.push(['eat', item]);
+    return { ate: { name: item || 'apple', count: 1 }, food_before: 18, food_after: 18 };
+  };
+  const miss = await exec.act('eat', { item: 'apple' }, meta());
+  assert.equal(miss.confirmed, false);
+  assert.equal(miss.food_after, 18);
+});
+
+test('sort 回读背包与预期对照给 confirmed，保持 merges/clicks 字段', async () => {
+  const { exec, session } = makeHarness();
+  const beforeInv = { items: [{ slot: 9, name: 'dirt', count: 5, metadata: null }, { slot: 10, name: 'dirt', count: 3, metadata: null }, { slot: 11, name: 'stone', count: 3, metadata: null }] };
+  const afterInv = { items: [{ slot: 9, name: 'dirt', count: 8, metadata: null }, { slot: 10, name: 'stone', count: 3, metadata: null }] };
+  let readback = afterInv;
+  let reads = 0;
+  session.inventory = () => {
+    reads += 1;
+    const source = reads === 1 ? beforeInv : readback;
+    return { items: source.items.map((it) => ({ ...it })), food: 18 };
+  };
+  session.sortInventory = async () => {
+    session.calls.push(['sort']);
+    return { sorted: { merges: 2, clicks: 5 }, inventory: afterInv };
+  };
+  const ok = await exec.act('sort', {}, meta());
+  assert.equal(ok.confirmed, true);
+  assert.deepEqual(ok.sorted, { merges: 2, clicks: 5 });
+  assert.deepEqual(ok.inventory, afterInv);
+
+  // 回读仍是整理前状态（服务端未同步/点击落空）：confirmed:false，不抛错
+  reads = 0;
+  readback = beforeInv;
+  const stale = await exec.act('sort', {}, meta());
+  assert.equal(stale.confirmed, false);
+  assert.deepEqual(stale.sorted, { merges: 2, clicks: 5 });
+});
+
+test('observer 汇总状态与背包', async () => {
   const obs = createObserver({ session: { status: () => ({ state: 'connected' }), inventory: () => ({ items: [], food: 20 }) } });
   const seen = await obs({});
   assert.equal(seen.status.state, 'connected');

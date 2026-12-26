@@ -45,6 +45,12 @@ const HOSTILE_MOBS = new Set([
 
 const MAX_INSPECT_CELLS = 65536;
 
+// 动作返回后等待物理结果的短窗口：足够覆盖服务端晚一两个 tick 的同步包，又不会拖住调用方。
+const COLLECT_VERIFY_MS = 500;
+const INTERACT_VERIFY_MS = 500;
+const FOLLOW_VERIFY_MS = 1500;
+const VERIFY_POLL_MS = 50;
+
 // 受重力影响、放入水中会下沉的方块（放置后目标格可能被水回填，需要向下核对落点）。
 const GRAVITY_BLOCKS = new Set(['gravel', 'sand', 'red_sand', 'anvil', 'chipped_anvil', 'damaged_anvil']);
 
@@ -130,13 +136,20 @@ function safeStop(session) {
   }
 }
 
-async function abortable(meta, run, { stopOnAbort = false } = {}) {
+async function abortable(meta, run, { stopOnAbort = false, onAbort = null } = {}) {
   const signal = meta && meta.signal;
   throwIfAborted(signal);
-  const onAbort = () => {
+  const handleAbort = () => {
+    if (onAbort) {
+      try {
+        onAbort();
+      } catch (_) {
+        // 取消回调失败不应掩盖取消结果
+      }
+    }
     if (stopOnAbort) safeStop(meta.session);
   };
-  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+  if (signal) signal.addEventListener('abort', handleAbort, { once: true });
   try {
     const result = await run();
     if (signal && signal.aborted) throw abortError(signal);
@@ -145,7 +158,27 @@ async function abortable(meta, run, { stopOnAbort = false } = {}) {
     if (signal && signal.aborted) throw abortError(signal);
     throw err;
   } finally {
-    if (signal) signal.removeEventListener('abort', onAbort);
+    if (signal) signal.removeEventListener('abort', handleAbort);
+  }
+}
+
+function safeStopFollow(session) {
+  try {
+    if (!session) return;
+    if (typeof session.stopFollow === 'function') {
+      session.stopFollow();
+      return;
+    }
+    // 真实会话的 motion 是单槽位；只在当前确实是跟随时才叫停，避免误伤其他动作。
+    if ('motion' in session) {
+      const motion = session.motion;
+      if (!motion || motion.type !== 'follow') return;
+      if (typeof session.stop === 'function') session.stop();
+      return;
+    }
+    if (typeof session.stop === 'function') session.stop();
+  } catch (_) {
+    // 停止失败不应掩盖取消结果
   }
 }
 
@@ -243,6 +276,142 @@ function itemView(it) {
   return it ? { name: String(it.name || ''), count: Number(it.count) || 0 } : null;
 }
 
+function normalizeItemName(name) {
+  return String(name || '').replace(/^minecraft:/, '');
+}
+
+function readInventorySafe(session) {
+  try {
+    return typeof session.inventory === 'function' ? session.inventory() : null;
+  } catch (_) {
+    return null;
+  }
+}
+
+function inventoryCounts(inv) {
+  const counts = new Map();
+  const items = inv && Array.isArray(inv.items) ? inv.items : [];
+  for (const it of items) {
+    if (!it || !it.name) continue;
+    const name = normalizeItemName(it.name);
+    counts.set(name, (counts.get(name) || 0) + (Number(it.count) || 0));
+  }
+  return counts;
+}
+
+function inventoryTotals(inv) {
+  const totals = new Map();
+  const items = inv && Array.isArray(inv.items) ? inv.items : [];
+  for (const it of items) {
+    if (!it || !it.name) continue;
+    const key = `${normalizeItemName(it.name)}#${it.metadata ?? ''}`;
+    totals.set(key, (totals.get(key) || 0) + (Number(it.count) || 0));
+  }
+  return totals;
+}
+
+function sameTotals(a, b) {
+  if (a.size !== b.size) return false;
+  for (const [key, value] of a) {
+    if (b.get(key) !== value) return false;
+  }
+  return true;
+}
+
+function inventorySignature(inv) {
+  const items = inv && Array.isArray(inv.items) ? inv.items : [];
+  return items
+    .map((it) => [
+      it && it.slot !== undefined && it.slot !== null ? it.slot : '',
+      normalizeItemName(it && it.name),
+      Number(it && it.count) || 0,
+      it && it.metadata !== undefined && it.metadata !== null ? it.metadata : '',
+    ])
+    .sort((a, b) => {
+      const ka = `${a[0]}|${a[1]}|${a[3]}`;
+      const kb = `${b[0]}|${b[1]}|${b[3]}`;
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return a[2] - b[2];
+    })
+    .map((a) => a.join(':'))
+    .join('|');
+}
+
+function droppedItemInfo(entity) {
+  if (!entity) return null;
+  try {
+    if (typeof entity.getDroppedItem === 'function') {
+      const it = entity.getDroppedItem();
+      if (it && it.name) {
+        return { name: normalizeItemName(it.name), count: Math.max(1, Number(it.count) || 1) };
+      }
+    }
+  } catch (_) {
+    // 取不到掉落物元数据时退到实体上的兜底字段
+  }
+  const raw = entity.droppedItem || entity.item;
+  if (raw && raw.name) {
+    return { name: normalizeItemName(raw.name), count: Math.max(1, Number(raw.count) || 1) };
+  }
+  if (entity.itemName) {
+    return { name: normalizeItemName(entity.itemName), count: Math.max(1, Number(entity.itemCount) || 1) };
+  }
+  return null;
+}
+
+function collectEvidenceMet(inv, beforeCounts, expected, unknownCount) {
+  if (expected.size === 0 && unknownCount === 0) return true;
+  if (!inv) return false;
+  const counts = inventoryCounts(inv);
+  for (const [name, increment] of expected) {
+    if ((counts.get(name) || 0) < (beforeCounts.get(name) || 0) + increment) return false;
+  }
+  if (unknownCount > 0) {
+    let beforeTotal = 0;
+    let afterTotal = 0;
+    for (const n of beforeCounts.values()) beforeTotal += n;
+    for (const n of counts.values()) afterTotal += n;
+    let knownIncrement = 0;
+    for (const n of expected.values()) knownIncrement += n;
+    if (afterTotal < beforeTotal + knownIncrement + unknownCount) return false;
+  }
+  return true;
+}
+
+function blockStateSnapshot(block) {
+  if (!block) return null;
+  if (typeof block.getProperties === 'function') {
+    try {
+      const props = block.getProperties();
+      if (props && typeof props === 'object') return { ...props };
+    } catch (_) {
+      // 取不到属性时退到 stateId/metadata
+    }
+  }
+  if (block.stateId !== undefined && block.stateId !== null) return { stateId: block.stateId };
+  if (block.metadata !== undefined && block.metadata !== null) return { metadata: block.metadata };
+  return {};
+}
+
+function stateDiffers(before, after) {
+  if (!before || !after) return false;
+  const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
+  for (const key of keys) {
+    if (String(before[key]) !== String(after[key])) return true;
+  }
+  return false;
+}
+
+function playerDistance(bot, player) {
+  const p = bot && bot.entity && bot.entity.position;
+  const target = bot && bot.players && bot.players[player];
+  const tp = target && target.entity && target.entity.position;
+  if (!p || !tp) return null;
+  if (!finite(p.x) || !finite(p.y) || !finite(p.z)
+    || !finite(tp.x) || !finite(tp.y) || !finite(tp.z)) return null;
+  return distanceBetween(p, tp);
+}
+
 function createCapabilityExecutor(options = {}) {
   const session = options.session;
   if (!session) throw new TaskError('invalid_kernel', 'createCapabilityExecutor 需要 session');
@@ -295,9 +464,47 @@ function createCapabilityExecutor(options = {}) {
       if (!Number.isInteger(range) || range < 1) throw invalid('range 必须为正整数');
       const timeoutMs = params.timeout_ms === undefined ? 60000 : readPositive(params, 'timeout_ms', 60000, 600000);
       return abortable(meta, async () => {
-        const res = await session.follow(player, { range, timeout_ms: timeoutMs });
-        return { ok: true, ...res };
-      });
+        await session.follow(player, { range, timeout_ms: timeoutMs });
+        throwIfAborted(meta.signal);
+        const bot = session.bot;
+        const before = playerDistance(bot, player);
+        let distanceBefore = before;
+        let distanceAfter = before;
+        let arrived = before !== null && before <= range;
+        let confirmed = arrived;
+        const windowMs = Math.min(FOLLOW_VERIFY_MS, timeoutMs);
+        const deadline = Date.now() + windowMs;
+        while (!confirmed && Date.now() < deadline) {
+          await sleepAbortable(Math.min(VERIFY_POLL_MS, Math.max(1, deadline - Date.now())), meta.signal);
+          const current = playerDistance(bot, player);
+          if (current === null) continue;
+          distanceAfter = current;
+          if (current <= range) {
+            arrived = true;
+            confirmed = true;
+            break;
+          }
+          if (distanceBefore !== null && distanceBefore - current >= 1) {
+            confirmed = true;
+            break;
+          }
+        }
+        if (distanceAfter === null) {
+          const current = playerDistance(bot, player);
+          if (current !== null) distanceAfter = current;
+        }
+        arrived = distanceAfter !== null && distanceAfter <= range;
+        return {
+          ok: true,
+          following: true,
+          player,
+          range,
+          distance_before: distanceBefore === null ? null : roundTo(distanceBefore),
+          distance_after: distanceAfter === null ? null : roundTo(distanceAfter),
+          arrived,
+          confirmed,
+        };
+      }, { onAbort: () => safeStopFollow(session) });
     },
 
     async flee(params, meta) {
@@ -368,11 +575,32 @@ function createCapabilityExecutor(options = {}) {
       if (distanceToBlock(bot, pos) > reach) {
         throw new TaskError('out_of_range', '交互目标超出触及范围', { target: pos });
       }
+      const stateBefore = blockStateSnapshot(block);
       return abortable(meta, async () => {
         const res = await session.interact(pos.x, pos.y, pos.z);
-        const after = blockAt(bot, pos);
-        if (!after) throw new TaskError('verification_failed', '交互后无法核对目标方块', { target: pos });
-        return { ok: true, ...res, verified: true };
+        throwIfAborted(meta.signal);
+        let stateAfter = null;
+        let changed = false;
+        let confirmed = false;
+        const deadline = Date.now() + INTERACT_VERIFY_MS;
+        const sample = () => {
+          const current = blockAt(bot, pos);
+          const snap = blockStateSnapshot(current);
+          if (snap && stateDiffers(stateBefore, snap)) {
+            stateAfter = snap;
+            changed = true;
+            confirmed = true;
+            return true;
+          }
+          if (snap) stateAfter = snap;
+          return false;
+        };
+        sample();
+        while (!confirmed && Date.now() < deadline) {
+          await sleepAbortable(Math.min(VERIFY_POLL_MS, Math.max(1, deadline - Date.now())), meta.signal);
+          sample();
+        }
+        return { ok: true, ...res, state_before: stateBefore, state_after: stateAfter, changed, confirmed };
       });
     },
 
@@ -384,8 +612,15 @@ function createCapabilityExecutor(options = {}) {
 
     async sort(_params, meta) {
       return abortable(meta, async () => {
+        const before = readInventorySafe(session);
         const res = await session.sortInventory();
-        return { ok: true, ...res };
+        throwIfAborted(meta.signal);
+        const after = readInventorySafe(session);
+        const expected = res && res.inventory ? res.inventory : before;
+        const confirmed = Boolean(before && after)
+          && inventorySignature(after) === inventorySignature(expected)
+          && sameTotals(inventoryTotals(before), inventoryTotals(after));
+        return { ok: true, ...res, confirmed };
       });
     },
 
@@ -429,7 +664,7 @@ function createCapabilityExecutor(options = {}) {
       const item = typeof params.item === 'string' && params.item.trim() ? params.item.trim() : null;
       return abortable(meta, async () => {
         const res = await eatPrimitive(session.bot, session, item, { signal: meta.signal });
-        return { ok: true, ...res };
+        return { ok: true, ...res, confirmed: Boolean(res && res.confirmed === true) };
       });
     },
 
@@ -949,6 +1184,13 @@ function createCapabilityExecutor(options = {}) {
           && distanceBetween(e.position, center) <= radius);
       };
       return abortable(meta, async () => {
+        const beforeInv = readInventorySafe(session);
+        const beforeCounts = inventoryCounts(beforeInv);
+        const dropInfo = new Map();
+        for (const entity of listDrops()) {
+          const info = droppedItemInfo(entity);
+          if (info) dropInfo.set(String(entity.id), info);
+        }
         const local = new AbortController();
         const onAbort = () => local.abort(meta.signal && meta.signal.aborted ? meta.signal.reason : 'cancelled');
         if (meta.signal) {
@@ -960,7 +1202,32 @@ function createCapabilityExecutor(options = {}) {
           const res = await collectDrops(bot, session, {
             center, radius, count, timeoutMs, signal: local.signal, listDrops,
           });
-          return { ok: true, collected: res.collected, via: res.via, verified: true };
+          const collectedIds = Array.isArray(res.collected) ? res.collected : [];
+          const expected = new Map();
+          let unknownCount = 0;
+          for (const id of collectedIds) {
+            const info = dropInfo.get(String(id));
+            if (!info) {
+              unknownCount += 1;
+              continue;
+            }
+            expected.set(info.name, (expected.get(info.name) || 0) + info.count);
+          }
+          let inventoryAfter = readInventorySafe(session);
+          let confirmed = collectEvidenceMet(inventoryAfter, beforeCounts, expected, unknownCount);
+          const deadline = Date.now() + COLLECT_VERIFY_MS;
+          while (!confirmed && Date.now() < deadline) {
+            await sleepAbortable(Math.min(VERIFY_POLL_MS, Math.max(1, deadline - Date.now())), meta.signal);
+            inventoryAfter = readInventorySafe(session);
+            confirmed = collectEvidenceMet(inventoryAfter, beforeCounts, expected, unknownCount);
+          }
+          return {
+            ok: true,
+            collected: res.collected,
+            via: res.via,
+            inventory_after: inventoryAfter,
+            confirmed,
+          };
         } catch (err) {
           if (local.signal.aborted && local.signal.reason === 'timeout') {
             throw new TaskError('timeout', '拾取超时');
