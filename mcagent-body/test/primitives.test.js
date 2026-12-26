@@ -117,6 +117,7 @@ test('eat 优先走 auto-eat（先校验食物/饱食度），取消时 cancelEa
   assert.equal(res.via, 'auto-eat');
   assert.equal(res.food_before, 12);
   assert.equal(res.food_after, 17);
+  assert.equal(res.confirmed, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].food.name, 'bread'); // 显式传物品对象，避免插件改吃别的食物
 
@@ -133,13 +134,14 @@ test('eat 优先走 auto-eat（先校验食物/饱食度），取消时 cancelEa
   // 始终可消耗品（药水/牛奶/金苹果）不受 foodsByName 与满饱食限制
   const potionCalls = calls.length;
   const potionInv = [{ name: 'potion', type: 12, count: 1 }];
-  await eat({
+  const potionRes = await eat({
     food: 20,
     game: { gameMode: 'survival' },
     registry: { foodsByName: {} },
     inventory: { items: () => potionInv.map((it) => ({ ...it })) },
     autoEat: { async eat(opts) { calls.push(opts); potionInv[0].count -= 1; }, cancelEat() {} },
   }, null, 'potion');
+  assert.equal(potionRes.confirmed, true);
   assert.equal(calls.length, potionCalls + 1);
 
   // 饱食度已满 → food_full（不再等插件 3 秒超时）
@@ -149,18 +151,61 @@ test('eat 优先走 auto-eat（先校验食物/饱食度），取消时 cancelEa
   const noFood = { ...fullBot, food: 10, inventory: { items: () => [] } };
   await assert.rejects(() => eat(noFood, null, null), (e) => e.code === 'no_food');
 
-  // 插件吃了一口但数量没减少（服务端没真正消耗）→ verification_failed
+  // 插件吃了一口但数量没减少、饱食度也没涨（服务端没真正消耗）→ 只标未确认，不抛错
   const stuck = {
     ...bot,
     inventory: { items: () => [{ name: 'bread', type: 10, count: 3 }] },
     autoEat: { async eat() {}, cancelEat() {} },
   };
-  await assert.rejects(() => eat(stuck, null, 'bread'), (e) => e.code === 'verification_failed');
+  const stuckRes = await eat(stuck, null, 'bread');
+  assert.equal(stuckRes.ate.name, 'bread');
+  assert.equal(stuckRes.confirmed, false);
 
+  // 数量没变但饱食度上升（如服务端先同步 food 再重画背包槽）也算确认
+  const foodOnlyBot = {
+    food: 10,
+    game: { gameMode: 'survival' },
+    registry: { foodsByName: { bread: {} } },
+    inventory: { items: () => [{ name: 'bread', type: 10, count: 3 }] },
+    autoEat: { async eat() { foodOnlyBot.food = 15; }, cancelEat() {} },
+  };
+  const foodOnly = await eat(foodOnlyBot, null, 'bread');
+  assert.equal(foodOnly.confirmed, true);
+  assert.equal(foodOnly.food_after, 15);
+
+  // 无插件回退 session.eat：同样核对消耗证据（状态晚到也等得到）
   const sessionCalls = [];
   const session = { async eat(i) { sessionCalls.push(i); return { ate: { name: i || 'bread' } }; } };
-  await eat({}, session, null);
+  const fallback = await eat({}, session, null);
+  assert.equal(fallback.confirmed, false);
   assert.deepEqual(sessionCalls, [null]);
+
+  const lateInv = [{ name: 'bread', type: 10, count: 2 }];
+  const lateBot = {
+    food: 10,
+    game: { gameMode: 'survival' },
+    inventory: { items: () => lateInv.map((it) => ({ ...it })) },
+  };
+  const lateRes = await eat(lateBot, {
+    async eat() {
+      setTimeout(() => { lateInv[0].count -= 1; lateBot.food += 5; }, 100);
+      return { ate: { name: 'bread', count: 1 }, food_before: 10, food_after: 10 };
+    },
+  }, null);
+  assert.equal(lateRes.confirmed, true);
+  assert.equal(lateRes.food_after, 15);
+
+  const missingInv = [{ name: 'bread', type: 10, count: 2 }];
+  const missingBot = {
+    food: 10,
+    game: { gameMode: 'survival' },
+    inventory: { items: () => missingInv.map((it) => ({ ...it })) },
+  };
+  const missingRes = await eat(missingBot, {
+    async eat() { return { ate: { name: 'bread', count: 1 }, food_before: 10, food_after: 10 }; },
+  }, null);
+  assert.equal(missingRes.confirmed, false);
+  assert.equal(missingRes.food_after, 10);
 
   const failing = {
     food: 12,

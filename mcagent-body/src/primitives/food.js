@@ -15,14 +15,64 @@ const ALWAYS_CONSUMABLES = new Set(['potion', 'milk_bucket', 'enchanted_golden_a
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const EAT_VERIFY_MS = 600;
+
 function countOf(bot, name) {
-  const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+  const items = bot && bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
   return items.filter((it) => it && it.name === name).reduce((sum, it) => sum + (Number(it.count) || 0), 0);
+}
+
+function inventoryCountsMap(bot) {
+  const items = bot && bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+  const counts = new Map();
+  for (const it of items || []) {
+    if (!it || !it.name) continue;
+    counts.set(it.name, (counts.get(it.name) || 0) + (Number(it.count) || 0));
+  }
+  return counts;
+}
+
+async function eatViaSession(bot, session, item) {
+  const beforeCounts = inventoryCountsMap(bot);
+  const foodBefore = bot && typeof bot.food === 'number' ? bot.food : null;
+  const res = await session.eat(item);
+  const chosenName = res && res.ate && res.ate.name
+    ? String(res.ate.name)
+    : (typeof item === 'string' && item.trim() ? item.trim() : null);
+  const gameMode = bot && bot.game && bot.game.gameMode;
+  const foodStart = foodBefore !== null ? foodBefore : (res && typeof res.food_before === 'number' ? res.food_before : null);
+  const countBefore = chosenName ? (beforeCounts.get(chosenName) || 0) : 0;
+  const consumed = () => {
+    if (!chosenName) return false;
+    if (countOf(bot, chosenName) < countBefore) return true;
+    if (foodStart !== null && typeof bot.food === 'number' && bot.food > foodStart) return true;
+    if (res && typeof res.food_before === 'number' && typeof res.food_after === 'number'
+      && res.food_after > res.food_before) return true;
+    return false;
+  };
+  let confirmed;
+  if (gameMode === 'creative') {
+    confirmed = true;
+  } else {
+    confirmed = consumed();
+    const canObserve = Boolean(bot && ((bot.inventory && typeof bot.inventory.items === 'function')
+      || typeof bot.food === 'number'))
+      || Boolean(res && (typeof res.food_before === 'number' || typeof res.food_after === 'number'));
+    const deadline = Date.now() + EAT_VERIFY_MS;
+    while (!confirmed && canObserve && Date.now() < deadline) {
+      await sleep(50);
+      confirmed = consumed();
+    }
+  }
+  const foodAfter = bot && typeof bot.food === 'number'
+    ? bot.food
+    : (res && res.food_after !== undefined ? res.food_after : null);
+  return { ...res, food_after: foodAfter, confirmed };
 }
 
 async function eat(bot, session, item, opts = {}) {
   if (!bot || !bot.autoEat || typeof bot.autoEat.eat !== 'function') {
-    return session.eat(item);
+    return eatViaSession(bot, session, item);
   }
   const name = typeof item === 'string' && item.trim() ? item.trim() : null;
   const inv = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
@@ -74,18 +124,22 @@ async function eat(bot, session, item, opts = {}) {
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
   }
-  // 写后核对：吃一口后该食物数量应减少 1（创造模式不掉消耗，跳过）。
-  let countAfter = countOf(bot, chosen.name);
-  if (gameMode !== 'creative') {
-    const deadline = Date.now() + 600;
-    while (countAfter >= countBefore && Date.now() < deadline) {
+  // 写后核对：吃一口后该食物数量应减少或饱食度上升（创造模式不掉消耗，跳过）。
+  // 服务端重画背包槽会晚一两个 tick，给一个短窗口轮询；等不到只标未确认，不当作失败。
+  let confirmed;
+  if (gameMode === 'creative') {
+    confirmed = true;
+  } else {
+    const consumed = () => {
+      if (countOf(bot, chosen.name) < countBefore) return true;
+      if (foodBefore !== null && typeof bot.food === 'number' && bot.food > foodBefore) return true;
+      return false;
+    };
+    confirmed = consumed();
+    const deadline = Date.now() + EAT_VERIFY_MS;
+    while (!confirmed && Date.now() < deadline) {
       await sleep(50);
-      countAfter = countOf(bot, chosen.name);
-    }
-    if (countAfter >= countBefore) {
-      throw new TaskError('verification_failed', '进食后食物数量未减少', {
-        item: chosen.name, before: countBefore, after: countAfter,
-      });
+      confirmed = consumed();
     }
   }
   return {
@@ -93,6 +147,7 @@ async function eat(bot, session, item, opts = {}) {
     via: 'auto-eat',
     food_before: foodBefore,
     food_after: typeof bot.food === 'number' ? bot.food : null,
+    confirmed,
   };
 }
 
