@@ -22,6 +22,15 @@ const {
   plantCrop,
   normalizeName: normalizeCropName,
 } = require('../primitives/farm');
+const {
+  BREEDABLE_ANIMALS,
+  defaultFoodFor,
+  findEntityById,
+  readEntityState,
+  listEntities,
+  feedAnimal,
+  shearSheep,
+} = require('../primitives/livestock');
 
 let Vec3 = null;
 try {
@@ -41,10 +50,12 @@ const BASE_CAPABILITIES = Object.freeze([
 // 新原语默认关闭（fail-closed），需在隔离服逐项冒烟后通过 MCAGENT_CAPABILITIES 显式启用。
 // inspect 是只读方块表读取（限授权区域内、有格数上限）；craft 复用 primitives/craft 的窗口点击合成；
 // smelt 用熔炉烧炼（湿海绵→海绵等），复用 mineflayer 的熔炉窗口。
+// entities/feed_animal/shear 为畜牧薄能力：只读授权区域实体、按 entity_id 投喂繁殖、给羊剪毛并回读状态。
 const NEW_CAPABILITIES = Object.freeze([
   'scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt',
   'container_open', 'container_take', 'container_put', 'container_close',
   'crop_state', 'till', 'plant',
+  'entities', 'feed_animal', 'shear',
 ]);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
@@ -1101,6 +1112,150 @@ function createCapabilityExecutor(options = {}) {
         });
         return { ok: true, ...res };
       }, { stopOnAbort: true });
+    },
+
+    async entities(params, meta) {
+      const region = params.region === undefined
+        ? null
+        : (typeof params.region === 'string' ? params.region.trim() : '');
+      if (params.region !== undefined && !region) throw invalid('region 必须为非空字符串');
+      let radius = null;
+      if (params.radius !== undefined) {
+        if (!finite(params.radius) || params.radius < 0 || params.radius > 64) {
+          throw invalid('radius 必须为 0–64 的数字');
+        }
+        radius = params.radius;
+      }
+      let species = null;
+      if (params.species !== undefined) {
+        const raw = Array.isArray(params.species) ? params.species : [params.species];
+        if (raw.length === 0 || raw.some((s) => typeof s !== 'string' || !s.trim())) {
+          throw invalid('species 必须为非空字符串或非空字符串数组');
+        }
+        species = raw.map((s) => normalizeItemName(s.trim().toLowerCase()));
+      }
+      if (params.baby !== undefined && typeof params.baby !== 'boolean') throw invalid('baby 必须为布尔值');
+      const limit = params.limit === undefined ? 64 : readCount(params, 'limit', 64, 128);
+      const bot = requireBot(session);
+      const scope = meta.scope || normalizeScope(null);
+      return abortable(meta, async () => {
+        const res = listEntities(bot, {
+          regions: scope.regions,
+          region,
+          radius,
+          species,
+          baby: params.baby,
+          limit,
+        });
+        return { ok: true, ...res };
+      });
+    },
+
+    async feed_animal(params, meta) {
+      const rawId = params.entity_id;
+      const validId = (typeof rawId === 'number' && Number.isFinite(rawId))
+        || (typeof rawId === 'string' && rawId.trim() !== '');
+      if (!validId) throw invalid('feed_animal 需要 entity_id');
+      let item = null;
+      if (params.item !== undefined && params.item !== null) {
+        const normalized = typeof params.item === 'string' ? normalizeItemName(params.item.trim()) : '';
+        if (!/^[a-z0-9_]+$/.test(normalized)) throw invalid('item 必须为物品 ID');
+        item = normalized;
+      }
+      const timeoutMs = params.timeout_ms === undefined
+        ? undefined
+        : readPositive(params, 'timeout_ms', 5000, 60000);
+      const bot = requireBot(session);
+      const scope = meta.scope || normalizeScope(null);
+      const entity = findEntityById(bot, rawId);
+      if (!entity) throw new TaskError('target_not_found', '目标实体不存在', { entity_id: rawId });
+      const pos = entity.position;
+      if (!pos || !finite(pos.x) || !finite(pos.y) || !finite(pos.z)) {
+        throw new TaskError('target_not_found', '目标实体位置无效', { entity_id: rawId });
+      }
+      assertWritable(scope, {
+        x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z),
+      }, '投喂');
+      const distance = distanceBetween(selfPosition(bot), pos);
+      if (distance > reach) {
+        throw new TaskError('out_of_range', '投喂目标超出触及范围', {
+          entity_id: rawId, distance: roundTo(distance), reach,
+        });
+      }
+      const info = readEntityState(entity, bot);
+      if (!BREEDABLE_ANIMALS.has(info.species)) {
+        throw new TaskError('unsupported_target', `目标不是可繁殖动物: ${info.species || '未知'}`, {
+          entity_id: rawId, species: info.species,
+        });
+      }
+      if (info.baby) {
+        throw new TaskError('unsupported_target', '幼崽不能投喂繁殖', {
+          entity_id: rawId, species: info.species,
+        });
+      }
+      const food = item || defaultFoodFor(info.species);
+      if (!food) {
+        throw new TaskError('unsupported_target', `该动物没有默认繁殖食物: ${info.species}`, {
+          entity_id: rawId, species: info.species,
+        });
+      }
+      return abortable(meta, async () => {
+        const res = await feedAnimal(bot, session, {
+          entity, rawId, food, signal: meta.signal, timeoutMs,
+          verifyMs: timeoutMs === undefined ? undefined : Math.min(timeoutMs, 60000),
+        });
+        return { ok: true, ...res };
+      });
+    },
+
+    async shear(params, meta) {
+      const rawId = params.entity_id;
+      const validId = (typeof rawId === 'number' && Number.isFinite(rawId))
+        || (typeof rawId === 'string' && rawId.trim() !== '');
+      if (!validId) throw invalid('shear 需要 entity_id');
+      const timeoutMs = params.timeout_ms === undefined
+        ? undefined
+        : readPositive(params, 'timeout_ms', 5000, 60000);
+      const bot = requireBot(session);
+      const scope = meta.scope || normalizeScope(null);
+      const entity = findEntityById(bot, rawId);
+      if (!entity) throw new TaskError('target_not_found', '目标实体不存在', { entity_id: rawId });
+      const pos = entity.position;
+      if (!pos || !finite(pos.x) || !finite(pos.y) || !finite(pos.z)) {
+        throw new TaskError('target_not_found', '目标实体位置无效', { entity_id: rawId });
+      }
+      assertWritable(scope, {
+        x: Math.floor(pos.x), y: Math.floor(pos.y), z: Math.floor(pos.z),
+      }, '剪毛');
+      const distance = distanceBetween(selfPosition(bot), pos);
+      if (distance > reach) {
+        throw new TaskError('out_of_range', '剪毛目标超出触及范围', {
+          entity_id: rawId, distance: roundTo(distance), reach,
+        });
+      }
+      const info = readEntityState(entity, bot);
+      if (info.species !== 'sheep') {
+        throw new TaskError('unsupported_target', `目标不是羊: ${info.species || '未知'}`, {
+          entity_id: rawId, species: info.species,
+        });
+      }
+      if (info.baby) {
+        throw new TaskError('unsupported_target', '幼崽不能剪毛', {
+          entity_id: rawId, species: info.species,
+        });
+      }
+      if (info.sheared) {
+        throw new TaskError('unsupported_target', '羊已经被剪过毛', {
+          entity_id: rawId, already_sheared: true,
+        });
+      }
+      return abortable(meta, async () => {
+        const res = await shearSheep(bot, session, {
+          entity, rawId, signal: meta.signal, timeoutMs,
+          verifyMs: timeoutMs === undefined ? undefined : Math.min(timeoutMs, 60000),
+        });
+        return { ok: true, ...res };
+      });
     },
 
     async select_tool(params, meta) {
