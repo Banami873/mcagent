@@ -87,10 +87,10 @@ test('smelt 用熔炉把湿海绵烧成海绵，按产出核对并关窗', async
   ]);
   const res = await exec.act('smelt', { x: 0, y: 64, z: 1, item: 'wet_sponge', count: 2 }, meta());
   assert.equal(res.ok, true);
-  assert.equal(res.smelted, 2);
-  assert.equal(res.output, 'sponge');
-  assert.equal(res.fuel, 'coal');
-  assert.equal(res.fuel_used, 1);
+  assert.equal(res.state.smelted, 2);
+  assert.equal(res.state.output, 'sponge');
+  assert.equal(res.state.fuel, 'coal');
+  assert.equal(res.state.fuel_used, 1);
   assert.equal(count('sponge'), 2);
   assert.equal(count('wet_sponge'), 1);
   assert.equal(count('coal'), 0);

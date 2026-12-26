@@ -162,6 +162,7 @@ registry.define({
 统一要求：
 
 - 原语必须支持取消信号、执行前条件检查、结果核对和超时；写操作结果未知时返回未知而不是重复执行。
+- 原子能力的回执统一为 `{ ok, reason, state }`：动作证据（如挖了什么方块、交互前后属性、`confirmed` 是否确认）都放在 `state` 里，不再平铺在顶层，也不再带 `verified` 字段；`ok` 为 `true` 时 `reason` 为 `null`。前置条件不满足（如越界、缺料、超范围）直接报错；「执行了但结果未达成」返回 `ok: false` 与非空 `reason`（目前只有 `select_tool` 在 `require_harvest=true` 仍无合适工具时返回 `no_tool`），内核收到 `ok: false` 会把任务判为失败并带上该 `reason`。`state.confirmed: false` 只表示短窗口内没等到服务端的预期变化，不算失败。L2 基本动作里对应的 `verified` 字段也已去掉。
 - 授权范围由 Python 校验并下发给运行；sidecar 原语对写动作再做范围检查（区域边界、允许方块/物品、保护清单），越界一律拒绝。
 - 矿物/方块扫描只限授权区域内已加载、可见或任务明确允许的暴露面，禁止用未加载区块数据做透视；新能力默认关闭、fail-closed。
 - sidecar 仍只监听 `127.0.0.1`，新增任务路由必须是白名单 HTTP 路由；不开放 `/command`、`/host`、任意路径或任意脚本。

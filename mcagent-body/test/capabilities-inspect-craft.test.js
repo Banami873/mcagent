@@ -101,19 +101,20 @@ test('inspect 返回授权区域方块表：空气跳过、未加载格单列、
   const res = await exec.act('inspect', box, meta());
 
   assert.equal(res.ok, true);
-  assert.deepEqual(res.bounds, box);
+  assert.equal(res.reason, null);
+  assert.deepEqual(res.state.bounds, box);
   assert.deepEqual(
-    res.cells.map((c) => `${c.x},${c.y},${c.z}:${c.name}`).sort(),
+    res.state.cells.map((c) => `${c.x},${c.y},${c.z}:${c.name}`).sort(),
     ['0,63,0:stone', '1,64,0:oak_log', '2,64,0:dirt', '3,64,0:bedrock'],
   );
-  assert.equal(res.cells.find((c) => c.name === 'bedrock').diggable, false);
-  assert.equal(res.cells.find((c) => c.name === 'stone').diggable, undefined);
-  assert.equal(res.cells.some((c) => c.name === 'air'), false, '空气不进入 cells');
-  assert.equal(res.count, 4);
-  assert.equal(res.total, 8);
-  assert.equal(res.complete, false);
+  assert.equal(res.state.cells.find((c) => c.name === 'bedrock').diggable, false);
+  assert.equal(res.state.cells.find((c) => c.name === 'stone').diggable, undefined);
+  assert.equal(res.state.cells.some((c) => c.name === 'air'), false, '空气不进入 cells');
+  assert.equal(res.state.count, 4);
+  assert.equal(res.state.total, 8);
+  assert.equal(res.state.complete, false);
   assert.deepEqual(
-    res.unobserved.map((c) => `${c.x},${c.y},${c.z}`).sort(),
+    res.state.unobserved.map((c) => `${c.x},${c.y},${c.z}`).sort(),
     ['1,63,0', '2,63,0', '3,63,0'],
   );
 
@@ -122,9 +123,9 @@ test('inspect 返回授权区域方块表：空气跳过、未加载格单列、
   set(2, 63, 0, 'air');
   set(3, 63, 0, 'air');
   const done = await exec.act('inspect', box, meta());
-  assert.deepEqual(done.unobserved, []);
-  assert.equal(done.complete, true);
-  assert.equal(done.count, 4);
+  assert.deepEqual(done.state.unobserved, []);
+  assert.equal(done.state.complete, true);
+  assert.equal(done.state.count, 4);
 });
 
 test('inspect 拒绝越界、无授权区域、过大盒子与非法参数', async () => {

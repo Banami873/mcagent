@@ -38,8 +38,8 @@ function usedInventorySlots(inv) {
 }
 
 function readMoveOutcome(actResult) {
-  if (!actResult || typeof actResult !== 'object') return '';
-  const inner = actResult.result;
+  if (!actResult || typeof actResult !== 'object' || !actResult.state) return '';
+  const inner = actResult.state.result;
   const outcome = inner && typeof inner === 'object' ? inner.result : inner;
   return typeof outcome === 'string' ? outcome : '';
 }
@@ -186,7 +186,8 @@ async function inspectBox(ctx, box, options = {}) {
   for (let i = 0; i < attempts; i += 1) {
     let inspected;
     try {
-      inspected = await ctx.act('inspect', box);
+      const res = await ctx.act('inspect', box);
+      inspected = (res && res.state) || {};
     } catch (err) {
       if (err && ['out_of_scope', 'region_too_large', 'capability_unavailable', 'invalid_params'].includes(err.code)) {
         return { ok: false, result: { status: 'blocked', reason: err.code, data: err.detail || {} } };

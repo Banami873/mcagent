@@ -97,7 +97,7 @@ async function trySupplement(ctx, missing, inv) {
       const crafts = Math.ceil(deficit / 4);
       if (crafts > source.count) return { ok: false, reason: 'not_enough_logs' };
       const res = await ctx.act('craft', { item: source.plank, count: crafts });
-      actions.push({ item: source.plank, count: crafts, crafted: res.crafted, produced: res.produced });
+      actions.push({ item: source.plank, count: crafts, crafted: res.state.crafted, produced: res.state.produced });
       currentInv = (await ctx.observe()).inventory;
       if (!preferredPlankName) preferredPlankName = source.plank;
     }
@@ -112,11 +112,11 @@ async function trySupplement(ctx, missing, inv) {
       const crafts = Math.ceil(deficit / 4);
       if (crafts > source.count) return { ok: false, reason: 'not_enough_logs' };
       const res = await ctx.act('craft', { item: source.plank, count: crafts });
-      actions.push({ item: source.plank, count: crafts, crafted: res.crafted, produced: res.produced });
+      actions.push({ item: source.plank, count: crafts, crafted: res.state.crafted, produced: res.state.produced });
       currentInv = (await ctx.observe()).inventory;
     }
     const res = await ctx.act('craft', { item: 'stick', count: stickCrafts });
-    actions.push({ item: 'stick', count: stickCrafts, crafted: res.crafted, produced: res.produced });
+    actions.push({ item: 'stick', count: stickCrafts, crafted: res.state.crafted, produced: res.state.produced });
   }
 
   if (actions.length === 0) return { ok: false, reason: 'no_supplement' };
@@ -181,7 +181,7 @@ function registerCraftItem(registry) {
             }
             throw err;
           }
-          const hits = scanned && Array.isArray(scanned.blocks) ? scanned.blocks : [];
+          const hits = scanned && scanned.state && Array.isArray(scanned.state.blocks) ? scanned.state.blocks : [];
           state.stationResolved = true;
           if (hits.length > 0) {
             const selfPos = observedPosition(obs);
@@ -295,7 +295,7 @@ function registerCraftItem(registry) {
 
         const afterObs = await ctx.observe();
         const afterCount = inventoryCount(afterObs.inventory, item);
-        const produced = Number(res && res.produced) || 0;
+        const produced = Number(res && res.state && res.state.produced) || 0;
         if (produced <= 0 || afterCount - beforeCount < produced) {
           return {
             status: 'blocked',

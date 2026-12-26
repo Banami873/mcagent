@@ -701,7 +701,7 @@ test('自动反击：默认关闭时即使能力可用也走原撤离', async ()
     session,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, killed: true }); },
+    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
     options: { cooldownMs: 60000 },
   });
   const act = await defense.tick();
@@ -722,7 +722,7 @@ test('自动反击：开启且 attack 能力可用时调用能力攻击并记录
     getCapabilities: () => new Set(['attack']),
     act: (name, params, meta) => {
       acts.push({ name, params, meta });
-      return Promise.resolve({ ok: true, killed: true, entity_id: 7, species: 'zombie', swings: 3, via: 'builtin', verified: true });
+      return Promise.resolve({ ok: true, reason: null, state: { killed: true, entity_id: 7, species: 'zombie', swings: 3, via: 'builtin', verified: true  } });
     },
     options: { counterAttack: true, cooldownMs: 60000, attackTimeoutMs: 2500, leashRadius: 4 },
   });
@@ -839,7 +839,7 @@ test('自动反击：目标超出牵引半径时不攻击直接撤离', async ()
     session,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
     options: { counterAttack: true, cooldownMs: 60000, leashRadius: 4 },
   });
   const act = await defense.tick();
@@ -857,7 +857,7 @@ test('自动反击：目标实体缺少 id 时回退撤离', async () => {
     session,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
     options: { counterAttack: true, cooldownMs: 60000 },
   });
   const act = await defense.tick();
@@ -875,7 +875,7 @@ test('自动反击：attack 能力未启用时回退撤离', async () => {
     session,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['move']),
-    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
     options: { counterAttack: true, cooldownMs: 60000 },
   });
   const act = await defense.tick();
@@ -895,7 +895,7 @@ test('自动反击：配置 weapon 时先装备再攻击，装备失败不阻塞
     session: session1,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params) => { acts1.push({ name, params }); return Promise.resolve({ ok: true, killed: true, swings: 1, via: 'builtin' }); },
+    act: (name, params) => { acts1.push({ name, params }); return Promise.resolve({ ok: true, reason: null, state: { killed: true, swings: 1, via: 'builtin'  } }); },
     options: { counterAttack: true, cooldownMs: 60000, weapon: 'iron_sword' },
   });
   await d1.tick();
@@ -912,7 +912,7 @@ test('自动反击：配置 weapon 时先装备再攻击，装备失败不阻塞
     session: session2,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params) => { acts2.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    act: (name, params) => { acts2.push({ name, params }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
     options: { counterAttack: true, cooldownMs: 60000, weapon: 'iron_sword' },
   });
   await d2.tick();
@@ -964,7 +964,7 @@ test('自动反击：击杀后威胁解除，观察窗满后恢复被暂停的�
     session,
     kernel,
     getCapabilities: () => new Set(['attack']),
-    act: () => Promise.resolve({ ok: true, killed: true, swings: 2, via: 'builtin' }),
+    act: () => Promise.resolve({ ok: true, reason: null, state: { killed: true, swings: 2, via: 'builtin'  } }),
     options: { counterAttack: true, cooldownMs: 60000, resumeDelayMs: 2000, now: () => now },
   });
   const act = await defense.tick();
@@ -1015,7 +1015,7 @@ test('Session 集成：开启自动反击时经 session 能力集/执行器调 a
   session.capabilities = new Set(['attack']);
   session.capabilityAct = (name, params, meta) => {
     acts.push({ name, params, meta });
-    return Promise.resolve({ ok: true, killed: true, swings: 2, via: 'builtin' });
+    return Promise.resolve({ ok: true, reason: null, state: { killed: true, swings: 2, via: 'builtin'  } });
   };
   session.start();
   bot.emit('spawn');

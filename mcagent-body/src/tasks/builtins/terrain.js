@@ -576,7 +576,7 @@ function registerTerrainFlatten(registry) {
       const equipItem = async (item) => {
         try {
           const eq = await ctx.act('equip', { item, destination: 'hand' });
-          const held = eq && eq.equipped && eq.equipped.name ? eq.equipped.name : item;
+          const held = eq && eq.state && eq.state.equipped && eq.state.equipped.name ? eq.state.equipped.name : item;
           state.held = bare(held);
           if (state.held !== bare(item)) {
             return withData({ status: 'blocked', reason: 'wrong_item', data: { item, held: state.held } });
@@ -969,8 +969,8 @@ function registerTerrainFlatten(registry) {
 
       // 海绵必须捡回：挖回后立刻拾取并核对背包数量，最多重试 3 次；仍没捡到就 blocked，绝不留在地上。
       const collectSponge = async (itemName, target) => {
-        const beforeInv = await ctx.act('inventory');
-        const beforeCount = inventoryCount(beforeInv, itemName);
+        const beforeRes = await ctx.act('inventory');
+        const beforeCount = inventoryCount(beforeRes && beforeRes.state, itemName);
         for (let attempt = 0; attempt < 3; attempt += 1) {
           try {
             await ctx.act('collect', { x: target.x, y: target.y, z: target.z, radius: 5, count: 8, timeout_ms: 8000 });
@@ -979,7 +979,8 @@ function registerTerrainFlatten(registry) {
             if (err && (err.code === 'cancelled' || err.code === 'preempted')) throw err;
             state.collect_errors = (state.collect_errors || 0) + 1;
           }
-          const afterInv = await ctx.act('inventory');
+          const afterRes = await ctx.act('inventory');
+          const afterInv = afterRes && afterRes.state;
           if (inventoryCount(afterInv, itemName) > beforeCount) {
             state.pendingDrops = state.pendingDrops.filter((d) => !(d.x === target.x && d.y === target.y && d.z === target.z));
             return null;

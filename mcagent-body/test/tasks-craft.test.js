@@ -175,12 +175,12 @@ function makeSupplementCtx(initialItems) {
       if (params.item === 'oak_planks') {
         spend('oak_log', params.count);
         gain('oak_planks', params.count * 4);
-        return { crafted: params.count, produced: params.count * 4 };
+        return { ok: true, reason: null, state: { crafted: params.count, produced: params.count * 4 } };
       }
       if (params.item === 'stick') {
         spend('oak_planks', params.count * 2);
         gain('stick', params.count * 4);
-        return { crafted: params.count, produced: params.count * 4 };
+        return { ok: true, reason: null, state: { crafted: params.count, produced: params.count * 4 } };
       }
       throw new Error(`unexpected craft ${params.item}`);
     },

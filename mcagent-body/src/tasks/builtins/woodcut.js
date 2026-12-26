@@ -142,7 +142,7 @@ function registerWoodcutGather(registry) {
           }
           throw err;
         }
-        const hits = scanned && Array.isArray(scanned.blocks) ? scanned.blocks.slice() : [];
+        const hits = scanned && scanned.state && Array.isArray(scanned.state.blocks) ? scanned.state.blocks.slice() : [];
         const hitByKey = new Map(hits.map((h) => [posKey(h), h]));
         if (Array.isArray(state.tree) && state.tree.length > 0) {
           state.tree = state.tree
@@ -199,8 +199,9 @@ function registerWoodcutGather(registry) {
           range: 2,
           timeout_ms: 20000,
         });
-        const moveOutcome = moved && moved.result && typeof moved.result === 'object'
-          ? moved.result.result
+        const moveRes = moved && moved.state ? moved.state.result : null;
+        const moveOutcome = moveRes && typeof moveRes === 'object'
+          ? moveRes.result
           : '';
         if (moveOutcome === 'timeout') {
           const afterTimeout = await ctx.observe();

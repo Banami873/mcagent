@@ -194,6 +194,10 @@ function createKernel(options = {}) {
                 return;
               }
             }
+            if (res && typeof res === 'object' && res.ok === false) {
+              reject(new TaskError(res.reason || 'act_failed', `动作未达成: ${name}`));
+              return;
+            }
             resolve(res);
           },
           (err) => {

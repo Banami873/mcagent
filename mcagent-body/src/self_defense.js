@@ -414,12 +414,13 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     Promise.resolve()
       .then(run)
       .then((res) => {
-        const killed = Boolean(res && res.killed === true);
+        const st = (res && res.state) || {};
+        const killed = Boolean(st.killed === true);
         finishCounterAttack(handle, {
           target: { id: target.id, name: target.name },
           killed,
-          swings: res && typeof res.swings === 'number' ? res.swings : 0,
-          via: res && res.via ? res.via : null,
+          swings: typeof st.swings === 'number' ? st.swings : 0,
+          via: st.via ? st.via : null,
           outcome: killed ? 'killed' : 'alive',
           at: cfg.now(),
         });

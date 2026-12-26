@@ -134,7 +134,8 @@ function createL2Actions(options = {}) {
       const range = params.range === undefined ? 1 : params.range;
       if (!Number.isInteger(range) || range < 0) throw new TaskError('invalid_params', 'range 必须为非负整数');
       const res = await act('move', { x: pos.x, y: pos.y, z: pos.z, range }, meta);
-      const detail = res && typeof res.result === 'object' && res.result !== null ? res.result : {};
+      const inner = res && res.state ? res.state.result : null;
+      const detail = inner && typeof inner === 'object' ? inner : {};
       const outcome = typeof detail.result === 'string' ? detail.result : '';
       // session.move 在未到达时也是 resolve（result=no_path/timeout/stopped/...），必须按真实结果判失败，不能一律报成功。
       if (outcome && outcome !== 'arrived') {
@@ -169,7 +170,7 @@ function createL2Actions(options = {}) {
     async dig_block(params, meta) {
       const pos = readBlockPos(params, '挖掘');
       const res = await act('dig', pos, meta);
-      return { block: res.dig || { ...pos }, verified: true };
+      return { block: (res.state && res.state.dig) || { ...pos } };
     },
 
     async place_block(params, meta) {
@@ -182,7 +183,7 @@ function createL2Actions(options = {}) {
       const out = { x: pos.x, y: pos.y, z: pos.z, ...(params.against ? { against: String(params.against) } : {}) };
       const res = await act('place', out, meta);
       void bot;
-      return { placed: res.placed || { ...pos, item }, verified: true };
+      return { placed: (res.state && res.state.placed) || { ...pos, item } };
     },
 
     async open(params, meta) {
@@ -259,15 +260,16 @@ function createL2Actions(options = {}) {
       }
       if (!item) throw new TaskError('invalid_params', 'equip 需要 item');
       const res = await act('equip', { item, destination }, meta);
-      return { equipped: res.equipped || { name: item, destination }, via: 'session' };
+      return { equipped: (res.state && res.state.equipped) || { name: item, destination }, via: 'session' };
     },
 
     async eat(params, meta) {
       const item = typeof params.item === 'string' && params.item.trim() ? params.item.trim() : null;
       const res = await act('eat', item ? { item } : {}, meta);
-      const out = { ate: res.ate || { name: item }, via: res.via || 'session' };
-      if (res.food_before !== undefined) out.food_before = res.food_before;
-      if (res.food_after !== undefined) out.food_after = res.food_after;
+      const st = (res && res.state) || {};
+      const out = { ate: st.ate || { name: item }, via: st.via || 'session' };
+      if (st.food_before !== undefined) out.food_before = st.food_before;
+      if (st.food_after !== undefined) out.food_after = st.food_after;
       return out;
     },
 

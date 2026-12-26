@@ -1395,3 +1395,14 @@
 - **验证**：合并后定向跑 `node --test test/capabilities.test.js test/primitives.test.js test/session.test.js test/l2-actions.test.js test/self-defense.test.js` → 119 pass / 0 fail；`node --test test/tasks-terrain.test.js` → 24 pass / 0 fail。grep 确认任务层没有读取 `collect` 的旧 `verified` 字段。已推送至 `d1a1d5a`，两个分支的 worktree 与本地分支已删除。
 - **未验证 / 阻塞**：未实机验证（确认窗口 500ms/1500ms 是否合适需隔离测试服实测）；L1 能力返回值形状仍未统一（`verified` 与 `confirmed` 并存，留给「能力返回形状统一」包处理）。
 - **回退**：`git revert -m 1 d1a1d5a` 以及 `git revert` 完成判定合并提交。
+
+### 能力返回形状统一（2026-12-26）
+
+- **目标**：23 个原子能力回执收敛为 `{ ok, reason, state }`，动作证据收进 `state`，去掉 `verified`；内核把 `ok: false` 判为动作失败。
+- **改动路径**：
+  - `capabilities/index.js`：`act` 出口统一包装 `{ ok, reason, state }`（`state` 为原证据字段去掉 `ok`/`reason`/`verified` 后的副本，`ok: true` 时 `reason` 为 `null`）；`toss`/`dig`/`place`/`attack` 源码去掉 `verified: true`；`select_tool` 在 `require_harvest=true` 且无合适工具时返回 `ok: false, reason: 'no_tool', state: { tool: null, changed: false, block }`（不传 `require_harvest` 时无工具仍 `ok: true`）。前置条件失败仍抛 `TaskError`，`confirmed: false` 仍为 `ok: true`。
+  - `tasks/kernel.js`：`executeAct` 在检查 `status` 后新增 `res.ok === false` 映射为 `TaskError(res.reason || 'act_failed', ...)`。
+  - 下游读取同步：`skills/l2/index.js`（`go_to`/`dig_block`/`place_block`/`equip`/`eat`，并去掉 L2 `dig_block`/`place_block` 的 `verified` 字段）、`tasks/builtins/`（`common.js` 的 `readMoveOutcome`/`inspectBox`、`build.js`、`craft.js`、`terrain.js`、`woodcut.js`）、`self_defense.js` 的反击结果读取改读 `state`。
+  - `docs/features/mono-gameplay/TASK-FRAMEWORK.md` §8 补回执约定说明；同步更新相关测试断言与 mock。
+- **验证**：`node --test` 跑 `capabilities`（含 inspect-craft）、`smelt-provision`、`l2-actions`、`self-defense`、`tasks-kernel`、`tasks-builtins`、`tasks-build`、`tasks-craft`、`tasks-terrain`、`server`、`tasks-routes` 共 12 个测试文件 → 185 pass / 0 fail（新增 2 项必要测试：`select_tool` 的 `require_harvest` 无工具回执、内核 `ok:false` 映射）。未跑全量测试，未实机。
+- **回退**：`git revert` 本次提交（与后续「隐式依赖显式化」有先后依赖，需一并回退）。

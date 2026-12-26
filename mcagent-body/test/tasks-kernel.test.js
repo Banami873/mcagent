@@ -1030,6 +1030,24 @@ test('catalog 按已启用能力过滤，任务失败/阻塞以结构化结果�
   assert.equal(kernel.status().lease, null);
 });
 
+test('能力返回 ok:false 时内核按失败收口并透传 reason', async () => {
+  const tasks = [
+    makeDef({
+      name: 'user.select_tool_check',
+      requires: ['select_tool'],
+      async run(ctx) {
+        await ctx.act('select_tool', { x: 1, y: 64, z: 0, require_harvest: true });
+        return { status: 'succeeded' };
+      },
+    }),
+  ];
+  const act = async () => ({ ok: false, reason: 'no_tool', state: { tool: null, changed: false, block: 'stone' } });
+  const { kernel } = createHarness({ tasks, capabilities: ['select_tool'], act });
+  const failed = await kernel.submit({ run_id: 'r-no-tool', task: 'user.select_tool_check', params: {} });
+  assert.equal(failed.status, 'failed');
+  assert.equal(failed.reason, 'no_tool');
+});
+
 test('pause 挂起活动任务不取消，暂停期间拒绝新提交，resume 重新观察后恢复', async () => {
   const timeline = [];
   const started = deferred();

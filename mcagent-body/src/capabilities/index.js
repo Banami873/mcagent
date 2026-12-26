@@ -656,7 +656,7 @@ function createCapabilityExecutor(options = {}) {
             item, expected, actual: countOf(after),
           });
         }
-        return { ok: true, ...res, verified: true };
+        return { ok: true, ...res };
       });
     },
 
@@ -807,7 +807,7 @@ function createCapabilityExecutor(options = {}) {
             target: pos, before: name, after: after ? after.name : null,
           });
         }
-        return { ok: true, dig: { x: pos.x, y: pos.y, z: pos.z, before: name, after: after.name }, verified: true };
+        return { ok: true, dig: { x: pos.x, y: pos.y, z: pos.z, before: name, after: after.name } };
       });
     },
 
@@ -933,7 +933,6 @@ function createCapabilityExecutor(options = {}) {
             distance: roundTo(chosen.dist),
             ...(landedAt ? { landed_at: landedAt } : {}),
           },
-          verified: true,
         };
       });
     },
@@ -1099,12 +1098,13 @@ function createCapabilityExecutor(options = {}) {
       const requireHarvest = params.require_harvest === true;
       return abortable(meta, async () => {
         const result = await selectTool(bot, session, block, { requireHarvest });
+        const failed = requireHarvest && !result.tool;
         return {
-          ok: true,
+          ok: !failed,
+          ...(failed ? { reason: 'no_tool' } : {}),
           tool: result.tool,
           changed: result.changed === true,
           block: block.name,
-          ...(result.reason ? { reason: result.reason } : {}),
           ...(result.inventory ? { inventory: result.inventory } : {}),
         };
       });
@@ -1161,7 +1161,6 @@ function createCapabilityExecutor(options = {}) {
           species,
           swings: res.swings || 0,
           via: res.via || 'builtin',
-          verified: true,
         };
       });
     },
@@ -1248,7 +1247,19 @@ function createCapabilityExecutor(options = {}) {
     }
     const scope = normalizeScope(meta.scope);
     const callMeta = { ...meta, scope, session };
-    return impl[name](params === undefined ? {} : params, callMeta);
+    return Promise.resolve(impl[name](params === undefined ? {} : params, callMeta)).then((res) => {
+      const src = res && typeof res === 'object' ? res : {};
+      const ok = src.ok !== false;
+      const state = { ...src };
+      delete state.ok;
+      delete state.reason;
+      delete state.verified;
+      return {
+        ok,
+        reason: ok ? null : (typeof src.reason === 'string' && src.reason ? src.reason : 'unknown_error'),
+        state,
+      };
+    });
   }
 
   return { act, names: Object.keys(impl), reach };

@@ -448,7 +448,7 @@ function registerBuildStructure(registry) {
             }
             throw err;
           }
-          state.held = eq && eq.equipped && eq.equipped.name ? eq.equipped.name : material;
+          state.held = eq && eq.state && eq.state.equipped && eq.state.equipped.name ? eq.state.equipped.name : material;
           if (bareName(state.held) !== material) {
             return { status: 'blocked', reason: 'wrong_item', data: { ...dataOf(), item: material, held: state.held } };
           }

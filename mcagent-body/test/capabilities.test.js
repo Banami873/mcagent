@@ -144,10 +144,12 @@ test('写方块需要授权区域且拒绝越界与受保护方块', async () =>
 test('dig 写后核对：方块变化才算成功；未变化报 verification_failed；取消不再继续', async () => {
   const { exec, set, bot } = makeHarness();
   const ok = await exec.act('dig', { x: 1, y: 64, z: 0 }, meta());
+  assert.deepEqual(Object.keys(ok).sort(), ['ok', 'reason', 'state']);
   assert.equal(ok.ok, true);
-  assert.equal(ok.verified, true);
-  assert.equal(ok.dig.before, 'oak_log');
-  assert.equal(ok.dig.after, 'air');
+  assert.equal(ok.reason, null);
+  assert.equal('verified' in ok.state, false);
+  assert.equal(ok.state.dig.before, 'oak_log');
+  assert.equal(ok.state.dig.after, 'air');
 
   bot.dig = async () => {};
   set(1, 64, 0, 'oak_log');
@@ -166,7 +168,7 @@ test('dig 超出触及范围被拒绝（脚底与眼睛都够不到），举眼�
   set(0, 69, 0, 'stone');
   const high = await exec.act('dig', { x: 0, y: 69, z: 0 }, meta());
   assert.equal(high.ok, true);
-  assert.equal(high.dig.after, 'air');
+  assert.equal(high.state.dig.after, 'air');
 });
 
 test('place 依赖支持方块、核对主手物品与写后结果', async () => {
@@ -175,8 +177,9 @@ test('place 依赖支持方块、核对主手物品与写后结果', async () =>
   bot.heldItem = { name: 'dirt', count: 5 };
   const res = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down' }, base);
   assert.equal(res.ok, true);
-  assert.equal(res.verified, true);
-  assert.equal(res.placed.item, 'dirt');
+  assert.equal(res.reason, null);
+  assert.equal('verified' in res.state, false);
+  assert.equal(res.state.placed.item, 'dirt');
 
   // 目标已被占用
   await assert.rejects(() => exec.act('place', { x: 0, y: 64, z: 0, against: 'down' }, base), (e) => e.code === 'target_occupied');
@@ -202,12 +205,18 @@ test('place 依赖支持方块、核对主手物品与写后结果', async () =>
 test('select_tool 走上游 bestHarvestTool 并核对主手', async () => {
   const { exec, bot, session } = makeHarness();
   const res = await exec.act('select_tool', { x: 1, y: 64, z: 0 }, meta());
-  assert.equal(res.tool, 'iron_axe');
-  assert.equal(res.changed, true);
+  assert.equal(res.state.tool, 'iron_axe');
+  assert.equal(res.state.changed, true);
+  assert.equal(res.reason, null);
   assert.equal(bot.heldItem.name, 'iron_axe');
   assert.deepEqual(session.calls.find((c) => c[0] === 'equip'), ['equip', 'iron_axe', 'hand']);
   const dirt = await exec.act('select_tool', { x: 2, y: 64, z: 0 }, meta());
-  assert.equal(dirt.tool, null);
+  assert.equal(dirt.ok, true);
+  assert.equal(dirt.state.tool, null);
+  const required = await exec.act('select_tool', { x: 2, y: 64, z: 0, require_harvest: true }, meta());
+  assert.equal(required.ok, false);
+  assert.equal(required.reason, 'no_tool');
+  assert.deepEqual(required.state, { tool: null, changed: false, block: 'dirt' });
   await assert.rejects(() => exec.act('select_tool', { x: 9, y: 64, z: 0 }, meta()), (e) => e.code === 'block_missing');
 
   bot.heldItem = null;
@@ -219,8 +228,9 @@ test('attack 只打防御半径内敌对生物，击杀后核对；拒绝玩家�
   const { exec, bot, session } = makeHarness();
   bot.entities = { 7: { id: 7, name: 'zombie', type: 'mob', position: { x: 2, y: 64, z: 0 }, health: 20 } };
   const ok = await exec.act('attack', { entity_id: 7 }, meta());
-  assert.equal(ok.killed, true);
-  assert.equal(ok.swings, 2);
+  assert.equal(ok.state.killed, true);
+  assert.equal(ok.state.swings, 2);
+  assert.equal('verified' in ok.state, false);
   assert.ok(bot.attackCalls >= 2);
 
   bot.entities = { 8: { id: 8, name: 'Alex', type: 'player', username: 'Alex', position: { x: 1, y: 64, z: 0 }, health: 20 } };
@@ -250,11 +260,11 @@ test('collect 走近掉落物后等背包数量确认；实体消失但数量未
     21: { id: 21, name: 'item', position: { x: 2, y: 64, z: 0 }, getDroppedItem: () => ({ name: 'stone', count: 2 }) },
   };
   const res = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 2 }, meta());
-  assert.deepEqual(res.collected, [20, 21]);
-  assert.equal(res.via, 'move');
-  assert.equal(res.confirmed, true);
-  assert.equal('verified' in res, false);
-  const counts = Object.fromEntries(res.inventory_after.items.map((it) => [it.name, it.count]));
+  assert.deepEqual(res.state.collected, [20, 21]);
+  assert.equal(res.state.via, 'move');
+  assert.equal(res.state.confirmed, true);
+  assert.equal('verified' in res.state, false);
+  const counts = Object.fromEntries(res.state.inventory_after.items.map((it) => [it.name, it.count]));
   assert.equal(counts.dirt, 6);
   assert.equal(counts.stone, 5);
   const moves = session.calls.filter((c) => c[0] === 'move');
@@ -276,9 +286,9 @@ test('collect 背包数量晚到能等到证据；一直不到与无掉落物都
     return { result: 'arrived' };
   };
   const late = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
-  assert.deepEqual(late.collected, [30]);
-  assert.equal(late.confirmed, true);
-  assert.equal(late.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
+  assert.deepEqual(late.state.collected, [30]);
+  assert.equal(late.state.confirmed, true);
+  assert.equal(late.state.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
 
   // 实体消失但背包始终不涨（自然消失或被抢）：不抛错，只标未确认
   bot.entities = {
@@ -290,15 +300,15 @@ test('collect 背包数量晚到能等到证据；一直不到与无掉落物都
     return { result: 'arrived' };
   };
   const miss = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
-  assert.deepEqual(miss.collected, [31]);
-  assert.equal(miss.confirmed, false);
-  assert.equal(miss.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
+  assert.deepEqual(miss.state.collected, [31]);
+  assert.equal(miss.state.confirmed, false);
+  assert.equal(miss.state.inventory_after.items.find((it) => it.name === 'dirt').count, 6);
 
   // 没有掉落物：collected 为空、不抛错，无期望增量视为已确认
   bot.entities = {};
   const empty = await exec.act('collect', { x: 0, y: 64, z: 0, radius: 4, count: 1 }, meta());
-  assert.deepEqual(empty.collected, []);
-  assert.equal(empty.confirmed, true);
+  assert.deepEqual(empty.state.collected, []);
+  assert.equal(empty.state.confirmed, true);
 
   await assert.rejects(() => exec.act('collect', { x: 9, y: 64, z: 0 }, meta()), (e) => e.code === 'out_of_scope');
   await assert.rejects(() => exec.act('collect', { x: 0, y: 64, z: 0, radius: 0 }, meta()), (e) => e.code === 'invalid_params');
@@ -308,7 +318,8 @@ test('toss 未授权不得丢弃，授权后核对数量；move 取消会停止�
   const { exec, bot, session } = makeHarness();
   await assert.rejects(() => exec.act('toss', { item: 'dirt', count: 2 }, meta()), (e) => e.code === 'discard_not_allowed');
   const ok = await exec.act('toss', { item: 'dirt', count: 2 }, meta(undefined, { ...SCOPE, allow_discard: true }));
-  assert.equal(ok.verified, true);
+  assert.equal(ok.ok, true);
+  assert.equal('verified' in ok.state, false);
   assert.equal(bot.inventory.items().find((i) => i.name === 'dirt').count, 3);
 
   let release;
@@ -351,14 +362,14 @@ test('scan 只在授权区域内按方块名/正则扫描，拒绝无区域、�
 
   const named = await exec.act('scan', { ...box, blocks: ['oak_log'] }, meta());
   assert.deepEqual(
-    named.blocks.map((b) => [b.x, b.y, b.z, b.name]).sort(),
+    named.state.blocks.map((b) => [b.x, b.y, b.z, b.name]).sort(),
     [[1, 64, 0, 'oak_log'], [2, 64, 1, 'oak_log']].sort(),
   );
-  assert.equal(named.complete, true);
+  assert.equal(named.state.complete, true);
 
   const patterned = await exec.act('scan', { ...box, pattern: '^(oak|birch)_log$' }, meta());
   assert.deepEqual(
-    patterned.blocks.map((b) => b.name).sort(),
+    patterned.state.blocks.map((b) => b.name).sort(),
     ['birch_log', 'oak_log', 'oak_log'],
   );
 
@@ -407,12 +418,12 @@ test('interact 交互后等方块属性变化确认；拉杆/门翻转、按钮�
   };
   const res = await exec.act('interact', { x: 0, y: 65, z: 0 }, meta());
   assert.equal(res.ok, true);
-  assert.equal(res.changed, true);
-  assert.equal(res.confirmed, true);
-  assert.equal(res.state_before.powered, false);
-  assert.equal(res.state_after.powered, true);
-  assert.deepEqual(res.interacted, { x: 0, y: 65, z: 0 });
-  assert.equal('verified' in res, false);
+  assert.equal(res.state.changed, true);
+  assert.equal(res.state.confirmed, true);
+  assert.equal(res.state.state_before.powered, false);
+  assert.equal(res.state.state_after.powered, true);
+  assert.deepEqual(res.state.interacted, { x: 0, y: 65, z: 0 });
+  assert.equal('verified' in res.state, false);
 
   // 按钮瞬态：窗口内短暂 powered=true 后回弹，捕获到即可确认
   const button = {
@@ -429,9 +440,9 @@ test('interact 交互后等方块属性变化确认；拉杆/门翻转、按钮�
     return { interacted: { x, y, z } };
   };
   const buttonRes = await exec.act('interact', { x: 1, y: 65, z: 0 }, meta());
-  assert.equal(buttonRes.confirmed, true);
-  assert.equal(buttonRes.changed, true);
-  assert.equal(buttonRes.state_after.powered, true);
+  assert.equal(buttonRes.state.confirmed, true);
+  assert.equal(buttonRes.state.changed, true);
+  assert.equal(buttonRes.state.state_after.powered, true);
 
   // 门本来就开着，交互后关上也算翻转
   const door = {
@@ -447,9 +458,9 @@ test('interact 交互后等方块属性变化确认；拉杆/门翻转、按钮�
     return { interacted: { x, y, z } };
   };
   const doorRes = await exec.act('interact', { x: 2, y: 65, z: 0 }, meta());
-  assert.equal(doorRes.confirmed, true);
-  assert.equal(doorRes.state_before.open, true);
-  assert.equal(doorRes.state_after.open, false);
+  assert.equal(doorRes.state.confirmed, true);
+  assert.equal(doorRes.state.state_before.open, true);
+  assert.equal(doorRes.state.state_after.open, false);
 
   // 一直没变化：不抛错，confirmed:false
   const stillLever = {
@@ -464,9 +475,9 @@ test('interact 交互后等方块属性变化确认；拉杆/门翻转、按钮�
     return { interacted: { x, y, z } };
   };
   const unchanged = await exec.act('interact', { x: 3, y: 65, z: 0 }, meta());
-  assert.equal(unchanged.changed, false);
-  assert.equal(unchanged.confirmed, false);
-  assert.deepEqual(unchanged.state_after, unchanged.state_before);
+  assert.equal(unchanged.state.changed, false);
+  assert.equal(unchanged.state.confirmed, false);
+  assert.deepEqual(unchanged.state.state_after, unchanged.state.state_before);
 });
 
 test('interact 无属性时退回 stateId 比对；原有区域/范围/方块存在检查仍抛错', async () => {
@@ -479,9 +490,9 @@ test('interact 无属性时退回 stateId 比对；原有区域/范围/方块存
     return { interacted: { x, y, z } };
   };
   const res = await exec.act('interact', { x: 0, y: 65, z: 0 }, meta());
-  assert.equal(res.confirmed, true);
-  assert.equal(res.state_before.stateId, 10);
-  assert.equal(res.state_after.stateId, 11);
+  assert.equal(res.state.confirmed, true);
+  assert.equal(res.state.state_before.stateId, 10);
+  assert.equal(res.state.state_after.stateId, 11);
 
   await assert.rejects(() => exec.act('interact', { x: 9, y: 65, z: 0 }, meta()), (e) => e.code === 'out_of_scope');
   await assert.rejects(() => exec.act('interact', { x: 0, y: 66, z: 0 }, meta()), (e) => e.code === 'block_missing');
@@ -503,13 +514,13 @@ test('follow 发起后在短窗口内确认靠近或到位；未靠近只标未�
   setTimeout(() => { bot.players.Alex.entity.position = { x: 8.5, y: 64, z: 0 }; }, 120);
   const closer = await exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 5000 }, meta());
   assert.equal(closer.ok, true);
-  assert.equal(closer.following, true);
-  assert.equal(closer.player, 'Alex');
-  assert.equal(closer.range, 2);
-  assert.equal(closer.distance_before, 10);
-  assert.equal(closer.distance_after, 8.5);
-  assert.equal(closer.arrived, false);
-  assert.equal(closer.confirmed, true);
+  assert.equal(closer.state.following, true);
+  assert.equal(closer.state.player, 'Alex');
+  assert.equal(closer.state.range, 2);
+  assert.equal(closer.state.distance_before, 10);
+  assert.equal(closer.state.distance_after, 8.5);
+  assert.equal(closer.state.arrived, false);
+  assert.equal(closer.state.confirmed, true);
   assert.equal(followOpts.timeout_ms, 5000);
   assert.equal(session.calls.some((c) => c[0] === 'stop'), false, '确认窗口结束不应停止后台跟随');
 
@@ -517,18 +528,18 @@ test('follow 发起后在短窗口内确认靠近或到位；未靠近只标未�
   bot.players.Alex.entity.position = { x: 4, y: 64, z: 0 };
   setTimeout(() => { bot.players.Alex.entity.position = { x: 1.5, y: 64, z: 0 }; }, 100);
   const arrived = await exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 5000 }, meta());
-  assert.equal(arrived.arrived, true);
-  assert.equal(arrived.confirmed, true);
-  assert.ok(arrived.distance_after <= 2);
+  assert.equal(arrived.state.arrived, true);
+  assert.equal(arrived.state.confirmed, true);
+  assert.ok(arrived.state.distance_after <= 2);
 
   // 一直没靠近：窗口结束标未确认，不抛错；默认窗口明显短于 follow 的 60s 超时
   bot.players.Alex.entity.position = { x: 30, y: 64, z: 0 };
   const started = Date.now();
   const stuck = await exec.act('follow', { player: 'Alex', range: 2 }, meta());
   const elapsed = Date.now() - started;
-  assert.equal(stuck.following, true);
-  assert.equal(stuck.confirmed, false);
-  assert.equal(stuck.arrived, false);
+  assert.equal(stuck.state.following, true);
+  assert.equal(stuck.state.confirmed, false);
+  assert.equal(stuck.state.arrived, false);
   assert.equal(followOpts.timeout_ms, 60000);
   assert.ok(elapsed >= 1300 && elapsed < 3000, `确认窗口应约 1.5s，实际 ${elapsed}ms`);
   assert.equal(session.calls.some((c) => c[0] === 'stop'), false);
@@ -536,7 +547,7 @@ test('follow 发起后在短窗口内确认靠近或到位；未靠近只标未�
   // timeout_ms 小于确认窗口时窗口不超过 timeout_ms
   const shortStart = Date.now();
   const short = await exec.act('follow', { player: 'Alex', range: 2, timeout_ms: 200 }, meta());
-  assert.equal(short.confirmed, false);
+  assert.equal(short.state.confirmed, false);
   assert.ok(Date.now() - shortStart < 1200);
 
   await assert.rejects(() => exec.act('follow', {}, meta()), (e) => e.code === 'invalid_params');
@@ -578,9 +589,9 @@ test('eat 核对食物消耗：晚到的数量减少/饱食度上升可确认，
     return { ate: { name: item || 'bread', count: 1 }, food_before: 18, food_after: 18 };
   };
   const res = await exec.act('eat', {}, meta());
-  assert.equal(res.confirmed, true);
-  assert.equal(res.food_after, 22);
-  assert.equal(res.ate.name, 'bread');
+  assert.equal(res.state.confirmed, true);
+  assert.equal(res.state.food_after, 22);
+  assert.equal(res.state.ate.name, 'bread');
   assert.deepEqual(session.calls.find((c) => c[0] === 'eat'), ['eat', null]);
 
   // 服务端一直没扣食物也没涨饱食度：不抛错，confirmed:false
@@ -592,8 +603,8 @@ test('eat 核对食物消耗：晚到的数量减少/饱食度上升可确认，
     return { ate: { name: item || 'apple', count: 1 }, food_before: 18, food_after: 18 };
   };
   const miss = await exec.act('eat', { item: 'apple' }, meta());
-  assert.equal(miss.confirmed, false);
-  assert.equal(miss.food_after, 18);
+  assert.equal(miss.state.confirmed, false);
+  assert.equal(miss.state.food_after, 18);
 });
 
 test('sort 回读背包与预期对照给 confirmed，保持 merges/clicks 字段', async () => {
@@ -612,16 +623,16 @@ test('sort 回读背包与预期对照给 confirmed，保持 merges/clicks 字�
     return { sorted: { merges: 2, clicks: 5 }, inventory: afterInv };
   };
   const ok = await exec.act('sort', {}, meta());
-  assert.equal(ok.confirmed, true);
-  assert.deepEqual(ok.sorted, { merges: 2, clicks: 5 });
-  assert.deepEqual(ok.inventory, afterInv);
+  assert.equal(ok.state.confirmed, true);
+  assert.deepEqual(ok.state.sorted, { merges: 2, clicks: 5 });
+  assert.deepEqual(ok.state.inventory, afterInv);
 
   // 回读仍是整理前状态（服务端未同步/点击落空）：confirmed:false，不抛错
   reads = 0;
   readback = beforeInv;
   const stale = await exec.act('sort', {}, meta());
-  assert.equal(stale.confirmed, false);
-  assert.deepEqual(stale.sorted, { merges: 2, clicks: 5 });
+  assert.equal(stale.state.confirmed, false);
+  assert.deepEqual(stale.state.sorted, { merges: 2, clicks: 5 });
 });
 
 test('observer 汇总状态与背包', async () => {
@@ -640,8 +651,8 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   set(0, 62, 0, 'stone');
   set(0, 63, 0, 'air');
   const near = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down' }, base);
-  assert.equal(near.placed.face, 'down');
-  assert.ok(near.placed.distance < 4);
+  assert.equal(near.state.placed.face, 'down');
+  assert.ok(near.state.placed.distance < 4);
 
   // 依托 (4,63,4) 中心距眼约 6.7 格：超眼距直接拒绝，不发放置包
   set(4, 63, 4, 'stone');
@@ -661,8 +672,8 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   set(0, 63, 0, 'air');
   set(1, 63, 0, 'stone');
   const side = await exec.act('place', { x: 0, y: 63, z: 0, against: ['down', 'east'] }, base);
-  assert.equal(side.placed.face, 'east');
-  assert.equal(side.placed.item, 'dirt');
+  assert.equal(side.state.placed.face, 'east');
+  assert.equal(side.state.placed.item, 'dirt');
 
   // 目标格是水：默认按占用拒绝；allow_fluid 时可替换
   set(0, 62, 0, 'stone');
@@ -673,7 +684,7 @@ test('place 按“眼睛→依托方块中心”校验触及范围，支持多�
   );
   const replaced = await exec.act('place', { x: 0, y: 63, z: 0, against: 'down', allow_fluid: true }, base);
   assert.equal(replaced.ok, true);
-  assert.equal(replaced.placed.item, 'dirt');
+  assert.equal(replaced.state.placed.item, 'dirt');
 
   await assert.rejects(
     () => exec.act('place', { x: 0, y: 63, z: 0, against: ['bogus'] }, base),
