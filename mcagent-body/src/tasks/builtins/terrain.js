@@ -400,7 +400,9 @@ function registerTerrainFlatten(registry) {
       if (!Array.isArray(state.plugs)) state.plugs = [];
       if (!Number.isInteger(state.flowWaits)) state.flowWaits = 0;
       if (!Number.isInteger(state.actionsSinceRefresh)) state.actionsSinceRefresh = 0;
-      if (!state.ready) state.stale = true;
+      // 每次进入 run() 都先整区重新观察：grid 是本次尝试新建的空表，而 ctx.shared 跨尝试保留
+      // （抢占暂停后恢复/重启步时 phase 与计数沿用），不重新 inspect 会把整个世界当成空气。
+      state.stale = true;
 
       const box = { min: { x: bounds.minX, y: bounds.minY, z: bounds.minZ }, max: { x: bounds.maxX, y: bounds.maxY, z: bounds.maxZ } };
       const grid = createGrid(bounds);

@@ -30,7 +30,7 @@ P0 观察勘察与报价（只读，可 dry_run）
 `validateFlatten` 校验 `fill`（方块 ID 正则、非流体）、`height`（整数）、`option`（枚举）、`dry_run`（布尔），不合法返回 `invalid_params`。
 
 **能力要求**：`move, inspect, dig, place, select_tool, collect, equip, inventory`（`MCAGENT_CAPABILITIES` 需全部启用，缺任一项内核返回 `missing_capability`）。
-**超时 / 抢占**：`timeoutMs: 600000`、`priority: 500`、`preempt: 'restart-step'`；每次写后 `guard.checkpoint`，被抢占或重启后从检查点继续。
+**超时 / 抢占**：`timeoutMs: 600000`、`priority: 500`、`preempt: 'restart-step'`；每次写后 `guard.checkpoint`，被抢占或重启后从检查点继续；每次进入 `run()`（首次 / 抢占恢复 / 重启步）都先整区重新 `inspect`，不沿用上次的方块快照（`ctx.shared` 跨尝试保留计数与阶段，方块表 `grid` 每次新建）。
 
 ## 3. 基准面与几何
 

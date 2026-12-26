@@ -858,3 +858,43 @@ test('findDigPose：两格高的方块堆优先站在地面往上挖，不爬到
   assert.ok(mid);
   assert.equal(mid.y, 90);
 });
+
+test('terrain.flatten 被自保暂停后恢复：重新观察世界再继续完成（不沿用旧方块快照）', async () => {
+  const w = createWorld();
+  setupBaseline(w);
+  // 站在高出的方块上，任务必须先移动让位，便于在移动处暂停
+  w.bot.entity.position = { x: 0.5, y: 65, z: 0.5 };
+  const runtime = w.transport();
+  w.world.gateMove = true;
+
+  const running = runtime.kernel.submit({
+    run_id: 'f-pause', task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+  });
+  for (let i = 0; i < 400 && !w.world.releaseMove; i += 1) await wait(5);
+  assert.ok(w.world.releaseMove, '应停在第一次让位移动');
+
+  const paused = await runtime.kernel.pause('self_defense');
+  assert.equal(paused.paused, true);
+  assert.equal(paused.run_id, 'f-pause');
+  const during = runtime.kernel.status();
+  assert.equal(during.active, null);
+  assert.equal(during.suspended.length, 1);
+  assert.equal(during.suspended[0].run_id, 'f-pause');
+  assert.equal(during.suspended[0].state, 'suspended');
+
+  // 暂停期间世界发生变化：恢复后必须重新 inspect 才能看到
+  w.set(2, 64, 2, 'dirt');
+  w.session.stop();
+
+  const resumed = await runtime.kernel.resume('self_defense');
+  assert.equal(resumed.resumed, true);
+  assert.equal(resumed.run_id, 'f-pause');
+  const res = await running;
+  assert.equal(res.status, 'succeeded');
+  assert.equal(w.nameAt(2, 64, 2), 'air', '暂停期间新增的方块应被重新观察到并挖掉');
+  assert.equal(w.nameAt(0, 64, 0), 'air');
+  assert.equal(w.nameAt(1, 63, 1), 'air');
+  const run = runtime.kernel.status().runs.find((r) => r.run_id === 'f-pause');
+  assert.equal(run.attempts, 2);
+  assert.equal(run.preempted, 1);
+});
