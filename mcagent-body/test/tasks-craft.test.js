@@ -6,7 +6,7 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const { createTaskRuntime } = require('../src/tasks/runtime');
-const { validateCraft, findLogSource, trySupplement } = require('../src/tasks/builtins/craft');
+const { registerCraftItem, validateCraft, findLogSource, trySupplement } = require('../src/tasks/builtins/craft');
 
 const CAPS = ['move', 'scan', 'craft', 'inventory'];
 const REGION = { id: 'pad', min: { x: -4, y: 63, z: -4 }, max: { x: 4, y: 67, z: 4 } };
@@ -286,4 +286,38 @@ test('craft.item 缺煤等无法自动补的原料时列出缺料并说明没有
   assert.deepEqual(res.data.supplements, []);
   const missing = res.data.missing.map((m) => [m.item, m.need]);
   assert.deepEqual(missing.sort(), [['coal', 2], ['stick', 2]]);
+});
+
+test('craft.item 合成成功回执从 state 读取 crafted 与 station', async () => {
+  let def;
+  registerCraftItem({ define(d) { def = d; return d; } });
+  let owned = 0;
+  const ctx = {
+    scope: SCOPE,
+    shared: {},
+    async observe() {
+      return {
+        inventory: { items: owned > 0 ? [{ name: 'oak_planks', count: owned }] : [] },
+        status: { dead: false },
+      };
+    },
+    async act(name) {
+      assert.equal(name, 'craft');
+      owned += 4;
+      return { ok: true, reason: null, state: { crafted: 1, produced: 4, station: null } };
+    },
+    progress() {},
+    async loop(_opts, fn) {
+      for (let i = 0; i < 4; i += 1) {
+        const out = await fn({ guard: { checkpoint() {} } });
+        if (out) return out;
+      }
+      throw new Error('loop 未按预期结束');
+    },
+  };
+  const res = await def.run(ctx, { item: 'oak_planks', count: 1 });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.crafted, 1);
+  assert.equal(res.data.produced, 4);
+  assert.equal(res.data.station, null);
 });

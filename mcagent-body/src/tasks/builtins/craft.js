@@ -2,7 +2,7 @@
 
 // 高层任务 craft.item：按物品名与数量合成；复用 primitives/craft（经原子能力 craft 调用）。
 // 缺料时先尝试用背包原木补木板、再用木板补木棍，仍缺则返回缺料清单；
-// 指定 region 时先在授权区域内扫描工作台并靠近，未指定时沿用 craftItem 的附近工作台（4 格）逻辑。
+// 指定 region 时先在授权区域内扫描工作台并靠近；未指定 region 时不隐式找工作台，3×3 配方返回 station_required。
 
 const { TaskError } = require('../errors');
 const { normalizeScope } = require('../../capabilities');
@@ -309,9 +309,9 @@ function registerCraftItem(registry) {
           data: {
             item,
             count,
-            crafted: res.crafted,
+            crafted: res.state.crafted,
             produced,
-            station: res.station || station || null,
+            station: (res.state && res.state.station) || station || null,
             before: beforeCount,
             after: afterCount,
             supplements: state.supplements,
