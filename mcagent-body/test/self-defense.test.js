@@ -632,3 +632,384 @@ test('常驻自保：溺水且有岸时把岸格中心作为 swim 目标', async
   assert.equal(session.calls.swim[0].z, 0.5);
   assert.equal(session.calls.swim[0].y, 70);
 });
+
+// ---- 自动反击骨架（G05/G09、TASK-FRAMEWORK §7/§10）：复用 capabilities.attack，默认关闭 ----
+
+function hostileWithId(id, name, x, y, z) {
+  return { [id]: { id, name, position: { x, y, z }, type: 'mob' } };
+}
+
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+test('assessThreat 暴露最近敌对实体 id 供反击使用', () => {
+  const bot = botView({ entities: hostileWithId(42, 'zombie', 2, 64, 0) });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  assert.equal(t.nearest.id, 42);
+});
+
+test('自动反击：默认关闭时即使能力可用也走原撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, killed: true }); },
+    options: { cooldownMs: 60000 },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  assert.equal(act.target.via, 'move');
+  assert.equal(acts.length, 0);
+  assert.equal(session.calls.move.length, 1);
+  assert.equal(defense.status().attack, null);
+});
+
+test('自动反击：开启且 attack 能力可用时调用能力攻击并记录击杀结果', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => {
+      acts.push({ name, params, meta });
+      return Promise.resolve({ ok: true, killed: true, entity_id: 7, species: 'zombie', swings: 3, via: 'builtin', verified: true });
+    },
+    options: { counterAttack: true, cooldownMs: 60000, attackTimeoutMs: 2500, leashRadius: 4 },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  assert.deepEqual(act.attack, { target: { id: 7, name: 'zombie' }, in_flight: true });
+  assert.equal(session.calls.move.length, 0, '反击期间不撤离');
+  await flush();
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].name, 'attack');
+  assert.deepEqual(acts[0].params, { entity_id: 7, timeout_ms: 2500 });
+  assert.deepEqual(acts[0].meta.scope, { attack_range: 4 });
+  assert.ok(acts[0].meta.signal && typeof acts[0].meta.signal.aborted === 'boolean');
+  const st = defense.status();
+  assert.equal(st.attack.killed, true);
+  assert.equal(st.attack.outcome, 'killed');
+  assert.equal(st.attack.swings, 3);
+  assert.equal(st.attack.via, 'builtin');
+  assert.equal(st.last.attack.killed, true);
+});
+
+test('自动反击：攻击中血量降到低血阈值升级为 self_preserve，中止攻击并撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const signals = [];
+  let now = 1000;
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => {
+      signals.push(meta.signal);
+      return new Promise((resolve, reject) => {
+        meta.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('原语已取消'), { code: 'cancelled' }));
+        }, { once: true });
+      });
+    },
+    options: { counterAttack: true, cooldownMs: 60000, now: () => now },
+  });
+  const first = await defense.tick();
+  assert.equal(first.reason, 'hostile_nearby');
+  bot.health = 10;
+  now += 300;
+  const second = await defense.tick();
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, true, '应中止在途攻击');
+  assert.equal(signals[0].reason, 'escalation');
+  assert.equal(second.reason, 'low_health');
+  assert.equal(second.target.via, 'move');
+  assert.equal(session.calls.move.length, 1, '升级后转撤离');
+  await flush();
+  assert.equal(defense.status().attack.outcome, 'aborted_escalation');
+  assert.equal(session.calls.move.length, 1, '不重复发起撤离');
+});
+
+test('自动反击：攻击失败（越界）回退撤离并进入失败冷却，冷却内不重复攻击', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  let now = 1000;
+  let calls = 0;
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: () => {
+      calls += 1;
+      return Promise.reject(Object.assign(new Error('目标已离开防御半径'), { code: 'out_of_range' }));
+    },
+    options: { counterAttack: true, cooldownMs: 100, attackRetryMs: 10000, now: () => now },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  await flush();
+  assert.equal(calls, 1);
+  assert.equal(defense.status().attack.outcome, 'out_of_range');
+  assert.equal(defense.status().attack.killed, false);
+  assert.equal(session.calls.move.length, 1, '失败后立即回退撤离');
+  assert.equal(session.calls.move[0].request_id, 'self_defense');
+  session.motion = null;
+  now += 1000; // 普通冷却已过，但仍在失败冷却内
+  const second = await defense.tick();
+  assert.equal(calls, 1, '失败冷却内不重复攻击');
+  assert.equal(second.target.via, 'move');
+  assert.equal(session.calls.move.length, 2);
+  session.motion = null;
+  now += 10000; // 失败冷却结束
+  await defense.tick();
+  assert.equal(calls, 2, '冷却结束后可再次反击');
+});
+
+test('自动反击：攻击超时（目标仍存活）回退撤离并记录 outcome', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: () => Promise.reject(Object.assign(new Error('攻击超时目标仍存活'), { code: 'target_alive' })),
+    options: { counterAttack: true, cooldownMs: 60000 },
+  });
+  await defense.tick();
+  await flush();
+  assert.equal(defense.status().attack.outcome, 'target_alive');
+  assert.equal(defense.status().attack.killed, false);
+  assert.equal(session.calls.move.length, 1, '超时后回退撤离');
+});
+
+test('自动反击：目标超出牵引半径时不攻击直接撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 6, 64, 0) });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    options: { counterAttack: true, cooldownMs: 60000, leashRadius: 4 },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  assert.equal(act.target.via, 'move');
+  assert.equal(acts.length, 0, '超出牵引半径不追');
+  assert.equal(session.calls.move.length, 1);
+});
+
+test('自动反击：目标实体缺少 id 时回退撤离', async () => {
+  const bot = botView({ entities: { z: { name: 'zombie', position: { x: 3, y: 64, z: 0 }, type: 'mob' } } });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    options: { counterAttack: true, cooldownMs: 60000 },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  assert.equal(act.target.via, 'move');
+  assert.equal(acts.length, 0);
+  assert.equal(session.calls.move.length, 1);
+});
+
+test('自动反击：attack 能力未启用时回退撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['move']),
+    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    options: { counterAttack: true, cooldownMs: 60000 },
+  });
+  const act = await defense.tick();
+  assert.equal(act.target.via, 'move');
+  assert.equal(acts.length, 0);
+  assert.equal(session.calls.move.length, 1);
+});
+
+test('自动反击：配置 weapon 时先装备再攻击，装备失败不阻塞', async () => {
+  const equipCalls = [];
+  const bot1 = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session1 = fakeSession(bot1, {
+    equip(item, dest) { equipCalls.push([item, dest]); return Promise.resolve({ ok: true }); },
+  });
+  const acts1 = [];
+  const d1 = createSelfDefense({
+    session: session1,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params) => { acts1.push({ name, params }); return Promise.resolve({ ok: true, killed: true, swings: 1, via: 'builtin' }); },
+    options: { counterAttack: true, cooldownMs: 60000, weapon: 'iron_sword' },
+  });
+  await d1.tick();
+  await flush();
+  assert.deepEqual(equipCalls, [['iron_sword', 'hand']]);
+  assert.equal(acts1.length, 1);
+
+  const bot2 = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session2 = fakeSession(bot2, {
+    equip() { return Promise.reject(Object.assign(new Error('item_not_found'), { code: 'item_not_found' })); },
+  });
+  const acts2 = [];
+  const d2 = createSelfDefense({
+    session: session2,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params) => { acts2.push({ name, params }); return Promise.resolve({ ok: true, killed: true }); },
+    options: { counterAttack: true, cooldownMs: 60000, weapon: 'iron_sword' },
+  });
+  await d2.tick();
+  await flush();
+  assert.equal(acts2.length, 1, '装备失败仍继续用当前手持反击');
+  assert.equal(d2.status().attack.killed, true);
+});
+
+test('自动反击：攻击中离锚点超过牵引半径会中止并撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const signals = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => {
+      signals.push(meta.signal);
+      return new Promise((resolve, reject) => {
+        meta.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('原语已取消'), { code: 'cancelled' }));
+        }, { once: true });
+      });
+    },
+    options: { counterAttack: true, cooldownMs: 60000, leashRadius: 4 },
+  });
+  await defense.tick();
+  bot.entity.position = { x: 6, y: 64, z: 0 };
+  bot.entities = hostileWithId(7, 'zombie', 7, 64, 0);
+  await defense.tick();
+  assert.equal(signals.length, 1);
+  assert.equal(signals[0].aborted, true);
+  assert.equal(signals[0].reason, 'leash');
+  await flush();
+  assert.equal(defense.status().attack.outcome, 'aborted_leash');
+  assert.equal(session.calls.move.length, 1, '被拖出牵引半径后回退撤离');
+});
+
+test('自动反击：击杀后威胁解除，观察窗满后恢复被暂停的内核任务', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const resumes = [];
+  let now = 1000;
+  const kernel = {
+    pause() { return Promise.resolve({ paused: true, run_id: 'task-1', task: 'user.walk' }); },
+    resume(reason) { resumes.push(reason); return Promise.resolve({ resumed: true, run_id: 'task-1', task: 'user.walk' }); },
+  };
+  const defense = createSelfDefense({
+    session,
+    kernel,
+    getCapabilities: () => new Set(['attack']),
+    act: () => Promise.resolve({ ok: true, killed: true, swings: 2, via: 'builtin' }),
+    options: { counterAttack: true, cooldownMs: 60000, resumeDelayMs: 2000, now: () => now },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  await flush();
+  assert.equal(defense.status().attack.killed, true);
+  bot.entities = {};
+  now = 5000;
+  assert.equal(await defense.tick(), null);
+  now = 7000;
+  assert.equal(await defense.tick(), null);
+  assert.deepEqual(resumes, ['self_defense']);
+});
+
+test('Session 集成：开启自动反击时经 session 能力集/执行器调 attack 并暴露结果', async () => {
+  const { createSession } = require('../src/session');
+  const listeners = new Map();
+  const kernel = fakeKernel();
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 }, velocity: { x: 0, y: 0, z: 0 }, onGround: true },
+    health: 20,
+    food: 20,
+    oxygenLevel: 20,
+    game: { gameMode: 'survival' },
+    players: {},
+    entities: hostileWithId(7, 'zombie', 3, 64, 0),
+    pathfinder: { goalCalls: [], stopCalls: 0, setGoal() {}, stop() {} },
+    loadPlugin() {},
+    chat() {},
+    quit() {},
+    once(e, fn) { listeners.set(e, [...(listeners.get(e) || []), fn]); },
+    on(e, fn) { listeners.set(e, [...(listeners.get(e) || []), fn]); },
+    removeListener() {},
+    emit(e, arg) { for (const fn of [...(listeners.get(e) || [])]) fn(arg); },
+    blockAt() { return null; },
+    findBlocks() { return []; },
+  };
+  const session = createSession({
+    createBot: () => bot,
+    autoReconnect: false,
+    selfDefenseCheckMs: 20,
+    selfDefenseCounterAttack: true,
+    selfDefenseLeashRadius: 5,
+    log: () => {},
+  });
+  const acts = [];
+  session.kernel = kernel;
+  session.capabilities = new Set(['attack']);
+  session.capabilityAct = (name, params, meta) => {
+    acts.push({ name, params, meta });
+    return Promise.resolve({ ok: true, killed: true, swings: 2, via: 'builtin' });
+  };
+  session.start();
+  bot.emit('spawn');
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(acts.length, 1, '自保应调用 attack 能力');
+  assert.equal(acts[0].name, 'attack');
+  assert.equal(acts[0].params.entity_id, 7);
+  assert.deepEqual(acts[0].meta.scope, { attack_range: 5 });
+  assert.equal(session.status().last_self_defense.attack.killed, true);
+  assert.equal(session.status().self_defense_attack.killed, true);
+  session.quit();
+});
+
+test('自动反击：接真实能力执行器 attack 时按牵引半径限制并完成击杀', async () => {
+  const { createCapabilityExecutor } = require('../src/capabilities');
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  let attacks = 0;
+  bot.attack = (e) => {
+    attacks += 1;
+    e.health = 0;
+    e.dead = true;
+  };
+  const session = fakeSession(bot);
+  const executor = createCapabilityExecutor({ session, attackIntervalMs: 5 });
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: executor.act,
+    options: { counterAttack: true, cooldownMs: 60000, attackTimeoutMs: 500, leashRadius: 4 },
+  });
+  await defense.tick();
+  await new Promise((resolve) => setTimeout(resolve, 40));
+  assert.ok(attacks >= 1, '应实际挥击');
+  const st = defense.status();
+  assert.equal(st.attack.killed, true);
+  assert.equal(st.attack.outcome, 'killed');
+  assert.equal(st.attack.via, 'builtin');
+  assert.equal(st.attack.target.id, 7);
+  assert.equal(session.calls.move.length, 0, '击杀后不需要撤离');
+});

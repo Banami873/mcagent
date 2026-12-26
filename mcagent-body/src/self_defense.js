@@ -2,8 +2,10 @@
 
 // 常驻自保反射（G05 / G09 / TASK-FRAMEWORK §7 的 safety / self_preserve / defense 优先级带）。
 // 与 autoEat、hazardGuard 并列为 L0/L1 后台：不调用模型、不依赖命令、不依赖任务内核是否在跑。
-// 每 checkMs 读真实 bot 状态；发现威胁时先抢占身体（停内核任务 + 停在途移动），再走确定性脚本撤离。
-// 只读世界状态、只做移动/游泳，不挖不放不传送，不改变权限，不做自动反击（attack 默认关闭）。
+// 每 checkMs 读真实 bot 状态；发现威胁时先抢占身体（暂停内核任务 + 停在途移动），再走确定性脚本撤离。
+// 自动反击骨架（默认关闭，需显式 counterAttack 且能力集含 attack）：复用 capabilities.attack 的
+// 玩家/被动生物/攻击距离校验与取消语义，带牵引半径、超时与失败冷却；失败或无法取胜时回退撤离。
+// 不挖不放不传送，不改变权限。
 
 const { HOSTILE_MOBS } = require('./capabilities');
 const { PRIORITY_BANDS } = require('./tasks/registry');
@@ -21,6 +23,9 @@ const DEFAULT_OXYGEN_FULL_MS = 15000; // 原版水下 300 tick 耗尽空气，ox
 const FALLBACK_SCAN_DEPTH = 64; // fallback 向下找地面时的最大下探格数
 const DEFAULT_SHORE_SCAN = 8; // 溺水找岸：水平向外扫描的最大半径（格）
 const DEFAULT_SHORE_MAX_DROP = 6; // 溺水找岸：岸格最多可比水面低多少格（更低通常是水底，不算岸）
+const DEFAULT_ATTACK_TIMEOUT_MS = 3000; // 单次反击最长持续时间（能力层上限 60000）
+const DEFAULT_LEASH_RADIUS = 4; // 牵引半径：目标超出不反击，bot 被拖出该半径中止反击（≤8，与 scope.attack_range 一致）
+const DEFAULT_ATTACK_RETRY_MS = 10000; // 反击失败后的冷却，期间只撤离不重复反击
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -45,7 +50,7 @@ function nearestHostile(bot, radius) {
     const d = distance3(p, ent.position);
     if (d === null || d > radius) continue;
     if (!best || d < best.distance) {
-      best = { name: ent.name, position: ent.position, distance: d };
+      best = { id: ent.id, name: ent.name, position: ent.position, distance: d };
     }
   }
   return best;
@@ -310,8 +315,11 @@ function estimateOxygen(submergedMs) {
 }
 
 // 常驻反射控制器：tick() 做一次评估；start()/stop() 管理定时器；status() 暴露最近动作。
-function createSelfDefense({ session, kernel = null, getKernel = null, options = {} } = {}) {
+function createSelfDefense({ session, kernel = null, getKernel = null, getCapabilities = null, act = null, options = {} } = {}) {
   if (!session) throw new Error('createSelfDefense requires session');
+  const rawLeash = num(options.leashRadius);
+  const rawAttackTimeout = num(options.attackTimeoutMs);
+  const rawAttackRetry = num(options.attackRetryMs);
   const cfg = {
     checkMs: options.checkMs ?? DEFAULT_CHECK_MS,
     cooldownMs: options.cooldownMs ?? DEFAULT_COOLDOWN_MS,
@@ -321,6 +329,13 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
     lowHealth: options.lowHealth ?? DEFAULT_LOW_HEALTH,
     criticalHealth: options.criticalHealth ?? DEFAULT_CRITICAL_HEALTH,
     lowOxygen: options.lowOxygen ?? DEFAULT_LOW_OXYGEN,
+    counterAttack: options.counterAttack === true,
+    attackTimeoutMs: rawAttackTimeout !== null && rawAttackTimeout > 0
+      ? Math.min(rawAttackTimeout, 60000)
+      : DEFAULT_ATTACK_TIMEOUT_MS,
+    leashRadius: rawLeash !== null && rawLeash > 0 && rawLeash <= 8 ? rawLeash : DEFAULT_LEASH_RADIUS,
+    attackRetryMs: rawAttackRetry !== null && rawAttackRetry >= 0 ? rawAttackRetry : DEFAULT_ATTACK_RETRY_MS,
+    weapon: options.weapon ? String(options.weapon).trim() || null : null,
     now: typeof options.now === 'function' ? options.now : () => Date.now(),
     log: typeof options.log === 'function' ? options.log : () => {},
   };
@@ -330,10 +345,129 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
   let paused = null; // 被自保暂停的内核任务 { run_id, task, since }
   let clearSince = null; // 威胁首次解除的时间，用于 resumeDelayMs 观察窗口
   let lastResume = null;
+  let attacking = null; // 在途反击 { controller, anchor, target, startedAt }
+  let attackResult = null; // 最近一次反击结果（status().attack 与 last.attack 暴露）
+  let attackCooldownUntil = 0; // 反击失败后的冷却截止时间（ms）
+
+  function hasCapability(name) {
+    if (typeof getCapabilities !== 'function') return false;
+    let caps;
+    try {
+      caps = getCapabilities();
+    } catch (_) {
+      return false;
+    }
+    if (!caps) return false;
+    if (caps instanceof Set) return caps.has(name);
+    if (Array.isArray(caps)) return caps.includes(name);
+    return false;
+  }
+
+  function abortCounterAttack(reason) {
+    if (!attacking) return;
+    const { controller } = attacking;
+    if (!controller || controller.signal.aborted) return;
+    try {
+      controller.abort(reason);
+    } catch (_) {
+      // 忽略中止异常
+    }
+  }
+
+  function dispatchEscape(bot, threat) {
+    const target = escapeTarget(bot, threat, cfg);
+    if (target.via === 'swim' && typeof session.swim === 'function') {
+      session.swim(target).catch((err) => cfg.log(`self-defense swim failed: ${err && err.message}`));
+    } else if (typeof session.move === 'function') {
+      session.move(target).catch((err) => cfg.log(`self-defense move failed: ${err && err.message}`));
+    }
+    return target;
+  }
+
+  function startCounterAttack(bot, threat, nowMs) {
+    const p = bot && bot.entity && bot.entity.position;
+    const target = threat.nearest;
+    if (!p || !target || typeof act !== 'function') return null;
+    const controller = new AbortController();
+    const handle = {
+      controller,
+      anchor: { x: p.x, y: p.y, z: p.z },
+      target: { id: target.id, name: target.name },
+      startedAt: nowMs,
+    };
+    attacking = handle;
+    const run = async () => {
+      // 选武器复用 session.equip；装备失败不阻塞，用当前手持继续。
+      if (cfg.weapon && typeof session.equip === 'function') {
+        try {
+          await session.equip(cfg.weapon, 'hand');
+        } catch (_) {
+          // ignore
+        }
+      }
+      // meta.scope 传原始 scope：能力执行器 act 内部会 normalizeScope 成 attackRange 等字段。
+      return act('attack', { entity_id: target.id, timeout_ms: cfg.attackTimeoutMs }, {
+        signal: controller.signal,
+        scope: { attack_range: cfg.leashRadius },
+      });
+    };
+    Promise.resolve()
+      .then(run)
+      .then((res) => {
+        const killed = Boolean(res && res.killed === true);
+        finishCounterAttack(handle, {
+          target: { id: target.id, name: target.name },
+          killed,
+          swings: res && typeof res.swings === 'number' ? res.swings : 0,
+          via: res && res.via ? res.via : null,
+          outcome: killed ? 'killed' : 'alive',
+          at: cfg.now(),
+        });
+      })
+      .catch((err) => {
+        const abortReason = controller.signal.aborted ? (controller.signal.reason || 'cancelled') : null;
+        const code = err && err.code ? String(err.code) : null;
+        finishCounterAttack(handle, {
+          target: { id: target.id, name: target.name },
+          killed: false,
+          swings: 0,
+          via: null,
+          outcome: abortReason ? `aborted_${abortReason}` : (code || 'error'),
+          ...(code ? { error: code } : {}),
+          at: cfg.now(),
+        });
+      });
+    return { id: target.id, name: target.name };
+  }
+
+  function finishCounterAttack(handle, report) {
+    if (attacking !== handle) return;
+    attacking = null;
+    attackResult = report;
+    if (last) last.attack = report;
+    const nowMs = cfg.now();
+    if (report.killed) {
+      cfg.log(`self-defense counter-attack killed ${handle.target.name}#${handle.target.id} swings=${report.swings} via=${report.via || 'unknown'}`);
+      return;
+    }
+    attackCooldownUntil = nowMs + cfg.attackRetryMs;
+    cfg.log(`self-defense counter-attack failed ${handle.target.name}#${handle.target.id}: ${report.outcome}`);
+    // 威胁解除 / 升级由 tick 处理（升级时 tick 会立刻撤离），这里不重复发起。
+    if (report.outcome === 'aborted_clear' || report.outcome === 'aborted_escalation') return;
+    const bot = session.bot;
+    if (session.state !== 'connected' || session.dead || !bot) return;
+    if (session.motion && session.motion.requestId === 'self_defense') return;
+    const cur = assessThreat(bot, { ...cfg });
+    if (!cur) return;
+    const esc = dispatchEscape(bot, cur);
+    if (last) last.escape = esc;
+    cfg.log(`self-defense fallback escape after counter-attack failure: ${esc.via} -> ${esc.x},${esc.y},${esc.z}`);
+  }
 
   async function tick() {
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) {
+      if (attacking) abortCounterAttack('clear');
       submergedSince = null;
       clearSince = null;
       return null;
@@ -350,6 +484,16 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
     }
     const threat = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride });
     const nowMs = cfg.now();
+    // 在途反击的打断检查：威胁解除 / 优先级升级 / bot 被拖出牵引半径。
+    if (attacking) {
+      if (!threat) {
+        abortCounterAttack('clear');
+      } else if (threat.priority > PRIORITY_BANDS.defense) {
+        abortCounterAttack('escalation');
+      } else if (bot.entity && bot.entity.position && distance3(bot.entity.position, attacking.anchor) > cfg.leashRadius) {
+        abortCounterAttack('leash');
+      }
+    }
     if (!threat) {
       // 威胁解除：连续无威胁满 resumeDelayMs 且自保撤离已收口后，归还原任务（内核重新观察后继续）。
       if (clearSince === null) clearSince = nowMs;
@@ -375,6 +519,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
     if (last && nowMs - last.at < cfg.cooldownMs && threat.priority <= last.priority) return null;
     // 正在执行自保撤离时不重复发起移动；但威胁升级时可打断并重选撤离方向。
     if (session.motion && session.motion.requestId === 'self_defense' && !escalation) return null;
+    // 在途反击未结束时不重复发起；升级时已中止并在下方转撤离。
+    if (attacking && !escalation) return null;
 
     // 抢占身体（TASK-FRAMEWORK §7）：优先暂停内核任务（不取消，威胁解除后恢复并重新观察），
     // 内核不支持 pause 时回退旧的 stopAll 取消语义。
@@ -395,12 +541,35 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
     }
     if (typeof session.stop === 'function') session.stop();
 
-    const target = escapeTarget(bot, threat, cfg);
-    if (target.via === 'swim' && typeof session.swim === 'function') {
-      session.swim(target).catch((err) => cfg.log(`self-defense swim failed: ${err && err.message}`));
-    } else if (typeof session.move === 'function') {
-      session.move(target).catch((err) => cfg.log(`self-defense move failed: ${err && err.message}`));
+    // 自动反击骨架（默认关闭）：仅在显式开启、能力集含 attack、防御级威胁、目标在牵引半径内、
+    // 有实体 id 且不在失败冷却内时调能力层 attack；其余情况一律走原撤离。
+    const canCounterAttack = cfg.counterAttack
+      && typeof act === 'function'
+      && hasCapability('attack')
+      && threat.reason === 'hostile_nearby'
+      && threat.nearest
+      && threat.nearest.id !== undefined && threat.nearest.id !== null
+      && threat.nearest.distance <= cfg.leashRadius
+      && nowMs >= attackCooldownUntil;
+    if (canCounterAttack) {
+      const targetInfo = startCounterAttack(bot, threat, nowMs);
+      if (targetInfo) {
+        last = {
+          at: nowMs,
+          level: threat.level,
+          priority: threat.priority,
+          reason: threat.reason,
+          nearest: threat.nearest ? { name: threat.nearest.name, distance: threat.nearest.distance } : null,
+          target: null,
+          preempted,
+          ...(pausedInfo ? { paused: pausedInfo } : {}),
+          attack: { target: { id: targetInfo.id, name: targetInfo.name }, in_flight: true },
+        };
+        cfg.log(`self-defense ${threat.level}/${threat.reason}: counter-attack ${targetInfo.name}#${targetInfo.id}`);
+        return last;
+      }
     }
+    const target = dispatchEscape(bot, threat);
     last = {
       at: nowMs,
       level: threat.level,
@@ -434,6 +603,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
       last,
       paused: paused ? { run_id: paused.run_id, task: paused.task, since: paused.since } : null,
       last_resume: lastResume,
+      attack: attackResult,
     };
   }
 

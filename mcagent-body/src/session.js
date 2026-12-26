@@ -122,11 +122,21 @@ class Session {
     // G05/G09：常驻自保反射（L0/L1 后台，不调用模型、不依赖命令或任务内核）。
     // 通过 getKernel 延迟读取内核，使 server.js 在装配 taskRuntime 后无需重建会话。
     this.kernel = null;
+    // 自动反击骨架复用能力层：server.js 装配 taskRuntime 后挂上能力集与执行器 act（缺省不反击，只撤离）。
+    this.capabilities = null;
+    this.capabilityAct = null;
     this.selfDefenseEnabled = options.selfDefense !== false;
     this.selfDefense = this.selfDefenseEnabled
       ? createSelfDefense({
         session: this,
         getKernel: () => this.kernel,
+        getCapabilities: () => this.capabilities,
+        act: (name, params, meta) => {
+          if (typeof this.capabilityAct !== 'function') {
+            return Promise.reject(Object.assign(new Error('capability_unavailable'), { code: 'capability_unavailable' }));
+          }
+          return this.capabilityAct(name, params, meta);
+        },
         options: {
           checkMs: options.selfDefenseCheckMs,
           cooldownMs: options.selfDefenseCooldownMs,
@@ -136,6 +146,11 @@ class Session {
           criticalHealth: options.selfDefenseCriticalHealth,
           lowOxygen: options.selfDefenseLowOxygen,
           resumeDelayMs: options.selfDefenseResumeDelayMs,
+          counterAttack: options.selfDefenseCounterAttack,
+          attackTimeoutMs: options.selfDefenseAttackTimeoutMs,
+          leashRadius: options.selfDefenseLeashRadius,
+          attackRetryMs: options.selfDefenseAttackRetryMs,
+          weapon: options.selfDefenseWeapon,
           now: options.selfDefenseNow,
           log: this.log,
         },
@@ -465,6 +480,7 @@ class Session {
       last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
       self_defense_paused: this.selfDefense ? this.selfDefense.status().paused : null,
       last_self_defense_resume: this.selfDefense ? this.selfDefense.status().last_resume : null,
+      self_defense_attack: this.selfDefense ? this.selfDefense.status().attack : null,
     };
   }
 

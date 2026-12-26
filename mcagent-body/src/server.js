@@ -302,6 +302,12 @@ function main() {
   }
 
   const { createBot } = require('@wp2508/mineflayer');
+  const envNumber = (name) => {
+    const raw = process.env[name];
+    if (raw === undefined || raw === '') return undefined;
+    const n = Number(raw);
+    return Number.isFinite(n) ? n : undefined;
+  };
   const session = createSession({
     host: process.env.MC_HOST || '127.0.0.1',
     port: Number(process.env.MC_PORT || 25575),
@@ -309,6 +315,12 @@ function main() {
     auth: process.env.MC_AUTH || 'offline',
     version: process.env.MC_VERSION || '26.3',
     autoReconnect: process.env.MC_RECONNECT !== 'false',
+    // 自动反击骨架默认关闭；隔离服验证时用 MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=true 显式开启（还需能力集含 attack）。
+    selfDefenseCounterAttack: process.env.MCAGENT_SELF_DEFENSE_COUNTER_ATTACK === 'true',
+    selfDefenseAttackTimeoutMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_TIMEOUT_MS'),
+    selfDefenseLeashRadius: envNumber('MCAGENT_SELF_DEFENSE_LEASH_RADIUS'),
+    selfDefenseAttackRetryMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS'),
+    selfDefenseWeapon: process.env.MCAGENT_SELF_DEFENSE_WEAPON || undefined,
     createBot,
     log: (msg) => console.log(`[body] ${msg}`),
   });
@@ -319,6 +331,9 @@ function main() {
   });
   // 常驻自保反射通过 getKernel 读取任务内核，威胁时在动作前抢占身体（停内核任务）。
   session.kernel = taskRuntime.kernel;
+  // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
+  session.capabilities = taskRuntime.capabilities;
+  session.capabilityAct = taskRuntime.executor.act;
   const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs });
   server.listen(port, host, () => {
     console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);
