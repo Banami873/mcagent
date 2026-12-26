@@ -320,6 +320,8 @@ test('woodcut.gather 校验语义参数并只砍授权区域内指定树种，�
   assert.ok(w.world.calls.some((c) => c[0] === 'move' && c[1].range === 1 && String(c[1].request_id || '').startsWith('collect:')));
   assert.ok(!w.world.calls.some((c) => c[0] === 'move' && c[1].x === 10));
   assert.ok(w.world.calls.some((c) => c[0] === 'move' && c[1].range === 2));
+  const standMoves = w.world.calls.filter((c) => c[0] === 'move' && c[1].range === 2);
+  assert.ok(standMoves.every((c) => c[1].y === 64), '按树干底部高度站位，不按上层原木高度');
   assert.deepEqual(Object.keys(w.world.botEntities), [], '掉落物已拾取');
 });
 

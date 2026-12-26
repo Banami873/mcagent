@@ -87,6 +87,7 @@ function registerWoodcutGather(registry) {
       const state = ctx.shared;
       if (!Number.isInteger(state.cut) || state.cut < 0) state.cut = 0;
       if (!Array.isArray(state.tree)) state.tree = null;
+      if (!Number.isFinite(state.standY)) state.standY = null;
 
       const scanParams = species
         ? { min: region.min, max: region.max, blocks: [species], count: 128 }
@@ -149,7 +150,10 @@ function registerWoodcutGather(registry) {
             .map((p) => hitByKey.get(posKey(p)))
             .filter(Boolean)
             .map((p) => ({ x: p.x, y: p.y, z: p.z }));
-          if (state.tree.length === 0) state.tree = null;
+          if (state.tree.length === 0) {
+            state.tree = null;
+            state.standY = null;
+          }
         }
         if (hits.length === 0) {
           if (state.cut >= targetCount) {
@@ -179,12 +183,15 @@ function registerWoodcutGather(registry) {
         if (!state.tree) {
           const seed = hits.slice().sort(byDist)[0];
           state.tree = treeComponent(hits, seed);
+          // 站在树干底部那层砍，上层原木靠触及距离够到；不能按原木自身高度站位。
+          state.standY = Math.min(...state.tree.map((p) => p.y));
           guard.checkpoint(`tree:${seed.x},${seed.y},${seed.z}:${state.tree.length}:${state.cut}`);
         }
         const treeKeys = new Set(state.tree.map(posKey));
         const candidates = hits.filter((h) => treeKeys.has(posKey(h)));
         if (candidates.length === 0) {
           state.tree = null;
+          state.standY = null;
           guard.checkpoint(`tree_cleared:${state.cut}`);
           return undefined;
         }
@@ -194,7 +201,7 @@ function registerWoodcutGather(registry) {
 
         const moved = await ctx.act('move', {
           x: target.x,
-          y: target.y,
+          y: Number.isFinite(state.standY) ? state.standY : target.y,
           z: target.z,
           range: 2,
           timeout_ms: 20000,
@@ -247,7 +254,10 @@ function registerWoodcutGather(registry) {
           if (err && err.code === 'block_missing') {
             if (Array.isArray(state.tree)) {
               state.tree = state.tree.filter((p) => posKey(p) !== posKey(targetPos));
-              if (state.tree.length === 0) state.tree = null;
+              if (state.tree.length === 0) {
+                state.tree = null;
+                state.standY = null;
+              }
             }
             guard.checkpoint(`gone:${target.x},${target.y},${target.z}:${state.cut}`);
             return undefined;
@@ -258,7 +268,10 @@ function registerWoodcutGather(registry) {
         state.cut += 1;
         if (Array.isArray(state.tree)) {
           state.tree = state.tree.filter((p) => posKey(p) !== posKey(targetPos));
-          if (state.tree.length === 0) state.tree = null;
+          if (state.tree.length === 0) {
+            state.tree = null;
+            state.standY = null;
+          }
         }
         ctx.progress({
           step: 'cut',
