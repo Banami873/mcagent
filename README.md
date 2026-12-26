@@ -12,7 +12,6 @@
 - 三个代码仓库各自独立：`astrbot-plugin`（AstrBot 插件）、`fabric-mod`（Fabric 模组）、根仓（含 `mcagent-body` 执行层与文档）。`astrbot-plugin` 配置了 post-commit 钩子，每次提交（不分分支）都会把改动同步到本机 AstrBot 插件目录（只同步文件、不重载插件）。
 - **执行层已落地**：`mcagent-body` 实现了 L1 原子能力、11 个 L2 基本动作、6 个内置任务（`move.to`、`inventory.unload`、`woodcut.gather`、`terrain.flatten`、`build.structure`、`craft.item`）和任务内核；另有常驻自保反射（默认撤离，自动反击需显式开启）。模型主入口是 `mc_actions` / `mc_do` / `mc_observe` / `mc_task`，`mc_character` 为过渡保留入口。
 - **并发与契约约束**：任务在跑或被自保占用时，模型直接发的单步写动作会被拒绝并告知占用者；容器操作要先 `open` 拿窗口编号再取放关闭；需要工作台的 3×3 配方要显式指定工作台位置或搜索半径，2×2 手搓不受限。
-- **外部工具接入**：插件新增默认关闭的 MCP 薄策略门（`mcp.enabled` 默认 false）；开启后借助 AstrBot 原生 MCP 客户端按服务器/工具白名单放行外部 `mcp__` 工具，默认仅管理员可见，不改动现有 `mc_*` 工具与审批逻辑。说明见 [`docs/features/mono-gameplay/EXTERNAL-MCP-TOOLS.md`](docs/features/mono-gameplay/EXTERNAL-MCP-TOOLS.md)。
 - **验证口径**：各包单测与实机记录持续更新，具体最近验证结果看 [`docs/features/mono-gameplay/dev-log.md`](docs/features/mono-gameplay/dev-log.md) 与 [`TODO.md`](docs/features/mono-gameplay/TODO.md)，不写死容易过期的测试计数。架构审查与重构记录见 `docs/features/mono-gameplay/ARCH-REFACTOR-REPORT-2026-12-26.md` 和 `ARCH-REFACTOR-PLAN-2026-12-26.md`。
 - 部署：`docs/deploy-minekuai.md`；早期基线验收要求见 `docs/progress-2026-12-18.md`（历史快照，其中测试数字与状态不代表当前代码）。
 
