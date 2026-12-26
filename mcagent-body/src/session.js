@@ -985,7 +985,7 @@ class Session {
         }
         // 封闭空间里 A* 实测只发 status:"timeout" 且 path 为空（不发 noPath）；
         // 重试 1 次仍为空即判为不可达，避免白等超时。
-        if (results.status === 'timeout' && emptyPath) {
+        if (emptyPath && results.status !== 'success') {
           const dist = trueDistance();
           if (dist !== null && dist <= range + 1e-6) {
             finish('arrived', { distance: round(dist) });
@@ -1021,6 +1021,14 @@ class Session {
       };
 
       motion.cancel = (reason) => finish(motionResult(reason));
+
+      // 已在范围内直接算到达：角色站在耕地等非整格高方块上时脚底 floor(y) 会落在方块内部，
+      // pathfinder 无法从该节点正常寻路，会一直卡到超时/stuck。
+      const initialDistance = trueDistance();
+      if (initialDistance !== null && initialDistance <= range + 1e-6) {
+        finish('arrived', { distance: round(initialDistance) });
+        return;
+      }
 
       try {
         bot.on('goal_reached', onGoalReached);

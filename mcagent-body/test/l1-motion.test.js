@@ -290,6 +290,26 @@ test('/walk_through_door 远处拒绝、非门方块拒绝、门开不了返回 
   assert.equal(res.passed, false);
 });
 
+test('/move 目标已在范围内直接到达，不触发寻路', async () => {
+  const { session, bot } = make();
+  bot.entity.position = { x: 0.5, y: 64, z: 0.5 };
+  const res = await session.move({ x: 1, y: 64, z: 0, range: 2, timeout_ms: 1000, request_id: 'near-1' });
+  assert.equal(res.result, 'arrived');
+  assert.equal(res.request_id, 'near-1');
+  assert.equal(bot.pathfinder.goalCalls.length, 0);
+  assert.equal(session.status().motion, null);
+});
+
+test('/move 空路径非成功状态（partial）重试一次后收口 no_path', async () => {
+  const { session, bot } = make();
+  const p = session.move({ x: 50, y: 64, z: 0, range: 1, timeout_ms: 2000, request_id: 'empty-path' });
+  bot.emit('path_update', { status: 'partial', path: [] });
+  await wait(20);
+  bot.emit('path_update', { status: 'partial', path: [] });
+  const res = await p;
+  assert.equal(res.result, 'no_path');
+});
+
 test('/swim 水平已对齐但目标在上方时继续上浮直到进入范围', async () => {
   const { session, bot } = make();
   bot.controls = {};
