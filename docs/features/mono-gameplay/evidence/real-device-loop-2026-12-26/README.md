@@ -39,7 +39,7 @@
 
 ## 已知小问题
 
-- 被 `stop` 叫停的任务在插件任务表里 `status=stopped` 而 `run_status` 仍为 `running`（`task_status` 会显示“后端 running”），因为后台轮询只回写活跃任务；不影响取消与恢复。
+- 被 `stop` 叫停的任务在插件任务表里 `status=stopped` 而 `run_status` 仍为 `running`（`task_status` 会显示“后端 running”），因为后台轮询只回写活跃任务；不影响取消与恢复。已修复（插件仓 `c391d09`）：轮询与 `task_status` 会把已叫停任务的后端状态同步为 `cancelled`，未实机复验。
 
 ## 环境收尾
 

@@ -43,7 +43,7 @@
     ]
   },
   "known_minor_issues": [
-    "stopped task keeps run_status=running in plugin task table (poll only syncs active tasks)"
+    "stopped task keeps run_status=running in plugin task table (poll only syncs active tasks) - fixed in plugin commit c391d09, unit-tested, not re-verified on device"
   ],
   "evidence": {
     "stop_both_coexist_2109": {
