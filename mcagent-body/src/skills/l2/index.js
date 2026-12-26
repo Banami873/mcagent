@@ -79,6 +79,54 @@ function createL2Actions(options = {}) {
   if (typeof act !== 'function') throw new TaskError('invalid_kernel', 'createL2Actions 需要 act');
   const reach = options.reach === undefined ? 4.5 : options.reach;
   const state = { window: null, openedAt: null };
+  const watchedBots = new WeakSet();
+
+  const clearWindow = () => {
+    state.window = null;
+    state.openedAt = null;
+  };
+
+  const watchBot = (bot) => {
+    if (!bot || typeof bot.on !== 'function' || watchedBots.has(bot)) return;
+    watchedBots.add(bot);
+    const clearIfCurrent = (win) => {
+      if (session.bot && session.bot !== bot) return;
+      if (win !== undefined && win !== null && win !== state.window) return;
+      clearWindow();
+    };
+    bot.on('end', () => clearIfCurrent());
+    bot.on('death', () => clearIfCurrent());
+    bot.on('windowClose', (win) => {
+      if (session.bot && session.bot !== bot) return;
+      if (win && win !== state.window) return;
+      const target = win || state.window;
+      if (target && bot.currentWindow === target) bot.currentWindow = null;
+      clearWindow();
+    });
+  };
+
+  const containerBot = () => {
+    const bot = session && session.bot;
+    if (!bot || (session.state !== undefined && session.state !== 'connected')) {
+      clearWindow();
+      throw new TaskError('not_connected', '角色未连接');
+    }
+    if (session.dead) {
+      clearWindow();
+      throw new TaskError('dead', '角色已死亡，无法操作容器');
+    }
+    watchBot(bot);
+    return bot;
+  };
+
+  const currentWindowOf = (bot) => {
+    const open = bot.currentWindow || null;
+    if (state.window && open !== state.window) {
+      clearWindow();
+      throw new TaskError('no_open_window', '窗口已关闭或失效，请重新打开容器');
+    }
+    return open || state.window || null;
+  };
 
   const impl = {
     async go_to(params, meta) {
@@ -152,6 +200,7 @@ function createL2Actions(options = {}) {
       assertBlockWritable(scope, pos, String(block.name || ''), '打开');
       const name = normalizeBlockName(block.name);
       const window = await openBlockWindow(bot, block, pos);
+      watchBot(bot);
       state.window = window;
       state.openedAt = { pos, block: name, at: Date.now() };
       return { target: { ...pos, block: name }, window: summarizeWindow(window) };
@@ -161,10 +210,10 @@ function createL2Actions(options = {}) {
       const item = typeof params.item === 'string' ? params.item.trim() : '';
       if (!item) throw new TaskError('invalid_params', 'take 需要 item');
       const count = readCount(params, 1);
-      const bot = requireBot(session);
-      const window = bot.currentWindow || state.window;
+      const bot = containerBot();
+      const window = currentWindowOf(bot);
+      if (!window) throw new TaskError('no_open_window', '没有已打开的容器或站点');
       const res = await takeFromWindow(bot, session, window, item, count);
-      if (state.window) state.window = window;
       return res;
     },
 
@@ -172,8 +221,9 @@ function createL2Actions(options = {}) {
       const item = typeof params.item === 'string' ? params.item.trim() : '';
       if (!item) throw new TaskError('invalid_params', 'put 需要 item');
       const count = readCount(params, 1);
-      const bot = requireBot(session);
-      const window = bot.currentWindow || state.window;
+      const bot = containerBot();
+      const window = currentWindowOf(bot);
+      if (!window) throw new TaskError('no_open_window', '没有已打开的容器或站点');
       const res = await putToWindow(bot, session, window, item, count);
       return res;
     },
@@ -222,9 +272,9 @@ function createL2Actions(options = {}) {
     },
 
     async close(_params, _meta) {
-      const bot = requireBot(session);
-      const win = bot.currentWindow || state.window;
-      if (!win) return { closed: false, note: '当前没有打开的窗口' };
+      const bot = containerBot();
+      if (!bot.currentWindow && !state.window) return { closed: false, note: '当前没有打开的窗口' };
+      const win = currentWindowOf(bot);
       const type = win.type || null;
       if (typeof bot.closeWindow === 'function') {
         await bot.closeWindow(win);
@@ -233,8 +283,7 @@ function createL2Actions(options = {}) {
       } else {
         throw new TaskError('capability_unavailable', '执行器不支持关闭窗口');
       }
-      state.window = null;
-      state.openedAt = null;
+      clearWindow();
       return { closed: true, window_type: type };
     },
 
