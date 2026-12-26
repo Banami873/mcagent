@@ -19,6 +19,8 @@ const DEFAULT_CRITICAL_HEALTH = 6;
 const DEFAULT_LOW_OXYGEN = 8;
 const DEFAULT_OXYGEN_FULL_MS = 15000; // 原版水下 300 tick 耗尽空气，oxygenLevel 量程 0..20
 const FALLBACK_SCAN_DEPTH = 64; // fallback 向下找地面时的最大下探格数
+const DEFAULT_SHORE_SCAN = 8; // 溺水找岸：水平向外扫描的最大半径（格）
+const DEFAULT_SHORE_MAX_DROP = 6; // 溺水找岸：岸格最多可比水面低多少格（更低通常是水底，不算岸）
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -140,6 +142,59 @@ function groundBelow(bot, x, y, z) {
   return null;
 }
 
+// 溺水找岸：以水面高度为基准，按环从近到远找第一处可站立、且上方通空（非液体/非实心/非危险）的干爽岸格。
+// 复用 landingSafe（脚/头可站、脚底实心支撑、排除液体与危险方块）与 hazard_blocks 常量；找不到返回 null。
+function shoreTarget(bot, options = {}) {
+  if (!bot || typeof bot.blockAt !== 'function') return null;
+  const p = bot.entity && bot.entity.position;
+  if (!p) return null;
+  let Vec3;
+  try {
+    ({ Vec3 } = require('vec3'));
+  } catch (_) {
+    return null;
+  }
+  const surfaceY = Number.isFinite(options.surfaceY) ? Math.floor(options.surfaceY) : Math.floor(p.y);
+  const maxDistance = options.maxShoreDistance ?? DEFAULT_SHORE_SCAN;
+  const maxDrop = options.maxShoreDrop ?? DEFAULT_SHORE_MAX_DROP;
+  const fx = Math.floor(p.x);
+  const fz = Math.floor(p.z);
+  const openAbove = (x, y, z) => {
+    for (let yy = y + 2; yy <= surfaceY + 1; yy += 1) {
+      let b;
+      try {
+        b = bot.blockAt(new Vec3(x, yy, z));
+      } catch (_) {
+        return false;
+      }
+      if (!b) return false;
+      const name = blockName(b);
+      if (LIQUID_BLOCKS.has(name) || HAZARD_BLOCKS.has(name)) return false;
+      if (!isPassableBlock(b)) return false;
+    }
+    return true;
+  };
+  let best = null;
+  for (let r = 1; r <= maxDistance; r += 1) {
+    for (let dx = -r; dx <= r; dx += 1) {
+      for (let dz = -r; dz <= r; dz += 1) {
+        if (Math.max(Math.abs(dx), Math.abs(dz)) !== r) continue;
+        const cx = fx + dx;
+        const cz = fz + dz;
+        for (let y = surfaceY; y >= surfaceY - maxDrop; y -= 1) {
+          if (landingSafe(bot, cx, y, cz) !== true) continue;
+          if (!openAbove(cx, y, cz)) break;
+          const dist = Math.hypot(dx, dz);
+          if (!best || dist < best.dist) best = { x: cx, y, z: cz, dist };
+          break;
+        }
+      }
+    }
+    if (best) break; // 最近一圈找到即停
+  }
+  return best ? { x: best.x, y: best.y, z: best.z } : null;
+}
+
 // 纯函数：根据威胁算确定性撤离目标；溺水向上浮，其余沿远离最近威胁的水平方向。
 // 主方向落点危险/悬空时，按 ±45°/±90°/±135°/180° 依次找第一个安全落点；全不安全退回主方向（不阻塞逃生）。
 function escapeTarget(bot, threat, options = {}) {
@@ -167,6 +222,20 @@ function escapeTarget(bot, threat, options = {}) {
         for (let i = 0; i < 24 && isWaterAt(yy); i++) yy += 1;
         if (yy > p.y + 4 && !isWaterAt(yy)) targetY = yy;
       }
+    }
+    // 附近有干爽岸格时直接游向岸（上浮 + 水平到岸，出水后落到岸上）；没有岸才原地垂直上浮。
+    const shore = shoreTarget(bot, { surfaceY: Math.floor(targetY) });
+    if (shore) {
+      return {
+        via: 'swim',
+        x: shore.x + 0.5,
+        y: shore.y,
+        z: shore.z + 0.5,
+        range: 0.8,
+        timeout_ms: 8000,
+        request_id: 'self_defense',
+        shore,
+      };
     }
     return { via: 'swim', x: p.x, y: targetY, z: p.z, range: 1, timeout_ms: 8000, request_id: 'self_defense' };
   }

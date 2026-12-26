@@ -555,3 +555,80 @@ test('常驻自保：内核不支持 pause 时回退 stopAll 取消', async () =
   assert.equal(act.paused, undefined);
   assert.equal(defense.status().paused, null);
 });
+
+test('escapeTarget 溺水附近有岸时直接游向最近岸格（不再原地垂直上浮）', () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.entity = { position: { x: 0.5, y: 60, z: 0.5 } };
+  // 水柱 y=60..69（水面在 y=70）；岸在 (2,0) 列：y=69 草方块，y=70/71 空气
+  bot.blockAt = (pos) => {
+    const x = Math.round(pos.x);
+    const y = Math.round(pos.y);
+    const z = Math.round(pos.z);
+    if (x === 2 && z === 0 && y === 69) return realBlock('grass_block');
+    if (y >= 70) return realBlock('air');
+    return realBlock('water');
+  };
+  const t = assessThreat(bot);
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.via, 'swim');
+  assert.equal(esc.x, 2.5, '应瞄准最近岸格中心 x');
+  assert.equal(esc.z, 0.5, '应瞄准最近岸格中心 z');
+  assert.equal(esc.y, 70, '目标高度为岸格脚底 y');
+});
+
+test('escapeTarget 溺水四周无岸（全是水）时退回原地垂直上浮', () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.entity = { position: { x: 0.5, y: 60, z: 0.5 } };
+  bot.blockAt = (pos) => realBlock(Math.round(pos.y) >= 70 ? 'air' : 'water');
+  const t = assessThreat(bot);
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.via, 'swim');
+  assert.equal(esc.x, 0.5);
+  assert.equal(esc.z, 0.5);
+  assert.equal(esc.y, 70);
+});
+
+test('escapeTarget 溺水时水下空腔不算岸（上方被水封住），仍垂直上浮', () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.entity = { position: { x: 0.5, y: 60, z: 0.5 } };
+  // 岸列 (2,0) 在 y=65 有草方块 + y=66/67 空腔，但 y=68/69 仍是水（封住，游不进去）
+  bot.blockAt = (pos) => {
+    const x = Math.round(pos.x);
+    const y = Math.round(pos.y);
+    const z = Math.round(pos.z);
+    if (x === 2 && z === 0) {
+      if (y === 65) return realBlock('grass_block');
+      if (y === 66 || y === 67) return realBlock('air');
+      if (y === 68 || y === 69) return realBlock('water');
+    }
+    return realBlock(y >= 70 ? 'air' : 'water');
+  };
+  const t = assessThreat(bot);
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.via, 'swim');
+  assert.equal(esc.x, 0.5);
+  assert.equal(esc.z, 0.5);
+  assert.equal(esc.y, 70);
+});
+
+test('常驻自保：溺水且有岸时把岸格中心作为 swim 目标', async () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.entity = { position: { x: 0.5, y: 60, z: 0.5 } };
+  bot.blockAt = (pos) => {
+    const x = Math.round(pos.x);
+    const y = Math.round(pos.y);
+    const z = Math.round(pos.z);
+    if (x === 2 && z === 0 && y === 69) return realBlock('grass_block');
+    if (y >= 70) return realBlock('air');
+    return realBlock('water');
+  };
+  const session = fakeSession(bot);
+  const defense = createSelfDefense({ session, kernel: fakeKernel(), options: {} });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'drowning');
+  assert.equal(act.target.via, 'swim');
+  assert.equal(session.calls.swim.length, 1);
+  assert.equal(session.calls.swim[0].x, 2.5);
+  assert.equal(session.calls.swim[0].z, 0.5);
+  assert.equal(session.calls.swim[0].y, 70);
+});
