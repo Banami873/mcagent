@@ -1418,3 +1418,19 @@
   - `mcagent-body/README.md`：新增 L2 参数约定小节并更新 `craft.item` 说明。
 - **验证**：sidecar 相关测试 `l2-actions`、`capabilities`、`capabilities-inspect-craft`、`tasks-craft`、`tasks-builtins`、`l1-routes`、`server`、`tasks-terrain`、`tasks-build` 117 pass / 0 fail；`primitives`/`smelt-provision`/`session` 39 pass / 0 fail。插件 `pytest tests/test_skills.py` 82 passed。未实机验证。
 - **回退**：分别 `git revert` 根仓与插件仓本次提交（依赖上一包 cb2493d，需按逆序回退）。
+
+### 文档同步工作包（2026-12-26）
+
+- **依据**：按审查报告 F 节文档漂移清单逐项对照当前代码修订，并随包写入的 L1/L2 新契约做交叉核对。原则：写行为与前提、不写易过期的测试总数，不把已 stash 的 pvp 未提交特性（`use_pvp`/`pvp.js`/`custom-pvp`）写成现状。
+- **修订文件**：
+  - `TASK-FRAMEWORK.md`：§7 仲裁规则改写为「内核任务优先级抢占 + 自保 `pause`/`resume` + 单步写准入门禁 + 中断现场清理」的实际行为；§8 能力清单去掉已过时的「方块/战斗当前缺失」，补 `smelt` 现状与统一回执约定；§9 改为过渡期双入口事实（`mc_do` 可见 L2 写动作、`mc_character` 过渡冻结新增，写动作受准入约束）；§10 表格逐项标注已注册/计划项，修正 `inventory.unload`（实际按授权丢弃腾位、非存箱子）、`terrain.flatten` v2 流程与 `combat.defend`（由自保反射承担、不任务化）。
+  - `mcagent-body/README.md`：`/status` 补自保字段、补写入口准入 409 规则、能力节补 `{ok, reason, state}`/`confirmed`/显式 `item`/`attack` 参数说明、环境变量补 5 个 `MCAGENT_SELF_DEFENSE_*`、依赖节补实际加载的 5 个生态插件并说明不含 custom-pvp。
+  - `TODO.md`：顶部状态段与 A 节隔离测试服条更新（已多次实机自测；本轮重构后的实机复测未做），去掉写死的 142/317 计数；T2/T3/T4、M1/M2 括注按 dev-log 已发生的冒烟与实机情况改写，`smelt` 标为原语已封装未实机。
+  - 根 `README.md`：去掉模组「假人执行器」职责字样，当前状态段更新为 2026-12-26（三仓、mcagent-body 主执行后端、6 任务 11 L2 动作、准入与显式参数、验证口径指向 dev-log）。
+  - `docs/dev-conventions.md`：原则二.1 改为过渡期现状（优先注册任务，`mc_do` 可用 L2 写动作但受空闲准入约束，`mc_character` 过渡冻结新增），保留「机械循环/核对交给脚本、不让模型逐格微操」原则。
+  - `ARCHITECTURE.md`：§1、§2、§8 加现状注（执行后端为 mcagent-body 非 MCC 默认、模型主入口为四个元工具、模组不跑假人、A 版权限与交付表为历史快照）。
+  - `HIGH-LEVEL-TOOLS-PLAN.md`：新增落地状态核对小节（6 个已注册任务 vs 未注册任务清单、防御与熔炼边界），修正 `combat.defend` 行、P4 首句与熔炼缺口行。
+  - `TERRAIN-FLATTEN.md`：新增 6.2 节「暂停、恢复与世界重观察」（每次进入主流程新建 grid、置 stale 整区重查，共享状态只保留记账）。
+- **报告入库**：将此前未跟踪的 `ARCH-AUDIT-2026-12-26.md` 与 `ARCH-REFACTOR-REPORT-2026-12-26.md` 补加「历史快照/实施已完成」说明后一并提交，并在 `ARCH-REFACTOR-PLAN-2026-12-26.md` 工作包表加完成进度注记。报告 7.3 提到的 23 行映射表当时只在对话给出未落正文，已注明以代码为准。
+- **验证**：纯文档改动，未跑测试；核对过链接相对路径与当前代码事实（依赖、环境变量、`/status` 字段、`pause` 语义、`stale` 重观察）。
+- **回退**：`git revert` 本次文档提交。

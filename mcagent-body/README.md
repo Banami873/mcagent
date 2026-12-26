@@ -11,7 +11,7 @@
 | 路由 | 语义 |
 |---|---|
 | `GET /health` | 进程存活、版本、会话状态 |
-| `GET /status` | 连接/角色/坐标/生命/饥饿/游戏模式、在线名单、断线原因、`manual_exit`、`last_exit_at`/`last_exit_reason`、当前移动请求 |
+| `GET /status` | 连接/角色/坐标/生命/饥饿/游戏模式、在线名单、断线原因、`manual_exit`、`last_exit_at`/`last_exit_reason`、当前移动请求，以及自保状态 `last_self_defense`、`self_defense_paused`、`last_self_defense_resume`、`self_defense_attack` |
 | `POST /chat` | `{text, request_id}`，以玩家身份发言 |
 | `POST /move` | `{x, y, z, range?, timeout_ms?, request_id?}`，导航到目标附近；到达由 pathfinder 的 `goal_reached` 事件判定，返回到达/被叫停/超时/断线 |
 | `POST /stop` | 取消在途导航（`pathfinder.stop()` + `pathfinder.setGoal(null)`，走上游 `fullStop` 清控制状态并归零水平速度），幂等 |
@@ -29,11 +29,16 @@
 
 未知路径一律 `404 unknown_path`；方法不匹配 `405`；请求体上限 8 KB；非回环来源 `403`。
 
+**写入口准入**：12 个 L1 写路由（`/turn`、`/swim`、`/shield`、`/walk_through_door`、`/sort`、`/equip`、`/toss`、`/eat`、`/interact`、`/follow`、`/flee` 等直接改身体或世界的入口）和 `/l2/run` 里的写动作（除 `observe` 外的动作）在执行前先查任务内核：有任务正在跑时返回 `409`，错误体为 `{ error: 'busy', reason, active }` 并带上占用任务名等信息；自保暂停期间同样拒绝并标明是自保占用。空闲时照常执行，单步写不抢占低优先级任务。`/stop`、`/quit`、`/login`、`/tasks/run`、`/tasks/cancel`、`/chat` 不受这道门禁限制。
+
 ## 能力（`src/capabilities/`）
 
 - 基础能力（默认启用）：`move, follow, flee, swim, walk_through_door, turn, shield, interact, inventory, sort, equip, toss, eat`。
-- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。
+- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。其中 `smelt`（熔炉烧炼）已实现并有单测，但尚未做实机验证。
+- **统一回执**：23 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
+- **完成确认与动作成功分开**：`collect`（拾取）、`interact`（交互）、`follow`（跟随）、`eat`（进食）、`sort`（整理）会等一小段物理证据（几百毫秒到 1.5 秒内）并在 `state.confirmed` 如实标注是否观察到预期变化（背包增量、方块属性变化、靠近目标、食物消耗、背包快照变化）。等不到证据时 `confirmed: false`，但 `ok` 仍为 `true`、不抛错——它只表示「做了，但截止时没确认到结果」，调用方决定是否重试。`dig`、`place`、`toss` 本来就做结果核对，不一致仍抛 `verification_failed`。
 - `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
+- `place` 必须显式给 `item` 并与主手一致；`select_tool` 参数为方块坐标与可选 `require_harvest`；`attack` 参数为目标实体编号 `entity_id` 与可选 `timeout_ms`（只打防御半径内敌对生物；当前版本没有 `use_pvp` 参数，`mineflayer-pvp` 只是底层可选库）。
 - 权限范围 `scope`：`regions`、`places`、`allowedBlocks`、`protectedBlocks`、`allowDiscard`、`discardItems`、`attackRange`；写动作前校验，越界/受保护返回 `out_of_scope` / `protected_block` / `block_not_allowed`。
 
 ## L2 基本动作与参数约定（`/l2/run`）
@@ -78,13 +83,13 @@ node --test test/<相关>.test.js   # 定向单测，替身会话，不连服务
 npm start              # 默认连 127.0.0.1:25575，角色 Mono_official，协议版本 26.3
 ```
 
-环境变量：`BODY_PORT`（默认 8765）、`BODY_HOST`（只允许回环）、`MC_HOST`、`MC_PORT`、`MC_USERNAME`、`MC_AUTH`（`offline`）、`MC_VERSION`（默认 `26.3`；实测 `version: false` 自动探测会直接断线）、`MC_RECONNECT`、`MCAGENT_CAPABILITIES`（逗号分隔，默认仅基础能力；要跑任务需显式启用 `scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt` 中所需项，例如 `move,follow,flee,swim,walk_through_door,turn,shield,interact,inventory,sort,equip,toss,eat,scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt`）。
+环境变量：`BODY_PORT`（默认 8765）、`BODY_HOST`（只允许回环）、`MC_HOST`、`MC_PORT`、`MC_USERNAME`、`MC_AUTH`（`offline`）、`MC_VERSION`（默认 `26.3`；实测 `version: false` 自动探测会直接断线）、`MC_RECONNECT`、`MCAGENT_CAPABILITIES`（逗号分隔，默认仅基础能力；要跑任务需显式启用 `scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt` 中所需项，例如 `move,follow,flee,swim,walk_through_door,turn,shield,interact,inventory,sort,equip,toss,eat,scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt`）。自保相关开关（默认纯撤离、不反击）：`MCAGENT_SELF_DEFENSE_COUNTER_ATTACK`（只有设为 `'true'` 才开启自动反击，且能力集必须含 `attack`）、`MCAGENT_SELF_DEFENSE_ATTACK_TIMEOUT_MS`（单次攻击超时，缺省 5000）、`MCAGENT_SELF_DEFENSE_LEASH_RADIUS`（追击牵引半径，超出即撤离）、`MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS`（未击杀后的重试冷却）、`MCAGENT_SELF_DEFENSE_WEAPON`（反击前先装备到主手的武器名，装备失败不阻塞反击）。
 
 启动前确认 8765 空闲：MCC 的桥接会占用同一端口，需先停 `Mcc.Cli.exe`。启动前也要确认测试服里没有残留的同名会话（同一时间只允许一个 mono 在线）。
 
 ## 依赖
 
-`@wp2508/mineflayer@4.42.10`（自带 26.3/协议 777 修补栈，`testedVersions` 含 `26.3`）+ `mineflayer-pathfinder@2.4.5`，均为 MIT。清单与切回官方包的条件见 [THIRD-PARTY.md](THIRD-PARTY.md)。
+核心连接为 `@wp2508/mineflayer@4.42.10`（自带 26.3/协议 777 修补栈，`testedVersions` 含 `26.3`）与 `mineflayer-pathfinder@2.4.5`。会话启动时还会加载以下生态插件（各自版本锁定见 `package.json`，均为 MIT）：`mineflayer-tool`（自动选工具）、`mineflayer-collectblock`（掉落物拾取）、`mineflayer-pvp`（底层攻击辅助库，未引入额外 PVP 策略模块）、`mineflayer-armor-manager`（护甲管理）、`mineflayer-auto-eat`（自动进食）。后五者加载失败只记日志、不直接让进程崩溃，但对应能力在调用时会报不支持。直接依赖还有 `prismarine-world`、`vec3`、`zod`。清单与切回官方包的条件见 [THIRD-PARTY.md](THIRD-PARTY.md)。
 
 **安装注意**：`@wp2508/*` 系列在 `registry.npmmirror.com` 上不全（`minecraft-protocol@1.69.9`、`prismarine-block@1.23.1` 均 404），必须用官方源，仓库已带 `.npmrc`。用镜像源会误报成“版本不存在”。
 

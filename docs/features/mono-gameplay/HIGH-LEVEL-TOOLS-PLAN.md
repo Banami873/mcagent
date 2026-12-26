@@ -50,12 +50,18 @@ Blockhead（MIT，commit `6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`，TS ESM）�
 | `travel_to` | `move.to`（已有） | — | `src/tools/navigation.ts` 参考 | 已支持 `place` 与坐标；保持 |
 | `explore` | `explore` | P5 | `src/tools/navigation.ts` | 按方向与距离探索后回家 |
 | `gather_food`、`hunt`、`hunt_target` | `food.gather`、`hunt` | P4 | `src/skills/gather-food.ts`、`src/tools/food.ts` | 生物名用枚举，拒绝玩家目标 |
-| `defend_self`、`defend_player` | `combat.defend` | P4 | `src/skills/defense.ts`、`src/tools/combat.ts` | 防御反射已有，任务化后置 |
+| `defend_self`、`defend_player` | `combat.defend`（不注册任务） | — | `src/skills/defense.ts`、`src/tools/combat.ts` | 决定不任务化：由常驻自保反射承担（默认撤离，自动反击默认关闭） |
 | `sleep`、`eat`、`equip_best`、`replace_equipment`、`recover_death_items` | `utility.sleep`、`utility.eat`、`equip.best`、`recover.death` | P4 | `src/skills/sleep.ts`、`armor.ts`、`death-recovery.ts`、`src/tools/utility.ts` | 低优先 |
 | `start_goal`、`cancel_goal`、`resolve_blocker` | 多步目标（Python 侧根任务扩展） | P5 | `src/agent/goals.ts`、`goal-criteria.ts` | 第一版只有单根任务，不做目标队列 |
 | `inspect_area` | `observe` 文本里的“附近地标”行 | P1 | `src/skills/utility.ts` 的 `inspectArea` | 改成过可见性过滤，不透视 |
 | `remember_location`、`forget_location`、`find_location` | 跳过 | — | — | 我们已有 `places` 配置与 `mc_place` |
 | `run_bootstrap`、`bootstrap_status` | 不做 | — | — | mono 有人格和家，不需要固定开局流程 |
+
+### 落地状态核对（2026-12-26，以代码为准）
+
+- **已注册的内置任务（6 个）**：`terrain.flatten`（v2：勘察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核，缺料返回备货报价）、`build.structure`（支持房间/墙/塔/金字塔，材料已不限于木板族而是按放置原语可用物品与授权判断）、`craft.item`（工作台合成并自动补木板/木棍；3×3 配方依赖显式定位工作台）、`woodcut.gather`（伐木，内部用拾取与选工具原语）、`move.to`（去已登记地点）、`inventory.unload`（按丢弃授权丢弃腾位，**不是**把物品存进箱子）。
+- **计划中但未注册的任务**：`collect.resource`、`terrain.clear`、`terrain.excavate`、`smelt.item`、`ensure.item`、`item.store`、`item.retrieve`、`item.give`、`storage.*`、`explore`、`food.gather`、`hunt` 等均未注册，不要当作可用任务提交。
+- **防御与熔炼的边界**：`combat.defend` 不注册成任务，由常驻自保反射承担（默认撤离，自动反击默认关闭）；熔炼底层能力 `smelt` 已经写好，但默认关闭且尚未实机验证，`smelt.item` 任务仍未做。P4 里「容器/拾取/放置/熔炼未封装」等早期缺口说法，除 `smelt.item` 任务与存储授权规则外，底层原语大多已具备。
 
 **不拆借**（ADR 0002 已排除，这里再确认）：Blockhead 的 `src/agent/*`（调度器、任务租约、看门狗）、`src/llm/*`、`src/memory/*`（SQLite 记忆）、`src/tools/registry.ts`（工具注册用我们的任务注册表）、`src/dashboard`、`src/tui`、`src/policy/*`（只对照，判定权在我们）。移植时统一 TS ESM 改 CommonJS，zod 校验改成任务注册表的 `validate`。
 
@@ -115,7 +121,7 @@ Blockhead（MIT，commit `6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`，TS ESM）�
 
 ### P4 回头补底层
 
-- 按第 6 节缺口清单逐项补 L1/L2：放置面与支撑判断、容器开/取/放、熔炼、装备、进食、选工具、攻击、掉落物拾取。
+- L1/L2 基础原语大多已补齐（放置面与支撑、容器开/取/放、装备、进食、选工具、攻击、拾取、熔炼 `smelt`），本阶段重点转为把**尚未注册的任务**（存储搬运 `item.store/retrieve`、生产链 `ensure.item`、熔炼任务 `smelt.item`、采集 `collect.resource` 等）按缺口补上，并补实机验收证据。
 - 按需继续移植 Blockhead 的 storage、delivery、food、combat、utility 技能。
 - 此时再评估是否还需要 L2 语义目标；如果高层任务内部已统一解析锚点与目标，L2 语义目标可以永远不做。
 
@@ -130,7 +136,7 @@ Blockhead（MIT，commit `6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`，TS ESM）�
 | 缺口 | 影响任务 | 当前绕法 | 计划 |
 |---|---|---|---|
 | 容器 `open/take/put` 未在任务里实机用过 | `inventory.unload`、`item.store` | 调现有 L2 `open/take/put` 原语 | P2 隔离服验证，不行在 P4 补 |
-| 熔炼未封装 | `smelt.item`、`ensure.item` | 先不做熔炼，`craft.item` 只做工作台合成 | P4 |
+| 熔炼原语已封装但任务未做（`smelt` 默认关闭、未实机） | `smelt.item`、`ensure.item` | `craft.item` 只做工作台与手搓合成；熔炼需人工或单步调用且默认关闭 | P4 |
 | 掉落物拾取 `collect` 未在任务里用过 | `woodcut.gather`、`terrain.flatten` 清理 | 调现有 `collect` 原语（collectblock） | P2 验证 |
 | 放置面与支撑判断分散在 L2 `place_block` 里 | `build.structure` | 移植 Blockhead 的放置面检查与 `faceUsable` | P2 |
 | 方块扫描没有统一可见性过滤 | `terrain.flatten`、`collect.resource` | 用 harness `perception.js` 的 `isBlockVisible` 加 `bot.findBlocks` | P1/P2 |

@@ -39,9 +39,13 @@ flowchart LR
 | 管理与查询 | 本机 AstrBot 插件主动连接 Fabric 的 WebSocket；Fabric 沿原连接回送事件 | 查服、在线状态、规则检查、本服数据、审批、人工 QQ 消息转发 | `chat.send` 是转发广播，不能证明 mono 发言。`command.exec` 不能完成玩家任务 |
 | 真实玩家 | 本机 AstrBot 受限技能入口调用本机客户端适配器；唯一无 OP 角色通过游戏协议进入 26.3 | 真实移动、玩家发言、背包、生存、基础交互和当次观察 | 不允许借控制台、传送、第二角色、模拟截图补能力。客户端下线不影响第一条通道 |
 
-正式目标是本机 Windows 加远端 Fabric。开发只允许隔离测试服、合成身份、独立数据目录和测试群。Harness 是离线开发环境，不是第三条游戏通道。禁连正式服，禁读真实 RP 和密钥，禁提交、同步、推送、部署。只有服主能批准正式启用。
+正式目标是本机 Windows 加远端 Fabric。开发只允许隔离测试服、合成身份、独立数据目录和测试群。Harness 是离线开发环境，不是第三条游戏通道。
+
+> **执行层现状补充（2026-12-26，以代码为准）**：本文是 A 版文件级设计快照，其中「真实玩家」通道后来落地为 `mcagent-body`（Node 22 + mineflayer sidecar，监听 `127.0.0.1`），不再以早期 MCC 桥接作为默认执行后端（旧 MCC 桥接与 sidecar 同用 8765 端口时不能同时运行）。当前模型侧通过插件元工具 `mc_actions` / `mc_do` / `mc_observe` / `mc_task` 调用 L2 基本动作与内置任务，`mc_character` 作为过渡兼容入口保留；插件内 `player_client.py` 直接对 `mcagent-body` 的白名单 HTTP 路由。Fabric 模组只承担管理查询、命令守卫、审批与事件源，不运行假人执行器。具体动作契约、内核准入与自保行为见 [`TASK-FRAMEWORK.md`](TASK-FRAMEWORK.md) 与 [`mcagent-body/README.md`](../../../mcagent-body/README.md)。文中关于「禁提交、禁推送」的早期权限限制已被 2026-12-26 重写的 `AGENT.md` 取代，以 `AGENT.md` 为准。
 
 ## 2. Python 现有文件：`astrbot-plugin/`
+
+> 2026-12-26 现状注：下表是 A 版设计分工，实际插件代码在 `mcagent/` 子包内持续演进。角色动作与任务桥接集中在 `mcagent/player_client.py`（对接 `mcagent-body`）与 `mcagent/skills.py`（`mc_do`/`mc_actions`/`mc_observe`/`mc_task` 等元工具），入口 `main.py` 暴露工具说明与授权检查；审批通道由 QQ 私聊与 MC 内审批两个通道一起投递。配置中不再保留未实现的假人/MCC 相关选项。
 
 | 类型 | 文件 | 负责什么及应改位置 |
 |---|---|---|
@@ -153,7 +157,7 @@ flowchart LR
 
 ## 8. 文件级测试与交付顺序
 
-下表 Python 路径相对 `astrbot-plugin/tests/`，Java 路径相对 `fabric-mod/src/test/java/com/mcagent/`。加号表示拟新增；未标加号的是基线文件。只新增断言，不削弱旧预期。标为“实机”的部分不能用替身代替。
+下表 Python 路径相对 `astrbot-plugin/tests/`，Java 路径相对 `fabric-mod/src/test/java/com/mcagent/`。加号表示拟新增；未标加号的是基线文件。只新增断言，不削弱旧预期。标为“实机”的部分不能用替身代替。（2026-12-26 注：此表为 A 版初始交付顺序快照，部分“拟新增”测试文件后来已建立、路径或有调整，且执行层测试主要在根仓 `mcagent-body/test/*.test.js`。日常只跑相关测试，全量测试需服主批准；最新测试清单与实机证据以 dev-log 为准。）
 
 | PLAN | 验收 | Python 文件 | Java 文件及实机证据 |
 |---|---|---|---|

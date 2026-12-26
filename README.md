@@ -3,17 +3,17 @@
 两个独立仓库，同机/跨机均可部署（默认按跨机设计）：
 
 - [`astrbot-plugin/`](https://github.com/Banami873/mcagent-astrbot-plugin) — AstrBot 插件（Python，独立仓库）：LLM、工具、规则/小 AI 审查、审批、QQ 互通、知识。
-- [`fabric-mod/`](https://github.com/Banami873/mcagent-fabric-mod) — Fabric 服务端模组（Java 25，独立仓库）：数据、命令守卫、假人执行器、注册表导出。
-- [`mcagent-body/`](mcagent-body/) — 根仓库组件（Node 22 sidecar，只监听 `127.0.0.1`）：mono 的游戏角色执行层，mineflayer 后端（ADR 0001；不是独立仓库）。
+- [`fabric-mod/`](https://github.com/Banami873/mcagent-fabric-mod) — Fabric 服务端模组（Java 25，独立仓库）：数据与状态守卫、命令守卫、审计、事件上报与只读查询、QQ/审批链路和注册表导出。模组不执行假人，mono 角色由 `mcagent-body` 扮演。
+- [`mcagent-body/`](mcagent-body/) — 根仓库组件（Node 22 sidecar，只监听 `127.0.0.1`）：mono 的游戏角色执行层，mineflayer 后端（ADR 0001/0002，当前默认执行后端，不再是早期 MCC 桥接方案）。
 - [`docs/`](docs/) — 需求文档、跨机设计、里程碑计划、进度记录。
 
-## 当前状态（2026-12-19 更新）
+## 当前状态（2026-12-26 更新）
 
-- 设计：`docs/requirements-v0.2.md` + `docs/cross-machine.md`（跨机修订）。
-- 插件：核心 + AstrBot 入口 + 协议 v1 已完成，**68 个测试通过**；新增 `link.mode=client`（默认，插件主动连模组，与 `astrbot_plugin_minecraft_adapter` 同方向）与旧 `mode=server` 并存；`astrbot-plugin` 已配置 `post-commit` 钩子，每次提交自动同步到 `E:\Githubs\AstrBot\data\plugins\astrbot_plugin_mcagent`。
-- 模组：已用本机 JDK 25 + Gradle 9.8.2 对齐 Fabric 26.3 官方模板并**编译打包通过**（**30 个单测**，产物 `fabric-mod/build/libs/mcagent-0.1.0.jar`）；新增 Netty WS 服务端 `LinkServer`（默认 `link.mode=server`，模组监听、插件拨入），旧 `LinkClient` 保留为 `mode=client`；尚未在真实服务端启动验证。
-- 部署：`docs/deploy-minekuai.md` 已按新方向重写（面板服需多分配一个 TCP 端口）。
-- 需要人工验收的事项见 `docs/progress-2026-12-18.md` 第 2 节。
+- 三个代码仓库各自独立：`astrbot-plugin`（AstrBot 插件）、`fabric-mod`（Fabric 模组）、根仓（含 `mcagent-body` 执行层与文档）。`astrbot-plugin` 配置了 post-commit 钩子，每次提交（不分分支）都会把改动同步到本机 AstrBot 插件目录（只同步文件、不重载插件）。
+- **执行层已落地**：`mcagent-body` 实现了 L1 原子能力、11 个 L2 基本动作、6 个内置任务（`move.to`、`inventory.unload`、`woodcut.gather`、`terrain.flatten`、`build.structure`、`craft.item`）和任务内核；另有常驻自保反射（默认撤离，自动反击需显式开启）。模型主入口是 `mc_actions` / `mc_do` / `mc_observe` / `mc_task`，`mc_character` 为过渡保留入口。
+- **并发与契约约束**：任务在跑或被自保占用时，模型直接发的单步写动作会被拒绝并告知占用者；容器操作要先 `open` 拿窗口编号再取放关闭；需要工作台的 3×3 配方要显式指定工作台位置或搜索半径，2×2 手搓不受限。
+- **验证口径**：各包单测与实机记录持续更新，具体最近验证结果看 [`docs/features/mono-gameplay/dev-log.md`](docs/features/mono-gameplay/dev-log.md) 与 [`TODO.md`](docs/features/mono-gameplay/TODO.md)，不写死容易过期的测试计数。架构审查与重构记录见 `docs/features/mono-gameplay/ARCH-REFACTOR-REPORT-2026-12-26.md` 和 `ARCH-REFACTOR-PLAN-2026-12-26.md`。
+- 部署：`docs/deploy-minekuai.md`；早期基线验收要求见 `docs/progress-2026-12-18.md`（历史快照，其中测试数字与状态不代表当前代码）。
 
 ## 快速入口
 
