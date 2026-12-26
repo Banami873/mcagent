@@ -14,6 +14,7 @@ const {
   inventoryCount,
   approachTarget,
   isAbortCode,
+  sleepAbortable,
 } = require('./common');
 
 const CROP_NAMES = Object.keys(CROP_INFO);
@@ -22,6 +23,8 @@ const DEFAULT_TARGET_COUNT = 1;
 const APPROACH_RANGE = 2;
 const COLLECT_RADIUS = 3;
 const COLLECT_TIMEOUT_MS = 6000;
+const PRODUCT_SYNC_WAIT_MS = 800;
+const PRODUCT_SYNC_POLL_MS = 100;
 
 function keyOf(pos) {
   return `${pos.x},${pos.y},${pos.z}`;
@@ -357,9 +360,16 @@ function registerFarmHarvest(registry) {
           }
         }
 
-        const afterObs = await ctx.observe();
-        const afterCount = inventoryCount(afterObs.inventory, cropInfo.product);
-        const delta = afterCount - beforeCount;
+        let afterObs = await ctx.observe();
+        let afterCount = inventoryCount(afterObs.inventory, cropInfo.product);
+        let delta = afterCount - beforeCount;
+        const deltaDeadline = Date.now() + PRODUCT_SYNC_WAIT_MS;
+        while (delta < 1 && Date.now() < deltaDeadline) {
+          await sleepAbortable(Math.min(PRODUCT_SYNC_POLL_MS, Math.max(1, deltaDeadline - Date.now())), ctx.signal);
+          afterObs = await ctx.observe();
+          afterCount = inventoryCount(afterObs.inventory, cropInfo.product);
+          delta = afterCount - beforeCount;
+        }
         if (delta < 1) {
           const site = {
             x: targetPos.x,
