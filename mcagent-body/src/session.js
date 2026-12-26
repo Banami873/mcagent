@@ -857,6 +857,7 @@ class Session {
     this.motion = motion;
     if (typeof bot.on !== 'function') {
       if (restoreAvoid) restoreAvoid();
+      if (this.motion === motion) this.motion = null;
       return Promise.reject(new Error('bot.on is required'));
     }
 
@@ -1005,64 +1006,73 @@ class Session {
         }
       };
 
-      motion.cancel = (reason) => finish(motionResult(reason));
-
-      bot.on('goal_reached', onGoalReached);
-      if (typeof bot.on === 'function') bot.on('path_update', onPathUpdate);
-      timer = setTimeout(() => {
-        const distance = trueDistance();
-        finish('timeout', { distance: distance === null ? null : round(distance), replans });
-        this.stop();
-      }, timeoutMs);
-
-      // G08：无位移卡住 → 每 5 秒窗口检查位移，不足阈值则重设同一目标（最多 maxReplans 次），
-      // 仍不通则提前返回 stuck 并停止，由上层暂停并说明（≤30 秒）。
-      resetStuck();
-      stuckTimer = setInterval(() => {
+      const fail = (err) => {
         if (settled) return;
-        const p = bot.entity && bot.entity.position;
-        if (!p || !stuck.anchor) return;
-        const elapsed = Date.now() - stuck.since;
-        if (elapsed < tuning.stuckWindowMs) return;
-        const moved = Math.sqrt(
-          (p.x - stuck.anchor.x) ** 2 + (p.y - stuck.anchor.y) ** 2 + (p.z - stuck.anchor.z) ** 2
-        );
-        if (moved >= tuning.stuckMinProgress) {
-          resetStuck();
-          return;
-        }
-        if (replans < tuning.maxReplans) {
-          replans += 1;
-          unstuckCount += 1;
-          resetStuck();
-          try {
-            applyGoal(radius);
-          } catch (err) {
-            finish('stuck', { distance: round(trueDistance() ?? 0), replans, reason: `replan_failed:${err.message}` });
-          }
-          return;
-        }
-        const dist = trueDistance();
-        finish('stuck', {
-          distance: dist === null ? null : round(dist),
-          replans,
-          replans_attempted: unstuckCount,
-        });
-        this.stop();
-      }, tuning.stuckCheckMs);
-      if (typeof stuckTimer.unref === 'function') stuckTimer.unref();
-
-      try {
-        applyGoal(range);
-      } catch (err) {
         settled = true;
         clearTimers();
         releaseSneak();
         if (restoreAvoid) restoreAvoid();
         if (this.motion === motion) this.motion = null;
-        const e = new Error(`pathfinder_failed:${err.message}`);
-        e.code = 'pathfinder_failed';
-        reject(e);
+        reject(err);
+      };
+
+      motion.cancel = (reason) => finish(motionResult(reason));
+
+      try {
+        bot.on('goal_reached', onGoalReached);
+        if (typeof bot.on === 'function') bot.on('path_update', onPathUpdate);
+        timer = setTimeout(() => {
+          const distance = trueDistance();
+          finish('timeout', { distance: distance === null ? null : round(distance), replans });
+          this.stop();
+        }, timeoutMs);
+
+        // G08：无位移卡住 → 每 5 秒窗口检查位移，不足阈值则重设同一目标（最多 maxReplans 次），
+        // 仍不通则提前返回 stuck 并停止，由上层暂停并说明（≤30 秒）。
+        resetStuck();
+        stuckTimer = setInterval(() => {
+          if (settled) return;
+          const p = bot.entity && bot.entity.position;
+          if (!p || !stuck.anchor) return;
+          const elapsed = Date.now() - stuck.since;
+          if (elapsed < tuning.stuckWindowMs) return;
+          const moved = Math.sqrt(
+            (p.x - stuck.anchor.x) ** 2 + (p.y - stuck.anchor.y) ** 2 + (p.z - stuck.anchor.z) ** 2
+          );
+          if (moved >= tuning.stuckMinProgress) {
+            resetStuck();
+            return;
+          }
+          if (replans < tuning.maxReplans) {
+            replans += 1;
+            unstuckCount += 1;
+            resetStuck();
+            try {
+              applyGoal(radius);
+            } catch (err) {
+              finish('stuck', { distance: round(trueDistance() ?? 0), replans, reason: `replan_failed:${err.message}` });
+            }
+            return;
+          }
+          const dist = trueDistance();
+          finish('stuck', {
+            distance: dist === null ? null : round(dist),
+            replans,
+            replans_attempted: unstuckCount,
+          });
+          this.stop();
+        }, tuning.stuckCheckMs);
+        if (typeof stuckTimer.unref === 'function') stuckTimer.unref();
+
+        try {
+          applyGoal(range);
+        } catch (err) {
+          const e = new Error(`pathfinder_failed:${err.message}`);
+          e.code = 'pathfinder_failed';
+          fail(e);
+        }
+      } catch (err) {
+        fail(err);
       }
     });
   }
