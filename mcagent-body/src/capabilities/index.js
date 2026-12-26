@@ -13,6 +13,7 @@ const { lookAt } = require('../primitives/look');
 const { craftItem } = require('../primitives/craft');
 const { smeltInFurnace } = require('../primitives/smelt');
 const { normalizeBlockName, FURNACE_BLOCKS } = require('../primitives/container');
+const { createContainerCapabilities } = require('./container');
 
 let Vec3 = null;
 try {
@@ -32,7 +33,10 @@ const BASE_CAPABILITIES = Object.freeze([
 // 新原语默认关闭（fail-closed），需在隔离服逐项冒烟后通过 MCAGENT_CAPABILITIES 显式启用。
 // inspect 是只读方块表读取（限授权区域内、有格数上限）；craft 复用 primitives/craft 的窗口点击合成；
 // smelt 用熔炉烧炼（湿海绵→海绵等），复用 mineflayer 的熔炉窗口。
-const NEW_CAPABILITIES = Object.freeze(['scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt']);
+const NEW_CAPABILITIES = Object.freeze([
+  'scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt',
+  'container_open', 'container_take', 'container_put', 'container_close',
+]);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
 
@@ -1239,6 +1243,9 @@ function createCapabilityExecutor(options = {}) {
       }, { stopOnAbort: true });
     },
   };
+
+  // 容器存取原子能力（独立窗口状态）：默认关闭，需经 MCAGENT_CAPABILITIES 显式启用。
+  Object.assign(impl, createContainerCapabilities({ session, reach }));
 
   // 测试与目录只认可已实现的函数名；session 缺方法时仍暴露（调用时报错可核对）。
   function act(name, params, meta = {}) {

@@ -8,6 +8,7 @@ const { registerBuildStructure } = require('./build');
 const { registerCraftItem } = require('./craft');
 const { registerSmeltItem } = require('./smelt');
 const { registerMineCollect } = require('./mine');
+const { registerStorageDeposit, registerStorageWithdraw } = require('./storage');
 
 function registerBuiltinTasks(registry) {
   registerMoveTo(registry);
@@ -18,6 +19,8 @@ function registerBuiltinTasks(registry) {
   registerCraftItem(registry);
   registerSmeltItem(registry);
   registerMineCollect(registry);
+  registerStorageDeposit(registry);
+  registerStorageWithdraw(registry);
   return registry;
 }
 
