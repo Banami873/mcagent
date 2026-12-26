@@ -1,0 +1,182 @@
+{
+  "meta": {
+    "date": "2026-12-26",
+    "scope": "自保抢占后任务语义（TASK-FRAMEWORK §7）：暂停 → 威胁解除 → 重新观察 → 恢复（G05/G09）",
+    "environment": "隔离测试服 127.0.0.1:25575（服主启动，Easy，生存）+ 控制台桥接 25576 + sidecar 127.0.0.1:8765（MCAGENT_CAPABILITIES 含 dig/place/collect/inspect 等）+ 角色 Mono_official",
+    "scene": "测试条 stone 顶面 y=90（x -280..-240，z -416..-394）；在 pad3（x -268..-264，z -410..-406）用控制台铺 stone y=84..89 + dirt y=90..91（50 格土包）作为可完成地形；scope min.y=82；gamerule spawn_mobs/spawn_phantoms=false（测后恢复 true）",
+    "notes": [
+      "驱动脚本 sd-resume2.js（临时脚本不入库）：提交 terrain.flatten → 等 progress.cut>=4 → 召唤僵尸（bot 东侧 5 格）→ 等 suspended → 击杀 → 等 attempts>=2 且 last_self_defense_resume 更新 → 等 finished",
+      "前两次尝试（resume-smoke-1/2、resume-ok-2）在恢复后立刻 blocked/unsafe_geometry（no observed solid support）：根因是 terrain.flatten 每次进入 run() 的 grid 都是新建空表，而 ctx.shared 的 ready/phase 跨尝试保留，恢复后未重新 inspect → 把世界当成空气；已修（run() 入口无条件 state.stale=true），新单测先红后绿，复测 resume-ok-3 恢复后继续挖完并 succeeded",
+      "resume-ok-3 击杀到恢复 8197ms：自保撤离落点为 landing:fallback 的 (-274,92,-407)（当时站在 2 格高土包顶 y=92，水平方向落点都在空中，全部候选不安全退回主方向），pathfinder 走到 8s 超时；恢复逻辑等撤离移动收口后才归还原任务，故延迟接近 8s，非恢复机制失效",
+      "resume-ok-3 的 stock_delta 含 rotten_flesh:1（击杀僵尸后捡起），cut 50 与 25 列复核通过"
+    ]
+  },
+  "runs": [
+    {
+      "run_id": "resume-smoke-1",
+      "note": "修复前：恢复后 blocked/unsafe_geometry（column (-270,-408) has no observed solid support），attempts 2, preempted 1"
+    },
+    {
+      "run_id": "resume-smoke-2",
+      "note": "修复前：同上（column (-270,-408) no observed solid support）"
+    },
+    {
+      "run_id": "resume-ok-1",
+      "note": "对照组（不召唤僵尸）：terrain.flatten succeeded，cut 50 / verified 25，证明场景与备货可完成"
+    },
+    {
+      "run_id": "resume-ok-2",
+      "note": "修复前：暂停/恢复时序正常（suspended → attempts 2），但恢复后 blocked/unsafe_geometry（column (-268,-410) no observed solid support）"
+    }
+  ],
+  "final_run": {
+    "run_id": "resume-ok-3",
+    "region": "pad3",
+    "pad": {
+      "x0": -268,
+      "x1": -264,
+      "z0": -410,
+      "z1": -406
+    },
+    "submit": {
+      "ok": true,
+      "accepted": true,
+      "run_id": "resume-ok-3",
+      "task": "terrain.flatten",
+      "status": "running"
+    },
+    "before_pause": {
+      "run_id": "resume-ok-3",
+      "task": "terrain.flatten",
+      "state": "running",
+      "attempts": 1,
+      "preempted": 0,
+      "result_status": null,
+      "result_reason": null,
+      "progress": {
+        "step": "intent",
+        "action": "dig",
+        "phase": "dig",
+        "cut": 6,
+        "at": {
+          "x": -267,
+          "y": 91,
+          "z": -409
+        }
+      },
+      "data": null
+    },
+    "during": {
+      "ms": 131,
+      "active": null,
+      "suspended": [
+        {
+          "run_id": "resume-ok-3",
+          "task": "terrain.flatten",
+          "state": "suspended",
+          "attempts": 1,
+          "preempted": 1
+        }
+      ],
+      "self_defense": {
+        "reason": "hostile_nearby",
+        "preempted": 1,
+        "paused": {
+          "run_id": "resume-ok-3",
+          "task": "terrain.flatten"
+        },
+        "landing": "fallback"
+      },
+      "self_defense_paused": {
+        "run_id": "resume-ok-3",
+        "task": "terrain.flatten",
+        "since": 1798246311207
+      },
+      "self": {
+        "x": -266.82,
+        "y": 92,
+        "z": -407.4,
+        "health": 20
+      }
+    },
+    "resumed": {
+      "ms": 8197,
+      "state": "running",
+      "attempts": 2,
+      "preempted": 1,
+      "last_resume": {
+        "at": 1798246319378,
+        "run_id": "resume-ok-3",
+        "task": "terrain.flatten"
+      },
+      "self_defense_paused": null,
+      "progress": {
+        "step": "intent",
+        "phase": "dig",
+        "cut": 6
+      }
+    },
+    "final": {
+      "run_id": "resume-ok-3",
+      "task": "terrain.flatten",
+      "state": "finished",
+      "attempts": 2,
+      "preempted": 1,
+      "result_status": "succeeded",
+      "result_reason": null,
+      "progress": {
+        "step": "cut",
+        "phase": "dig",
+        "cut": 50,
+        "at": {
+          "x": -264,
+          "y": 90,
+          "z": -406
+        }
+      },
+      "data": {
+        "region": "pad3",
+        "option": "gravel",
+        "walking_y": 90,
+        "cut": 50,
+        "filled": 0,
+        "drained": 0,
+        "placed": {
+          "gravel": 0,
+          "hand": 0,
+          "sponge": 0
+        },
+        "verified": 25,
+        "stock_delta": {
+          "dirt": 56,
+          "rotten_flesh": 1
+        }
+      }
+    },
+    "elapsed_ms": 33937,
+    "after": {
+      "self_defense_paused": null,
+      "last_resume": {
+        "at": 1798246319378,
+        "run_id": "resume-ok-3",
+        "task": "terrain.flatten"
+      },
+      "last_self_defense": {
+        "reason": "hostile_nearby",
+        "preempted": 1,
+        "paused": {
+          "run_id": "resume-ok-3",
+          "task": "terrain.flatten"
+        }
+      },
+      "self": {
+        "x": -260.66,
+        "y": 90,
+        "z": -408.33,
+        "health": 20
+      },
+      "suspended": [],
+      "active": null
+    }
+  }
+}
