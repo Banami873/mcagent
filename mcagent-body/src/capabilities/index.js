@@ -53,12 +53,13 @@ const BASE_CAPABILITIES = Object.freeze([
 // smelt 用熔炉烧炼（湿海绵→海绵等），复用 mineflayer 的熔炉窗口。
 // entities/feed_animal/shear 为畜牧薄能力：只读授权区域实体、按 entity_id 投喂繁殖、给羊剪毛并回读状态。
 // craft_plan 为只读规划能力：用 mineflayer-crafting-util 生成多级合成计划，执行仍走 craft 能力。
+// give_item 为交付薄能力：只对显式指定的玩家、在可交付距离内面向对方丢出并回读自己背包；不读对方背包。
 const NEW_CAPABILITIES = Object.freeze([
   'scan', 'dig', 'place', 'collect', 'attack', 'select_tool', 'look_at', 'inspect', 'craft', 'smelt',
   'container_open', 'container_take', 'container_put', 'container_close',
   'crop_state', 'till', 'plant',
   'entities', 'feed_animal', 'shear',
-  'craft_plan',
+  'craft_plan', 'give_item',
 ]);
 const ALL_CAPABILITIES = Object.freeze([...BASE_CAPABILITIES, ...NEW_CAPABILITIES]);
 const DEFAULT_ENABLED_CAPABILITIES = BASE_CAPABILITIES;
@@ -80,6 +81,9 @@ const DROP_APPEAR_POLL_MS = 50;
 const INTERACT_VERIFY_MS = 500;
 const FOLLOW_VERIFY_MS = 1500;
 const VERIFY_POLL_MS = 50;
+const GIVE_REACH = 3;
+const GIVE_MAX_COUNT = 64;
+const TOSS_VERIFY_MS = 500;
 
 // 受重力影响、放入水中会下沉的方块（放置后目标格可能被水回填，需要向下核对落点）。
 const GRAVITY_BLOCKS = new Set(['gravel', 'sand', 'red_sand', 'anvil', 'chipped_anvil', 'damaged_anvil']);
@@ -442,6 +446,14 @@ function playerDistance(bot, player) {
   return distanceBetween(p, tp);
 }
 
+function playerEntity(bot, player) {
+  const entry = bot && bot.players && bot.players[player];
+  const entity = entry && entry.entity;
+  const p = entity && entity.position;
+  if (!p || !finite(p.x) || !finite(p.y) || !finite(p.z)) return null;
+  return entity;
+}
+
 function createCapabilityExecutor(options = {}) {
   const session = options.session;
   if (!session) throw new TaskError('invalid_kernel', 'createCapabilityExecutor 需要 session');
@@ -687,6 +699,90 @@ function createCapabilityExecutor(options = {}) {
           });
         }
         return { ok: true, ...res };
+      });
+    },
+
+    async give_item(params, meta) {
+      const player = typeof params.player === 'string' ? params.player.trim() : '';
+      if (!player) throw invalid('give_item 需要 player');
+      if (!/^[A-Za-z0-9_]{1,32}$/.test(player)) throw invalid('player 必须是玩家名');
+      const rawItem = typeof params.item === 'string' ? params.item.trim() : '';
+      if (!rawItem) throw invalid('give_item 需要 item');
+      const item = normalizeItemName(rawItem);
+      if (!/^[a-z0-9_]+$/.test(item)) throw invalid('item 必须是物品 ID');
+      const count = params.count === undefined ? 1 : params.count;
+      if (!Number.isInteger(count) || count < 1 || count > GIVE_MAX_COUNT) {
+        throw invalid(`count 必须为 1–${GIVE_MAX_COUNT} 的整数`);
+      }
+      const scope = meta.scope || normalizeScope(null);
+      let region = null;
+      if (params.region !== undefined) {
+        const regionId = typeof params.region === 'string' ? params.region.trim() : '';
+        if (!regionId) throw invalid('region 必须为非空字符串');
+        region = (scope.regions || []).find((r) => r.id === regionId) || null;
+        if (!region) throw new TaskError('region_not_authorized', '未授权区域', { region: regionId });
+      }
+      const bot = requireBot(session);
+      return abortable(meta, async () => {
+        const entity = playerEntity(bot, player);
+        if (!entity) throw new TaskError('player_not_found', '看不到该玩家', { player });
+        const p = entity.position;
+        const playerPos = { x: roundTo(p.x), y: roundTo(p.y), z: roundTo(p.z) };
+        if (region && !regionsContain([region], {
+          x: Math.floor(p.x), y: Math.floor(p.y), z: Math.floor(p.z),
+        })) {
+          throw new TaskError('out_of_scope', '玩家不在授权区域内', {
+            player, region: region.id, position: playerPos,
+          });
+        }
+        const dist = distanceBetween(selfPosition(bot), p);
+        if (dist > GIVE_REACH) {
+          throw new TaskError('out_of_range', '玩家超出可交付距离', {
+            player, distance: roundTo(dist), reach: GIVE_REACH, position: playerPos,
+          });
+        }
+        const before = readInventorySafe(session);
+        const beforeCount = inventoryCounts(before).get(item) || 0;
+        if (beforeCount < count) {
+          throw new TaskError('item_not_found', `背包中 ${item} 数量不足`, {
+            item, requested: count, have: beforeCount,
+          });
+        }
+        throwIfAborted(meta.signal);
+        await lookAt(bot, { x: p.x, y: p.y + 1.5, z: p.z }, { force: true });
+        let left = count;
+        while (left > 0) {
+          const inv = readInventorySafe(session);
+          const stack = ((inv && inv.items) || []).find((it) => it
+            && normalizeItemName(it.name) === item && Number(it.count) > 0);
+          if (!stack) {
+            throw new TaskError('item_not_found', `背包中 ${item} 数量不足`, {
+              item, requested: count, tossed: count - left,
+            });
+          }
+          const take = Math.min(left, Number(stack.count));
+          await session.toss(item, take);
+          left -= take;
+        }
+        let afterCount = 0;
+        const deadline = Date.now() + TOSS_VERIFY_MS;
+        for (;;) {
+          throwIfAborted(meta.signal);
+          afterCount = inventoryCounts(readInventorySafe(session)).get(item) || 0;
+          if (afterCount === beforeCount - count) break;
+          if (Date.now() >= deadline) {
+            throw new TaskError('verification_failed', '交付后背包数量与预期不符', {
+              item, player, expected: beforeCount - count, actual: afterCount,
+            });
+          }
+          await sleepAbortable(25, meta.signal);
+        }
+        return {
+          ok: true,
+          tossed: { name: item, count },
+          player: { name: player, ...playerPos },
+          distance: roundTo(dist),
+        };
       });
     },
 

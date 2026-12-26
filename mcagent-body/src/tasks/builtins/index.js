@@ -12,6 +12,7 @@ const { registerStorageDeposit, registerStorageWithdraw } = require('./storage')
 const { registerFarmHarvest } = require('./farm');
 const { registerBreedAnimals, registerShearSheep } = require('./livestock');
 const { registerEnsureItem } = require('./ensure');
+const { registerItemGive } = require('./give');
 
 function registerBuiltinTasks(registry) {
   registerMoveTo(registry);
@@ -28,6 +29,7 @@ function registerBuiltinTasks(registry) {
   registerBreedAnimals(registry);
   registerShearSheep(registry);
   registerEnsureItem(registry);
+  registerItemGive(registry);
   return registry;
 }
 
