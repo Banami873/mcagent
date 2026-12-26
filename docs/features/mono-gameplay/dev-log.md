@@ -1275,3 +1275,33 @@
   - 环境恢复：`gamerule spawn_mobs true`、`spawn_phantoms true`、`time set day`、`weather clear`、实体清空、pad 底座移除（y84..88 air、y89 stone）、角色满血归位 (-260.5,90,-405.5)、背包清空；sidecar 已停；未触碰 AstrBot 与真实客户端。
 - **未验证 / 阻塞**：`landing:fallback` 目标在角色站在抬高层（土包/树冠）时可能不可达，导致撤离走到 8s 超时（恢复被拖到 ~8s）——待 `escapeTarget` 回退目标取落点列地面 y 或恢复等待加短超时；深水溺水上岸路径、T6 单次 `fallback`、阈值实机调优未做；`stopAll` 回退路径只在单测覆盖；未 push；AstrBot 未重载。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/tasks/kernel.js`、`src/self_defense.js`、`src/session.js`、`src/tasks/builtins/terrain.js`、`test/tasks-kernel.test.js`、`test/self-defense.test.js`、`test/tasks-terrain.test.js`、`docs/features/mono-gameplay/dev-log.md`、`docs/features/mono-gameplay/evidence/self-defense-preempt-resume-2026-12-26/results.json`（新）。
+
+## 自保 fallback 落点向下找可站立地面（worktree 轨 A，2026-12-26 续）
+
+- **背景**：实机 `resume-ok-3` 暴露：角色站在 2 格高土包顶（y=92）被僵尸触发撤离时，主方向与 8 个候选方向 `landingSafe` 都不安全，`escapeTarget` 退回主方向且 y 沿用脚底 y=92（水平落点全在空中），pathfinder 走到 8s 超时，恢复被拖到 8197ms。
+- **复用清单（验收号｜仓库与版本｜已有实现与可复用符号｜现有测试｜上游版本与许可｜直接调用/复制修改/新写｜不能直接用的证据｜最小改动）**：
+  - G05/G09｜根仓 `mcagent-body` @ `9256d97`（worktree 分支 `wt/escape-fallback-ground`，cherry-pick 为 `9340457`）｜`self_defense.js` 的 `escapeTarget`/`landingSafe`、`hazard_blocks.js`｜`test/self-defense.test.js`｜mineflayer 生态 MIT（锁定）｜**直接调用** `landingSafe` 做可站立判定，**新写** `groundBelow`（从候选 y 向下最多 64 格找第一处 `landingSafe === true` 的格）｜不能直接用的证据：原 `fallback` 直接返回 `{...base, landing:'fallback'}`，y 恒为脚底 y，抬高层时目标悬空｜最小改动：仅在 `fallback` 分支用 `groundBelow` 覆盖 y，找不到或不可读时保持原 y。
+- **改动路径**：
+  - `mcagent-body/src/self_defense.js`：新增 `FALLBACK_SCAN_DEPTH = 64`、`groundBelow(bot, x, y, z)`；`escapeTarget` 回退分支 `const groundY = groundBelow(bot, base.x, base.y, base.z); return { ...base, ...(groundY !== null ? { y: groundY } : {}), landing: 'fallback' }`。
+  - `mcagent-body/test/self-defense.test.js`：追加 3 项（fallback 下探到地面 y=90、下方无地面退回原 y、主方向安全仍 `landing:'safe'` 不变）。
+- **测试命令与结果**：`node --test test/self-defense.test.js test/l1-motion.test.js test/session.test.js` → **76 passed / 0 failed**（主工作区；注：worktree 无 `node_modules`，`require('vec3')` 失败会使 `landingSafe` 全返回 `unchecked`，worktree 内需先补依赖/链接再跑测试）。
+- **未验证 / 阻塞**：仅单测，未实机复测（`resume-ok-3` 场景的 8s 延迟是否消失留待下次开服）；未 push；AstrBot 未重载。
+- **回退**：`git revert 9340457`；涉及 `mcagent-body/src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`。
+
+## 深水溺水上岸路径：游向最近干爽岸格（2026-12-26 续）
+
+- **背景**：实机冒烟 T5 遗留：溺水只保证上浮到水面，浅池松手后会缓慢下沉并周期性再触发，不会自行爬上岸（深水/上岸路径留待调优）。
+- **复用清单（验收号｜仓库与版本｜已有实现与可复用符号｜现有测试｜上游版本与许可｜直接调用/复制修改/新写｜不能直接用的证据｜最小改动）**：
+  - G05/G09｜根仓 `mcagent-body` @ `9340457`｜`self_defense.js` 的 `escapeTarget` 溺水分支（按头顶向上第一格非水定 `targetY`）、`landingSafe`、`hazard_blocks.js` 的 `LIQUID_BLOCKS`/`HAZARD_BLOCKS`、`session.swim`（确定性 forward+jump 闭环，含水平朝向与早退条件）｜`test/self-defense.test.js`、`test/l1-motion.test.js`｜mineflayer 生态 MIT（锁定）｜**直接调用** `landingSafe`/`isPassableBlock`/`blockName`/`LIQUID_BLOCKS`/`HAZARD_BLOCKS`/`session.swim`，**新写** `shoreTarget` 按环扫描岸格；**不改** `session.swim`｜不能直接用的证据：原溺水分支只返回 `{via:'swim', x:p.x, y:targetY, z:p.z}` 垂直上浮，出水后威胁解除即停手，脚下仍是水会再次下沉｜最小改动：仅在 `escapeTarget` 溺水分支加找岸（找到岸则目标为岸格中心），无岸保持原垂直上浮。
+- **改动路径**：
+  - `mcagent-body/src/self_defense.js`：新增 `DEFAULT_SHORE_SCAN = 8`、`DEFAULT_SHORE_MAX_DROP = 6`、`shoreTarget(bot, { surfaceY, maxShoreDistance?, maxShoreDrop? })`（以水面高度为基准，按 Chebyshev 环从 r=1 向外扫；每列从 `surfaceY` 向下 `maxShoreDrop` 格找 `landingSafe === true` 的格，且要求该格上方到 `surfaceY + 1` 全是可通行非液体非危险方块 `openAbove`，排除水下空腔；最近一圈找到即停）；`escapeTarget` 溺水分支算出 `targetY` 后调 `shoreTarget(bot, { surfaceY: Math.floor(targetY) })`，命中则返回 `{ via:'swim', x: shore.x+0.5, y: shore.y, z: shore.z+0.5, range: 0.8, timeout_ms: 8000, request_id: 'self_defense', shore }`，否则保持原 `{ via:'swim', x:p.x, y:targetY, z:p.z, range:1 }`。
+  - `mcagent-body/test/self-defense.test.js`：追加 4 项（附近有岸游向岸格中心、四周无岸退回垂直上浮、水下空腔不算岸、常驻自保把岸格中心作为 swim 目标）。
+  - `docs/features/mono-gameplay/evidence/self-defense-drowning-shore-2026-12-26/results.json`：实机结果。
+- **测试命令与结果**：先红后绿：`node --test --test-name-pattern="溺水" test/self-defense.test.js` 新用例红（`escapeTarget 溺水附近有岸时直接游向最近岸格`），补实现后 `node --test test/self-defense.test.js` → **37 passed / 0 failed**；定向回归 `node --test test/self-defense.test.js test/l1-motion.test.js test/session.test.js test/tasks-kernel.test.js test/tasks-terrain.test.js test/server.test.js test/tasks-routes.test.js` → **140 passed / 0 failed**。
+- **实机结果**（隔离测试服 25575 / 桥接 25576 / sidecar 8765 默认基础能力；池区 x -262..-258, z -408..-402, y=90..93 注水 4 格深，四周 stone 顶面 y=90 岸；tp 角色到池中央 (-260.5, 92, -405.5)）：
+  - 触发 9468ms：`safety/drowning`，bot 已沉底 y=90，`target {via:'swim', x:-266.5, y:90, z:-411.5, range:0.8, shore:{x:-267, y:90, z:-412}}`（岸距约 8.5 格；测试条注水无围边，水源流散 6 格流水，近处岸边被流水覆盖不算干爽岸，找岸自然落到流水范围外最近干地）。
+  - 上岸 3320ms：`in_water:false, on_ground:true, health:20`，位置 (-266.82, 90, -411.58)。
+  - 岸上停 5s 未再触发溺水（`last_self_defense.at` 未变化）。
+  - 环境恢复：填掉水池与残留流水（测试条 y=90..93 全清）、角色满血归位 (-260.5,90,-405.5)、背包清空、`gamerule spawn_mobs/spawn_phantoms true`、白天、天气晴；sidecar 已停；未触碰 AstrBot。
+- **未验证 / 阻塞**：真实封闭水池（岸边紧邻、无流水扩散）的近距离上岸未实机（本次岸距偏远）；岸比水面高 1 格（池沿/台阶）的爬岸未实机；开阔无岸水域仍只垂直上浮、出水后松手会再下沉（周期触发），未做「出水漂浮保持」；未 push；AstrBot 未重载。
+- **回退**：`git revert 5fb9550`；涉及 `mcagent-body/src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`、`docs/features/mono-gameplay/evidence/self-defense-drowning-shore-2026-12-26/results.json`（新）。
