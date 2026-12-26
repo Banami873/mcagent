@@ -1,0 +1,410 @@
+{
+  "catalog": {
+    "http": 200,
+    "count": 14,
+    "names": [
+      "breed.animals",
+      "build.structure",
+      "craft.item",
+      "ensure.item",
+      "farm.harvest",
+      "inventory.unload",
+      "mine.collect",
+      "move.to",
+      "shear.sheep",
+      "smelt.item",
+      "storage.deposit",
+      "storage.withdraw",
+      "terrain.flatten",
+      "woodcut.gather"
+    ],
+    "missing": [],
+    "pass": true
+  },
+  "storage_deposit": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "storage_zone",
+      "item": "apple",
+      "count": 3,
+      "deposited": 3,
+      "container": {
+        "x": -395,
+        "y": 90,
+        "z": -231,
+        "block": "chest"
+      },
+      "before": {
+        "inventory": 5,
+        "container": 0
+      },
+      "after": {
+        "inventory": 2,
+        "container": 3
+      },
+      "inventory_delta": -3,
+      "container_delta": 3,
+      "verified": true
+    },
+    "elapsed_ms": 839,
+    "apple_in_inv": 2,
+    "pass": true
+  },
+  "storage_withdraw": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "storage_zone",
+      "item": "apple",
+      "count": 2,
+      "withdrawn": 2,
+      "before": 2,
+      "after": 4,
+      "containers_checked": 1,
+      "verified": true,
+      "containers": [
+        {
+          "x": -395,
+          "y": 90,
+          "z": -231,
+          "block": "chest",
+          "taken": 2
+        }
+      ]
+    },
+    "elapsed_ms": 420,
+    "apple_in_inv": 4,
+    "pass": true
+  },
+  "storage_withdraw_insufficient": {
+    "status": "blocked",
+    "reason": "missing_materials",
+    "data": {
+      "region": "storage_zone",
+      "item": "apple",
+      "count": 10,
+      "needed": 10,
+      "found": 1,
+      "withdrawn": 1,
+      "containers_checked": 1,
+      "containers": 1
+    },
+    "elapsed_ms": 421,
+    "pass": true
+  },
+  "farm_harvest": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "farm_zone",
+      "crop": "wheat",
+      "product": "wheat",
+      "seed": "wheat_seeds",
+      "target": 3,
+      "replant": true,
+      "found": 3,
+      "mature_found": 3,
+      "attempted": 3,
+      "harvested": 3,
+      "replanted": 3,
+      "not_replanted": 0,
+      "sites": [
+        {
+          "x": -396,
+          "y": 91,
+          "z": -220,
+          "crop": "wheat",
+          "product": "wheat",
+          "harvested": true,
+          "verified": true,
+          "block_after": "wheat",
+          "inventory_before": 0,
+          "inventory_after": 1,
+          "product_delta": 1,
+          "replanted": true,
+          "replant_reason": null,
+          "seed": "wheat_seeds",
+          "seed_before": 6,
+          "seed_after": 5,
+          "replanted_age": 0,
+          "collected_ids": 2,
+          "collect_confirmed": true
+        },
+        {
+          "x": -395,
+          "y": 91,
+          "z": -220,
+          "crop": "wheat",
+          "product": "wheat",
+          "harvested": true,
+          "verified": true,
+          "block_after": "wheat",
+          "inventory_before": 1,
+          "inventory_after": 2,
+          "product_delta": 1,
+          "replanted": true,
+          "replant_reason": null,
+          "seed": "wheat_seeds",
+          "seed_before": 8,
+          "seed_after": 7,
+          "replanted_age": 0,
+          "collected_ids": 2,
+          "collect_confirmed": true
+        },
+        {
+          "x": -394,
+          "y": 91,
+          "z": -220,
+          "crop": "wheat",
+          "product": "wheat",
+          "harvested": true,
+          "verified": true,
+          "block_after": "wheat",
+          "inventory_before": 2,
+          "inventory_after": 3,
+          "product_delta": 1,
+          "replanted": true,
+          "replant_reason": null,
+          "seed": "wheat_seeds",
+          "seed_before": 9,
+          "seed_after": 8,
+          "replanted_age": 0,
+          "collected_ids": 2,
+          "collect_confirmed": true
+        }
+      ],
+      "verified": true,
+      "inventory_before": 0,
+      "inventory_after": 3,
+      "product_delta": 3
+    },
+    "elapsed_ms": 3697,
+    "wheat_in_inv": 3,
+    "pass": true
+  },
+  "farm_harvest_none": {
+    "status": "blocked",
+    "reason": "target_not_found",
+    "data": {
+      "region": "farm_zone",
+      "crop": "wheat",
+      "product": "wheat",
+      "seed": "wheat_seeds",
+      "target": 1,
+      "replant": true,
+      "found": 3,
+      "mature_found": 0,
+      "attempted": 0,
+      "harvested": 0,
+      "replanted": 0,
+      "not_replanted": 0,
+      "sites": [],
+      "verified": false
+    },
+    "elapsed_ms": 2,
+    "pass": true
+  },
+  "shear_sheep": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "livestock_zone",
+      "target": 1,
+      "sheared": 1,
+      "sheep": [
+        {
+          "entity_id": 35037,
+          "x": -387.5,
+          "y": 90,
+          "z": -231.5,
+          "sheared_before": false,
+          "sheared_after": true,
+          "wool_before": 0,
+          "wool_after": 1,
+          "wool_delta": 1,
+          "verified_by": [
+            "sheep_state",
+            "inventory"
+          ],
+          "collected": true,
+          "confirmed": true
+        }
+      ],
+      "wool_before": 0,
+      "wool_after": 1,
+      "wool_increased": 1,
+      "verified": true
+    },
+    "elapsed_ms": 1712,
+    "wool_in_inv": 1,
+    "pass": true
+  },
+  "shear_sheep_no_tool": {
+    "status": "blocked",
+    "reason": "no_tool",
+    "data": {
+      "region": "livestock_zone",
+      "target": 1,
+      "missing": [
+        {
+          "item": "shears",
+          "need": 1,
+          "have": 0
+        }
+      ],
+      "sheared": 0,
+      "verified": false
+    },
+    "elapsed_ms": 41,
+    "pass": true
+  },
+  "breed_animals": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "livestock_zone",
+      "animal": "cow",
+      "item": "wheat",
+      "target": 1,
+      "fed_pairs": 1,
+      "pairs": [
+        {
+          "animal": "cow",
+          "food": "wheat",
+          "parents": [
+            {
+              "entity_id": 35036,
+              "x": -388.48,
+              "y": 90,
+              "z": -231.2
+            },
+            {
+              "entity_id": 35035,
+              "x": -387.42,
+              "y": 90,
+              "z": -225.04
+            }
+          ],
+          "love_observed": true
+        }
+      ],
+      "babies_before": 0,
+      "babies_after": 1,
+      "baby_delta": 1,
+      "verified": true
+    },
+    "elapsed_ms": 5700,
+    "pass": true
+  },
+  "ensure_item": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "item": "stone_pickaxe",
+      "count": 1,
+      "have": 1,
+      "before": 0,
+      "after": 1,
+      "crafted": [
+        {
+          "item": "oak_planks",
+          "count": 1,
+          "produced": 4
+        },
+        {
+          "item": "stick",
+          "count": 1,
+          "produced": 4
+        },
+        {
+          "item": "stone_pickaxe",
+          "count": 1,
+          "produced": 1
+        }
+      ],
+      "station": {
+        "x": -374,
+        "y": 90,
+        "z": -234
+      },
+      "verified": true
+    },
+    "elapsed_ms": 1644,
+    "stone_pickaxe_in_inv": 1,
+    "steps": [
+      "oak_planks",
+      "stick",
+      "stone_pickaxe"
+    ],
+    "pass": true
+  },
+  "ensure_item_already": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "item": "stone_pickaxe",
+      "count": 1,
+      "have": 1,
+      "before": 1,
+      "crafted": [],
+      "already_satisfied": true,
+      "verified": true
+    },
+    "pass": true
+  },
+  "ensure_item_missing": {
+    "status": "blocked",
+    "reason": "missing_materials",
+    "data": {
+      "item": "diamond_pickaxe",
+      "count": 1,
+      "have": 0,
+      "missing": 1,
+      "missing_base_items": [
+        {
+          "item": "diamond_block",
+          "count": 1
+        },
+        {
+          "item": "poplar_log",
+          "count": 1
+        }
+      ],
+      "steps": [],
+      "material_request": {
+        "kind": "material_request",
+        "task": "ensure.item",
+        "reason": "missing_materials",
+        "items": [
+          {
+            "item": "diamond_block",
+            "need": 1,
+            "have": 0,
+            "shortfall": 1
+          },
+          {
+            "item": "poplar_log",
+            "need": 1,
+            "have": 0,
+            "shortfall": 1
+          }
+        ],
+        "summary": "缺料（ensure.item）：diamond_block 需 1 有 0 缺 1；poplar_log 需 1 有 0 缺 1",
+        "run_id": "smoke-ensure-miss-1798279075067",
+        "at": 1798279075071
+      }
+    },
+    "pass": true
+  },
+  "ensure_item_station_required": {
+    "status": "blocked",
+    "reason": "station_required",
+    "data": {
+      "item": "stone_pickaxe",
+      "count": 1,
+      "have": 0
+    },
+    "pass": true
+  }
+}

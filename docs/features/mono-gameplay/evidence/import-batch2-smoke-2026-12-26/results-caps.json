@@ -1,0 +1,500 @@
+{
+  "planner_loaded": {
+    "pass": true,
+    "planCraftInventory": "function",
+    "planCraft": "function"
+  },
+  "container_open": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "target": {
+          "x": -395,
+          "y": 90,
+          "z": -231,
+          "block": "chest"
+        },
+        "window_id": "1",
+        "window": {
+          "type": "minecraft:generic_9x3",
+          "title": {
+            "type": "compound",
+            "value": {
+              "translate": {
+                "type": "string",
+                "value": "container.chest"
+              }
+            }
+          },
+          "items": [
+            {
+              "slot": 0,
+              "name": "apple",
+              "count": 2
+            }
+          ],
+          "slots": 63
+        }
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "container_take_missing_window_id": {
+    "pass": true,
+    "code": "invalid_params",
+    "expected": "invalid_params",
+    "message": "需要 window_id（先用 container_open 打开容器取得）"
+  },
+  "container_take_wrong_window_id": {
+    "pass": true,
+    "code": "no_open_window",
+    "expected": "no_open_window",
+    "message": "window_id 与当前打开的窗口不一致，请重新 container_open"
+  },
+  "container_take": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "window_id": "1",
+        "item": "apple",
+        "taken": 1,
+        "remaining": 1,
+        "window": {
+          "type": "minecraft:generic_9x3",
+          "title": {
+            "type": "compound",
+            "value": {
+              "translate": {
+                "type": "string",
+                "value": "container.chest"
+              }
+            }
+          },
+          "items": [
+            {
+              "slot": 0,
+              "name": "apple",
+              "count": 1
+            }
+          ],
+          "slots": 63
+        }
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "container_put": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "window_id": "1",
+        "item": "apple",
+        "put": 1,
+        "remaining": 2,
+        "window": {
+          "type": "minecraft:generic_9x3",
+          "title": {
+            "type": "compound",
+            "value": {
+              "translate": {
+                "type": "string",
+                "value": "container.chest"
+              }
+            }
+          },
+          "items": [
+            {
+              "slot": 0,
+              "name": "apple",
+              "count": 2
+            }
+          ],
+          "slots": 63
+        }
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "container_close": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "closed": true,
+        "window_id": "1",
+        "window_type": "minecraft:generic_9x3"
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "container_take_closed_window_id": {
+    "pass": true,
+    "code": "no_open_window",
+    "expected": "no_open_window",
+    "message": "没有已打开的容器窗口，请先 container_open"
+  },
+  "container_open_out_of_scope": {
+    "pass": true,
+    "code": "out_of_scope",
+    "expected": "out_of_scope",
+    "message": "打开容器 需要授权区域"
+  },
+  "crop_state": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "bounds": {
+          "min": {
+            "x": -396,
+            "y": 90,
+            "z": -220
+          },
+          "max": {
+            "x": -394,
+            "y": 92,
+            "z": -220
+          }
+        },
+        "crops": [
+          {
+            "x": -396,
+            "y": 91,
+            "z": -220,
+            "crop": "wheat",
+            "block": "wheat",
+            "age": 7,
+            "max_age": 7,
+            "mature": true
+          },
+          {
+            "x": -395,
+            "y": 91,
+            "z": -220,
+            "crop": "wheat",
+            "block": "wheat",
+            "age": 7,
+            "max_age": 7,
+            "mature": true
+          },
+          {
+            "x": -394,
+            "y": 91,
+            "z": -220,
+            "crop": "wheat",
+            "block": "wheat",
+            "age": 7,
+            "max_age": 7,
+            "mature": true
+          }
+        ],
+        "count": 3,
+        "mature_count": 3,
+        "unobserved": [],
+        "complete": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "crop_state_out_of_scope": {
+    "pass": true,
+    "code": "out_of_scope",
+    "expected": "out_of_scope",
+    "message": "作物读取区域超出授权区域"
+  },
+  "till": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "tilled": {
+          "x": -375,
+          "y": 90,
+          "z": -235,
+          "before": "dirt",
+          "after": "farmland",
+          "hoe": "wooden_hoe"
+        },
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "plant": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "planted": {
+          "x": -375,
+          "y": 91,
+          "z": -235,
+          "item": "wheat_seeds",
+          "crop": "wheat",
+          "block": "wheat",
+          "age": 0
+        },
+        "inventory_before": 2,
+        "inventory_after": 1,
+        "confirmed": true
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "till_out_of_scope": {
+    "pass": true,
+    "code": "out_of_scope",
+    "expected": "out_of_scope",
+    "message": "耕地 目标超出授权区域"
+  },
+  "craft_plan": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "status": "complete",
+        "requires_crafting_table": true,
+        "steps": [
+          {
+            "item": "oak_planks",
+            "applications": 1,
+            "per_craft": 4
+          },
+          {
+            "item": "stick",
+            "applications": 1,
+            "per_craft": 4
+          },
+          {
+            "item": "stone_pickaxe",
+            "applications": 1,
+            "per_craft": 1
+          }
+        ],
+        "items_created": [
+          {
+            "item": "oak_planks",
+            "count": 2
+          },
+          {
+            "item": "stick",
+            "count": 2
+          },
+          {
+            "item": "stone_pickaxe",
+            "count": 1
+          }
+        ],
+        "items_remaining": [],
+        "items_required_base": []
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "craft_plan_unknown_item": {
+    "pass": true,
+    "code": "item_not_found",
+    "expected": "item_not_found",
+    "message": "未知物品: no_such_item_xyz"
+  },
+  "entities": {
+    "receipt": {
+      "ok": true,
+      "reason": null,
+      "state": {
+        "entities": [
+          {
+            "id": 35073,
+            "species": "player",
+            "type": "player",
+            "x": -386.5,
+            "y": 90,
+            "z": -230,
+            "baby": false,
+            "adult": true,
+            "sheared": false,
+            "wool_color": null,
+            "in_love": null,
+            "health": null,
+            "breedable": false,
+            "shearable": false,
+            "distance": 0
+          },
+          {
+            "id": 35090,
+            "species": "sheep",
+            "type": "animal",
+            "x": -385.5,
+            "y": 90,
+            "z": -231.5,
+            "baby": false,
+            "adult": true,
+            "sheared": false,
+            "wool_color": 12,
+            "in_love": null,
+            "health": null,
+            "breedable": true,
+            "shearable": true,
+            "distance": 1.8
+          },
+          {
+            "id": 35088,
+            "species": "cow",
+            "type": "animal",
+            "x": -388.14,
+            "y": 90,
+            "z": -231.05,
+            "baby": false,
+            "adult": true,
+            "sheared": false,
+            "wool_color": null,
+            "in_love": null,
+            "health": null,
+            "breedable": true,
+            "shearable": false,
+            "distance": 1.94
+          },
+          {
+            "id": 35087,
+            "species": "cow",
+            "type": "animal",
+            "x": -387.86,
+            "y": 90,
+            "z": -228.14,
+            "baby": false,
+            "adult": true,
+            "sheared": false,
+            "wool_color": null,
+            "in_love": null,
+            "health": null,
+            "breedable": true,
+            "shearable": false,
+            "distance": 2.31
+          },
+          {
+            "id": 35018,
+            "species": "item",
+            "type": "other",
+            "x": -381.94,
+            "y": 90,
+            "z": -232.03,
+            "baby": false,
+            "adult": true,
+            "sheared": false,
+            "wool_color": null,
+            "in_love": null,
+            "health": null,
+            "breedable": false,
+            "shearable": false,
+            "distance": 4.99
+          }
+        ],
+        "count": 5,
+        "total": 5,
+        "region": "livestock_zone",
+        "radius": null
+      }
+    },
+    "envelope": {
+      "pass": true,
+      "checks": {
+        "ok_type": true,
+        "reason_ok": true,
+        "state_obj": true,
+        "no_ok_in_state": true,
+        "no_reason_in_state": true,
+        "no_verified_in_state": true
+      }
+    }
+  },
+  "entities_without_scope": {
+    "pass": true,
+    "code": "out_of_scope",
+    "expected": "out_of_scope",
+    "message": "读取实体需要授权区域"
+  },
+  "pass": true
+}

@@ -60,12 +60,12 @@
 | `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单；3×3 配方传 `region` 以定位授权区域内工作台，不传 `region` 时不再隐式找附近工作台 |
 | `smelt.item` | `region`、`item`、`count?`、`fuel?` | 在授权区域内找最近熔炉、靠近后烧炼，回读背包核对产物增量；未实机。产物名称映射只覆盖 `primitives/smelt.js` 的 `SMELT_OUTPUT` 常见项，未覆盖的物品会因无法核对而报 `verification_failed`；区域内没有熔炉时阻塞 `station_not_found`；缺原料/燃料阻塞 `missing_materials` 并带备货请求 |
 | `mine.collect` | `region`、`block`、`count?` | 在授权区域内扫描目标方块、靠近、选工具、挖掘、拾取，并回读方块消失与背包掉落物增量，区分 `mined` 与 `picked`；未实机。掉落物名称映射只覆盖常见方块（`stone`→`cobblestone`、矿石→粗矿等），未列出的按同名统计；背包满时阻塞 `inventory_full`，不自动卸货 |
-| `storage.deposit` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力存入指定数量，并回读容器与背包变化；未实机。单次只操作一个容器，不跨容器拆分；物品不足阻塞 `missing_materials`，容器放不下阻塞 `inventory_full` |
-| `storage.withdraw` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力取出指定数量，并回读容器与背包变化；未实机。单次只操作一个容器；容器内数量不足阻塞 `missing_materials`，背包满阻塞 `inventory_full` |
-| `farm.harvest` | `region`、`crop`、`count?`、`replant?` | 在授权农田区域内收割成熟作物（`wheat`/`carrots`/`potatoes`/`beetroots`/`nether_wart`），默认按需补种，回读作物方块消失与产物入包增量；未实机。`till` 能力未接入本任务流程 |
-| `breed.animals` | `region`、`animal`、`count?`、`item?` | 在授权区域内找可繁殖动物、靠近后投喂并等待幼崽出现，回读背包食物消耗与幼崽数量；未实机。幼崽/繁殖状态在 26.3 数据缺 `metadataKeys` 时主要靠背包增量判定；等待时间可用 `MCAGENT_BREED_WAIT_MS` 调整 |
-| `shear.sheep` | `region`、`count?` | 在授权区域内找未剪毛的成年羊、靠近后剪毛，回读背包羊毛增量与羊的剪毛状态；未实机。需要剪刀，缺工具阻塞 `no_tool` |
-| `ensure.item` | `item`、`count?`、`region?` | 把背包内物品补到指定数量：`craft_plan` 规划多级合成链，逐步经 `craft` 能力执行并回读总数；已有足够数量直接成功；缺基础材料阻塞 `missing_materials` 并带基础材料清单与备货请求；需要工作台时必须传 `region`（区域内找最近工作台），否则阻塞 `station_required`；未实机 |
+| `storage.deposit` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力存入指定数量，并回读容器与背包变化；2026-12-26 隔离服冒烟通过。单次只操作一个容器，不跨容器拆分；物品不足阻塞 `missing_materials`，容器放不下阻塞 `inventory_full` |
+| `storage.withdraw` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力取出指定数量，并回读容器与背包变化；2026-12-26 隔离服冒烟通过。单次只操作一个容器；容器内数量不足阻塞 `missing_materials`，背包满阻塞 `inventory_full` |
+| `farm.harvest` | `region`、`crop`、`count?`、`replant?` | 在授权农田区域内收割成熟作物（`wheat`/`carrots`/`potatoes`/`beetroots`/`nether_wart`），默认按需补种，回读作物方块消失与产物入包增量；2026-12-26 隔离服冒烟通过。`till` 能力未接入本任务流程 |
+| `breed.animals` | `region`、`animal`、`count?`、`item?` | 在授权区域内找可繁殖动物、靠近后投喂并等待幼崽出现，回读背包食物消耗与幼崽数量；2026-12-26 隔离服冒烟通过。26.3 数据缺 `metadataKeys` 时按实测索引识别幼年与羊剪毛状态；等待时间可用 `MCAGENT_BREED_WAIT_MS` 调整 |
+| `shear.sheep` | `region`、`count?` | 在授权区域内找未剪毛的成年羊、靠近后剪毛，回读背包羊毛增量与羊的剪毛状态；2026-12-26 隔离服冒烟通过。需要剪刀，缺工具阻塞 `no_tool` |
+| `ensure.item` | `item`、`count?`、`region?` | 把背包内物品补到指定数量：`craft_plan` 规划多级合成链，逐步经 `craft` 能力执行并回读总数；已有足够数量直接成功；缺基础材料阻塞 `missing_materials` 并带基础材料清单与备货请求；需要工作台时必须传 `region`（区域内找最近工作台），否则阻塞 `station_required`；2026-12-26 隔离服冒烟通过 |
 
 ## 缺料请求接口（`material_request`）
 

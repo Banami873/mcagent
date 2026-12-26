@@ -1495,3 +1495,17 @@
 - **验证**：main 上合并后定向运行 `tasks-storage`、`tasks-farm`、`tasks-livestock`、`tasks-builtins` 共 44 项通过；`capabilities`、`capabilities-inspect-craft`、`tasks-registry`、`task-reason`、`tasks-mine-collect`、`tasks-smelt` 共 52 项通过；`tasks-ensure-item` 11 项通过；`tasks-builtins`、`tasks-craft` 等回归 48 项通过。均未实机（未连隔离测试服）；新增能力默认关闭，需在 `MCAGENT_CAPABILITIES` 显式启用。
 - **已知限制**：仓储单次只操作一个容器、不跨容器拆分；`farm.harvest` 的 `till` 能力未接入任务流程；`breed.animals` 在 26.3 数据缺 `metadataKeys` 时幼崽/繁殖状态主要靠背包增量判定；`ensure.item` 需要工作台时必须显式传 `region`；规划失败时基础材料清单来自无库存约束的规划器，木种可能只是示例。
 - **提交**：仓储 `ec3fa56`；农业 `b337f3f`；畜牧 `473d719`；依赖 `14b1166`；`ensure.item` `472b15a`；文档同步见随后提交（均仅本地 main，尚未推送）。
+
+### 第二批导入实机冒烟与暴露问题修复（2026-12-26）
+
+- **起因**：服主指示「先冒烟」，在隔离测试服 `127.0.0.1:25575`（26.3、survival、Easy）对第二批 6 个任务与 9 个新增能力做冒烟；服主在三格耕地外围放了石圈避免角色频繁上下耕地。
+- **首轮结果与定位**：仓储 3 项与 `ensure.item` 4 项通过；`breed.animals` 幼崽统计为 0（26.3 实体元数据缺 `metadataKeys`，`metadataView` 取不到 `baby`/`wool`）；`farm.harvest` 第一格产物增量 0 被误判失败（`dig` 后立刻 `collect` 时掉落物实体尚未进入客户端实体表，`collect` 立即返回空列表，掉落物随后在走向下一格时才被捡起记到下一格）；后续格 `stuck`（寻路把角色站到 0.9375 格高的耕地上，脚底 `floor(y)` 落在方块内，`session.move` 依赖 pathfinder 的 `goal_reached` 无法收口，且没有「已在范围内直接到达」预检查）；`farm.harvest no mature` 的 `stuck` 是上一场景残留作物；`shear.sheep` 首轮 `no_tool` 在干净场景未复现（干净场景多次复测通过）。
+- **改动**：
+  - `primitives/livestock.js`：26.3 缺 `metadataKeys` 时按实测索引兜底（16=幼年、18=羊羊毛色/剪毛位），补单测（14 项通过）。
+  - `capabilities/index.js` 的 `collect`：开捡前视野内无掉落物时短暂等待实体出现（上限 600ms，可被取消/超时打断），补单测。
+  - `session.js` 的 `move`：目标已在范围内直接返回 `arrived`（不进寻路）；空路径非成功状态（含 `partial`）重试一次后收口 `no_path`，补单测。
+  - `tasks/builtins/farm.js`：收割拾取后对产物入包增量做短暂轮询（800ms），避免背包同步稍晚误判。
+- **验证**：`node --test test/capabilities.test.js test/l1-motion.test.js test/tasks-farm.test.js` 52 项通过；`session`/`l1-routes`/`l2-actions`/`tasks-builtins`/`tasks-mine-collect`/`tasks-terrain` 96 项通过；隔离服任务场景 13/13、能力探针 18/18 通过（证据见 `evidence/import-batch2-smoke-2026-12-26/`）。
+- **已知限制**：`plant` 仍要求「作物方块出现且种子数减少 1」，播种瞬间捡到种子可能误报（干净场景 3 次复跑未复现）；`breed.animals` 等待幼崽时间固定 12000ms；未覆盖 `smelt.item`、`mine.collect` 与自动反击实机。
+- **环境收尾**：测试用动物、掉落物与箱子内容已清理，测试角色下线、sidecar 已停止；服主石圈、耕地、箱子、工作台与测试平台保留。
+- **提交**：`19a9d88`（畜牧元数据兜底）、`12646ca`（`collect` 等待掉落物）、`ccf629d`（`move` 范围预检查与空路径收口）、`6d43b4b`（`farm.harvest` 增量轮询），随后提交文档与证据（均仅本地 main，尚未推送）。
