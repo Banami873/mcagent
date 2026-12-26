@@ -281,3 +281,68 @@ test('escapeTarget 溺水仍走 swim 上浮，不受落点校验影响', () => {
   assert.equal(esc.via, 'swim');
   assert.ok(esc.y > 64);
 });
+
+// 真实 mineflayer/prismarine-block 没有 solid 字段，用 boundingBox（'block'/'empty'）判定实心。
+function realBlock(name) {
+  const empty = name === 'air' || name === 'water' || name === 'lava' || name === 'grass';
+  return { name, boundingBox: empty ? 'empty' : 'block', transparent: empty, diggable: name !== 'air' };
+}
+
+// 构造世界：默认每列 y=63 是草方块、y=64/65 是空气；overrides 按 "x,y,z" 覆盖。
+function realWorld(overrides = {}) {
+  return (pos) => {
+    const x = Math.round(pos.x);
+    const y = Math.round(pos.y);
+    const z = Math.round(pos.z);
+    const key = `${x},${y},${z}`;
+    if (overrides[key]) return realBlock(overrides[key]);
+    if (y === 63) return realBlock('grass_block');
+    return realBlock('air');
+  };
+}
+
+test('escapeTarget 真实方块形状：主方向悬空（脚下是空气）改选有支撑方向', () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+  // 主方向 -x 落点 (-8,64,0) 的脚底 (-8,63,0) 是空气（悬崖）
+  bot.blockAt = realWorld({ '-8,63,0': 'air' });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.landing, 'safe');
+  assert.notEqual(`${esc.x},${esc.z}`, '-8,0', '不应选悬空落点');
+  assert.ok(esc.x < -1, '仍应大致远离僵尸');
+});
+
+test('escapeTarget 真实方块形状：全部候选都悬空时退回主方向', () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+  bot.blockAt = (pos) => {
+    if (Math.round(pos.y) === 64) return realBlock('air');
+    return realBlock('air');
+  };
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.x, -8);
+  assert.equal(esc.z, 0);
+  assert.equal(esc.landing, 'fallback');
+});
+
+test('escapeTarget 真实方块形状：主方向脚/头被实心方块堵住改选方向', () => {
+  const blocked = { '-8,64,0': 'stone', '-8,65,0': 'stone' };
+  for (const overrides of [blocked, { '-8,64,0': 'air', '-8,65,0': 'stone' }]) {
+    const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+    bot.blockAt = realWorld(overrides);
+    const t = assessThreat(bot, { hostileRadius: 8 });
+    const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+    assert.equal(esc.landing, 'safe');
+    assert.notEqual(`${esc.x},${esc.z}`, '-8,0', '不应选实心堵住的落点');
+  }
+});
+
+test('escapeTarget 真实方块形状：主方向落点脚部是水（浅水）改选干燥方向', () => {
+  const bot = botView({ entities: hostile('z', 'zombie', 5, 64, 0) });
+  // 水下是沙子（实心），脚部是水
+  bot.blockAt = realWorld({ '-8,64,0': 'water', '-8,63,0': 'sand' });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.landing, 'safe');
+  assert.notEqual(`${esc.x},${esc.z}`, '-8,0', '不应选水里落点');
+});

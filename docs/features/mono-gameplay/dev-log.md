@@ -1212,3 +1212,15 @@
 - **测试命令与结果**：先红后绿：新增 4 项初始 3 红（`landing` 字段未实现），补实现后 17/17 绿；定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js` → **91 passed / 0 failed**。
 - **未验证 / 阻塞**：隔离服实机未跑（需服主批准启测试服 + 重启 sidecar）；`landingSafe` 只查落点三格、不评估路径可达性与沿途危险，复杂地形仍可能 no_path/timeout；未 push；AstrBot 未重载。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/hazard_blocks.js`（新）、`src/session.js`、`src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`。
+
+### 落点校验补真实方块形状兼容（2026-12-26 续，`add4978` 后）
+
+- **背景**：复核 `add4978` 时发现 `landingSafe` 用 `support.solid === false` 判支撑、未查脚/头是否被实心堵住或脚部是水；但真实 `prismarine-block`（`node_modules/prismarine-block/index.js` 只设置 `boundingBox`/`transparent`/`diggable`，无 `solid` 字段）下 `solid` 恒为 `undefined`，导致真实环境里「脚下是空气（悬崖）」和「落点在山体里」都会被判安全，水里（水下实心）也会被判安全。原 4 项测试的替身都带 `solid`，没暴露此问题。
+- **复用清单（验收号｜仓库与版本｜已有实现与可复用符号｜现有测试｜上游版本与许可｜直接调用/复制修改/新写｜不能直接用的证据｜最小改动）**：
+  - G05/G09｜根仓 `mcagent-body` @ `add4978`｜`self_defense.js` 的 `landingSafe`、`hazard_blocks.js` 的 `HAZARD_BLOCKS`/`LIQUID_BLOCKS`｜`test/self-defense.test.js`｜mineflayer 生态 MIT（锁定）｜**直接调用** `boundingBox`（prismarine-block 既有字段）、`HAZARD_BLOCKS`/`LIQUID_BLOCKS`，**新写** `blockName`/`isPassableBlock`/`isSolidSupport` 小助手｜不能直接用的证据：现有 `landingSafe` 依赖不存在的 `solid` 字段，无法识别真实空气/水/实心方块｜最小改动：仅改 `landingSafe` 判定，保留 `solid` 回退兼容旧替身，不动协议与接口。
+- **改动路径**：
+  - `mcagent-body/src/self_defense.js`：`landingSafe` 改用 `boundingBox`（`'block'` 实心 / `'empty'` 可通行）判定，无 `boundingBox` 时回退 `solid`；新增脚/头两格必须可通行、非液体、非危险方块（堵墙/浅水落点不再判安全）；脚底必须实心支撑且非危险/液体。
+  - `mcagent-body/test/self-defense.test.js`：追加 4 项（真实方块形状：主方向悬空改选有支撑方向、全部悬空退回主方向、脚/头被实心堵住改选方向、脚部浅水改选干燥方向），共 21 项。
+- **测试命令与结果**：先红后绿：新增 4 项初始 4 红（`landing` 与落点均为 `-8,0`），补实现后 `node --test test/self-defense.test.js` → **21 passed / 0 failed**；定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js` → **95 passed / 0 failed**。
+- **未验证 / 阻塞**：隔离服实机未跑（需服主批准启测试服 + 重启 sidecar）；`landingSafe` 仍只查落点三格、不评估路径可达性与沿途危险（复杂地形/中间隔墙/路上岩浆留给实机）；未 push；AstrBot 未重载。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`。

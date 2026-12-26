@@ -76,7 +76,28 @@ function assessThreat(bot, options = {}) {
 }
 
 // 轻量落点校验：只查候选格脚/头/脚底三格是否危险或有实心支撑，不评估路径可达性。
+// 真实 mineflayer 方块没有 solid 字段，用 boundingBox（'block'/'empty'）判定；替身只给 solid 时兼容回退。
 // bot 无 blockAt（替身/无世界信息）时给出 unchecked，不阻塞逃生。
+function blockName(b) {
+  return b && b.name ? String(b.name).replace(/^minecraft:/, '') : '';
+}
+
+function isPassableBlock(b) {
+  if (!b) return false;
+  if (typeof b.boundingBox === 'string') return b.boundingBox === 'empty';
+  if (typeof b.solid === 'boolean') return !b.solid;
+  return false;
+}
+
+function isSolidSupport(b) {
+  if (!b) return false;
+  const name = blockName(b);
+  if (HAZARD_BLOCKS.has(name) || LIQUID_BLOCKS.has(name)) return false;
+  if (typeof b.boundingBox === 'string') return b.boundingBox === 'block';
+  if (typeof b.solid === 'boolean') return b.solid;
+  return true;
+}
+
 function landingSafe(bot, x, y, z) {
   if (!bot || typeof bot.blockAt !== 'function') return 'unchecked';
   let Vec3;
@@ -95,13 +116,14 @@ function landingSafe(bot, x, y, z) {
   const feet = at(0, 0, 0);
   const head = at(0, 1, 0);
   const support = at(0, -1, 0);
-  const name = (b) => (b && b.name ? String(b.name).replace(/^minecraft:/, '') : '');
-  for (const b of [feet, head, support]) {
-    if (HAZARD_BLOCKS.has(name(b))) return false;
+  // 脚/头必须可站立：非实心（不卡墙）、非液体（不落水）、非危险方块、区块已加载
+  for (const b of [feet, head]) {
+    if (!isPassableBlock(b)) return false;
+    const name = blockName(b);
+    if (LIQUID_BLOCKS.has(name) || HAZARD_BLOCKS.has(name)) return false;
   }
-  // 支撑格必须实心且非液体（不往坑/水里跳）
-  if (!support || support.solid === false || LIQUID_BLOCKS.has(name(support))) return false;
-  return true;
+  // 脚底必须实心支撑且非危险/液体（不往坑、岩浆、水里跳）
+  return isSolidSupport(support);
 }
 
 // 纯函数：根据威胁算确定性撤离目标；溺水向上浮，其余沿远离最近威胁的水平方向。
