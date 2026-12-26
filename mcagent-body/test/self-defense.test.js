@@ -193,6 +193,50 @@ test('start/stop 定时器可启停，stop 后不再触发', async () => {
   assert.equal(session.calls.move.length, before, 'stop 后不再触发');
 });
 
+test('stop 中止在途自动反击并清掉暂停与进行中状态，不触发回退撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const signals = [];
+  let now = 1000;
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => {
+      signals.push(meta.signal);
+      return new Promise((resolve, reject) => {
+        meta.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('原语已取消'), { code: 'cancelled' }));
+        }, { once: true });
+      });
+    },
+    options: { counterAttack: true, cooldownMs: 60000, now: () => now },
+  });
+  const first = await defense.tick();
+  assert.equal(first.attack.in_flight, true);
+  assert.equal(defense.status().paused.run_id, 'task-1');
+  await flush();
+  assert.equal(signals.length, 1);
+
+  defense.stop();
+  assert.equal(signals[0].aborted, true, 'stop 应中止在途反击');
+  assert.equal(signals[0].reason, 'stop');
+  assert.equal(defense.status().paused, null, 'stop 应清掉暂停标记');
+  assert.equal(defense.status().attack.outcome, 'aborted_stop');
+  assert.equal(defense.status().last.attack.in_flight, undefined);
+  await flush();
+  assert.equal(session.calls.move.length, 0, 'stop 中止后不触发回退撤离');
+
+  bot.entities = hostileWithId(7, 'zombie', 3, 64, 0);
+  now += 60000;
+  const again = await defense.tick();
+  assert.equal(again.attack.in_flight, true, '停止后可重新发起反击，不残留 attacking');
+  await flush();
+  assert.equal(signals.length, 2);
+  defense.stop();
+  await flush();
+});
+
 test('Session 集成：spawn 启动常驻自保，威胁时抢占内核并经 status 暴露，quit 停止', async () => {
   const { createSession } = require('../src/session');
   const listeners = new Map();

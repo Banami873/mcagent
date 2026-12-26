@@ -595,6 +595,24 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   function stop() {
     if (timer) clearInterval(timer);
     timer = null;
+    if (attacking) {
+      const handle = attacking;
+      abortCounterAttack('stop');
+      attacking = null;
+      const report = {
+        target: handle.target,
+        killed: false,
+        swings: 0,
+        via: null,
+        outcome: 'aborted_stop',
+        at: cfg.now(),
+      };
+      attackResult = report;
+      if (last) last.attack = report;
+    }
+    paused = null;
+    clearSince = null;
+    submergedSince = null;
   }
 
   function status() {

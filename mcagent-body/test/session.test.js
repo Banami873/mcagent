@@ -150,6 +150,43 @@ test('移动途中再发移动返回 busy，不打断原任务', async () => {
   assert.equal(result.result, 'stopped');
 });
 
+test('移动提前失败（bot.on 缺失/内部异常）清掉本次 motion，后续移动不误报 busy', async () => {
+  const { session, bots } = makeSession();
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  session.movements = { liquidCost: 1 };
+
+  const originalOn = bot.on;
+  bot.on = undefined;
+  await assert.rejects(
+    () => session.move({ x: 10, y: 64, z: 10, avoid_water: true, request_id: 'early-1' }),
+    /bot\.on is required/,
+  );
+  assert.equal(session.motion, null);
+  assert.equal(session.status().motion, null);
+  assert.equal(session.movements.liquidCost, 1, '提前失败也要恢复液体代价');
+
+  let onCalls = 0;
+  bot.on = (...args) => {
+    onCalls += 1;
+    if (onCalls === 2) throw new Error('listener boom');
+    return originalOn.apply(bot, args);
+  };
+  await assert.rejects(
+    () => session.move({ x: 10, y: 64, z: 10, request_id: 'early-2' }),
+    /listener boom/,
+  );
+  assert.equal(session.motion, null);
+  assert.equal(bot.listenerCount('goal_reached'), 0, '已注册的监听应被清掉');
+
+  bot.on = originalOn;
+  const result = await session.move({ x: 10, y: 64, z: 10, timeout_ms: 30, request_id: 'after' });
+  assert.equal(result.result, 'timeout');
+  assert.equal(result.request_id, 'after');
+  assert.equal(session.motion, null);
+});
+
 test('到达由 pathfinder 的 goal_reached 事件判定，不按坐标轮询', async () => {
   const { session, bots } = makeSession();
   session.start();
