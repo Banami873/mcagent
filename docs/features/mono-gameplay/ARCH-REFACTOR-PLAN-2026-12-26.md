@@ -162,3 +162,52 @@
 
 完成后报告：改了哪些文件、每个文件改了什么（行为层面）、测试命令与结果、提交号、有没有未决问题。状态只用「通过 / 失败 / 未验证 / 阻塞」。
 ```
+
+## 六、处理完 pvp 改动后可派发的提示词
+
+前提：这两个工作包都会改到与 pvp 未提交改动相同的文件（`capabilities/index.js`、`session.js`、`self_defense.js` 及相关测试），所以开始前先让 pvp 改动提交或暂存，否则主模型合并时会被未提交改动挡住。两个工作包之间文件不重叠，可以同时派。
+
+### 提示词三：完成判定补证据
+
+```text
+你在参与 mcagent 项目。mcagent-body 是操作 Minecraft 角色的 Node 程序（mineflayer sidecar）。它有一批「原子能力」，每个能力操作角色前会检查权限和参数，做完返回一个结果。现在的问题：有几个能力在「函数返回了」时就宣布成功，没有等真实的物理结果出现——collect 的 verified 恒为 true（把「掉落物实体消失」当成「我捡到了」，而实体消失也可能是自然消失或被别的玩家捡走），interact 只检查方块还在（门开没开根本没看），follow 发起后立即返回成功（没核对是否真的在靠近）。这次只修这几个能力的完成判定，不改它们的内部执行方式。
+
+仓库：E:/mcagent（根仓库，当前 main）。只改 mcagent-body/ 下文件。
+工作方式：用 git worktree 在新分支 refactor/verify-evidence-2026-12-26 上工作（从 main 出发）；不要改 main，不要 push（合并和推送由主模型做）。不要动主工作区（E:/mcagent）里任何未提交的文件。提交用中文、细粒度。不要引入依赖。
+
+背景知识：mineflayer 在服务端第一个「动作被见证」的包上就 resolve（比如挖掘的方块更新、吃东西的 entity status），而重画背包槽的包晚一个 tick 左右；所以动作刚返回时去读背包，读到的可能是动作前的数量。判断结果时要多等几个 tick，但窗口要短（几百毫秒量级），不能拖住调用方。原则是：动作有没有被看见（原来的字段/执行结果）和结果有没有被确认（新的 confirmed）分开报告；confirmed 为 false 只表示「等到截止时间还没看到期望证据」，不表示动作失败，不抛错。
+
+要做的事（都在 mcagent-body/src/capabilities/index.js 的对应能力里，必要时可改 mcagent-body/src/primitives/ 下直接相关的原语和对应测试）：
+1. collect：拾取前按物品名记背包数量快照；collectDrops 返回后，针对捡到的目标物品在短窗口（建议 300–600ms）内轮询背包计数，等期望数量出现。返回 { ok:true, collected, via, inventory_after, confirmed }，去掉 verified。collected 为空时不抛错（无掉落时期望增量为 0，confirmed 可为 true）。注意 task 层会读 result.collected.length 判断拾取结果，保持这个字段的含义不变。
+2. interact：交互前记录目标方块的属性快照（block.getProperties?.()，拿不到就 stateId 或 metadata）；session.interact 后轮询（窗口建议 500ms）直到目标方块的属性与之前不同。返回 { ok:true, interacted:..., state_before, state_after, changed, confirmed }，去掉 verified。门/活板门/栅栏门看 open 翻转（如果本来就开着，交互后应变成关上），按钮是瞬态（powered 短暂为 true 后可能回弹，窗口内捕获到即可），拉杆看 powered 翻转。到时间没变化则 confirmed:false，不抛错。保留原有的方块白名单、scope 和距离检查。
+3. follow：session.follow 返回后开一个短确认窗口（建议 1500ms，且不超过 params.timeout_ms），轮询 bot 与目标玩家的距离：窗口内 distance_after <= range（到位）或距离比开始时减少至少 1 格（在靠近），confirmed 为 true；否则 false。返回 { ok:true, following:true, player, range, distance_before, distance_after, arrived, confirmed }。不改变「持续跟随」的后台语义（返回后跟随继续跑），并确认这个窗口时长明显短于 session.follow 自身的 timeout 定时器。另外给这个能力的 abort 接上「停止跟随」（原来调用方 abort 时跟随不会停，可参考 session.stop() 或现有的跟随停止方式，别影响其他 motion）。
+4. eat：在现有返回上补 confirmed——判断食物确实被消耗（背包食物数量减少或饱食度上升），必要时短窗口等待几个 tick；走 session.eat 回退路径时也要做同样核对（现在直接返回 food_after 不核对）。不改「不传 item 时自选食物」的既有行为。
+5. sort：sortInventory 返回后回读一次背包，把回读结果与预期对照，给 confirmed；保持原有 merges/clicks 返回字段。
+
+不要做的事：不改 dig、place、toss、attack、select_tool、scan、inspect、move 的能力实现和返回形状（形状统一是后面的工作包）；不新增依赖；不重写 mineflayer 相关执行逻辑。
+
+怎么验证：只改和本次相关的测试（mcagent-body/test/capabilities.test.js，如改了原语再改对应原语测试），覆盖：动作先返回但状态晚到 → 等到证据、confirmed:true；一直不到 → 窗口结束 confirmed:false 且不抛错；原有参数/scope/前置检查失败仍抛错。只跑相关测试文件（node --test test/capabilities.test.js 等），不要跑全量。注意：如果工作区里 capabilities.test.js 有别人的未提交改动，你的 worktree 分支里没有它们，不要跨 worktree 复制或合并。
+
+完成后报告：改了哪些文件、每个能力的新返回字段和确认逻辑（用行为描述）、测试命令与结果、提交号、有没有未决问题。状态只用「通过 / 失败 / 未验证 / 阻塞」。
+```
+
+### 提示词四：中断后状态残留清理
+
+```text
+你在参与 mcagent 项目。mcagent-body 是操作 Minecraft 角色的 Node 程序。角色有「正在做什么」的内部状态（当前运动、打开的容器窗口、自保反射的暂停和反击状态）。现在的问题是：动作被中断或结束时，有些地方没把这些状态清干净，导致后面的动作误判「身体忙」或对着失效的窗口操作。这次只清理中断后的状态残留，不改正常路径的行为。
+
+仓库：E:/mcagent（根仓库，当前 main）。只改 mcagent-body/ 下文件。
+工作方式：用 git worktree 在新分支 refactor/state-cleanup-2026-12-26 上工作（从 main 出发）；不要改 main，不要 push（合并和推送由主模型做）。不要动主工作区（E:/mcagent）里任何未提交的文件。提交用中文、细粒度。不要引入依赖。
+
+要做的事（三处）：
+1. session.move 提前失败时清掉运动状态（mcagent-body/src/session.js）：现在 move 的 Promise 体在部分提前 reject 的分支（比如前置检查抛错/路径不可达/内部异常导致 reject）没有清掉 this.motion，后续动作会误报 busy。要求：任何导致 move 提前失败返回的路径都不留下悬挂的 this.motion（注意只清属于本次 move 的 motion，不要误清后来新起的 motion）；正常到达、超时、主动停止的行为保持现状。
+2. L2 的容器窗口状态清理（mcagent-body/src/skills/l2/index.js）：现在 state 里存了 { window, openedAt }，take/put/close 依赖 bot.currentWindow || state.window。要求：断线、角色死亡、窗口关闭后把 state.window 清成 null；take/put/close 在窗口句柄已经失效（比如窗口不再打开、已断线、已死亡）时明确报错（沿用现有错误风格），不要对着失效窗口继续操作。不要改这三个动作的参数形状（显式窗口参数是后面的工作包）。
+3. 自保反射 stop() 的清理（mcagent-body/src/self_defense.js）：现在 stop() 只清定时器，不中止在途的自动反击、也不清暂停标记。要求：stop() 时中止在途 attacking（比如 abort 它的 AbortController / signal），清掉 paused 和 attack 相关的进行中状态；不要改变 stop() 原有的「停止自保控制器」语义，也不要改自保触发和撤离的逻辑。
+
+不要做的事：不改 follow 的 abort 行为（另一件工作包在做）；不改 capabilities/index.js；不改任务内核；不重写能力内部实现；不引入依赖。
+
+怎么验证：只改相关测试（mcagent-body/test/session.test.js、test/l2-actions.test.js、test/self-defense.test.js 中与改动直接相关的部分），每个改动至少覆盖「中断/断线/死亡后状态被清掉、后续动作不误报」和「正常路径不变」。只跑相关测试文件（node --test test/session.test.js test/l2-actions.test.js test/self-defense.test.js），不要跑全量。注意：你的 worktree 分支从 main 出发，不包含主工作区未提交的 pvp 改动，不要跨 worktree 复制或合并文件。
+
+完成后报告：改了哪些文件、每处清理了什么状态（行为描述）、测试命令与结果、提交号、有没有未决问题。状态只用「通过 / 失败 / 未验证 / 阻塞」。
+```
+
