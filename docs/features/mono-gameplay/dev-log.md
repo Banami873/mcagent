@@ -1377,3 +1377,11 @@
 - **验证**：`node --test test/server.test.js test/tasks-kernel.test.js` → 40 passed / 0 failed；模组 `./gradlew test` 退出码 0，`build/test-results/test` 全部 `failures="0" errors="0"`；插件 `pytest tests/test_player_client.py tests/test_skills.py` 98 passed（合并前 `test_config/test_player_client/test_approval_flow` 36 passed）。插件 post-commit 已同步文件到本机 AstrBot 插件目录（未重载）。两仓已 push，worktree 与临时分支已清理。
 - **未验证 / 阻塞**：未实机验证准入拒绝（需开隔离测试服 + sidecar，并经服主同意）；插件仓被同步的文件尚未在运行中的 AstrBot 生效；其余工作包（完成判定补证据、中断后状态残留清理等）仍等待 pvp 未提交改动处理。
 - **回退**：根仓 `git revert -m 1 68bab36`；模组仓逐提交 revert（`344e736` 起回至 `69f22ad`）；插件仓 `git revert c2ada8e`。
+
+### pvp 未提交改动的回退与备份（2026-12-26）
+
+- **背景**：用户指示「回退 pvp」，清掉工作区里阻碍后续重构包合并的 pvp 未提交改动。
+- **处理方式**：未直接丢弃，按路径存入 `git stash` 备份：`stash@{0}`（说明「pvp 未提交改动备份（2026-12-26 回退前保存，git stash pop 恢复）」），含 9 个修改文件（`package.json`、`package-lock.json`、`capabilities/index.js`、`primitives/combat.js`、`self_defense.js`、`session.js` 与 `capabilities`/`primitives`/`self-defense` 三个测试文件）和 2 个新文件（`src/pvp.js`、`test/pvp.test.js`）。工作区现已无 pvp 改动，只剩两份未跟踪的审查报告（`ARCH-AUDIT-2026-12-26.md`、`ARCH-REFACTOR-REPORT-2026-12-26.md`）未提交。
+- **恢复方式**：`git stash apply stash@{0}` 或 `git stash pop`（若之后恢复，需要与已合入的重构结果手工合并）。
+- **未验证**：本次未跑测试（仅工作区状态变更，无新代码）。
+- **回退**：即上面的 stash 恢复命令。
