@@ -1305,3 +1305,9 @@
   - 环境恢复：填掉水池与残留流水（测试条 y=90..93 全清）、角色满血归位 (-260.5,90,-405.5)、背包清空、`gamerule spawn_mobs/spawn_phantoms true`、白天、天气晴；sidecar 已停；未触碰 AstrBot。
 - **未验证 / 阻塞**：真实封闭水池（岸边紧邻、无流水扩散）的近距离上岸未实机（本次岸距偏远）；岸比水面高 1 格（池沿/台阶）的爬岸未实机；开阔无岸水域仍只垂直上浮、出水后松手会再下沉（周期触发），未做「出水漂浮保持」；未 push；AstrBot 未重载。
 - **回退**：`git revert 5fb9550`；涉及 `mcagent-body/src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`、`docs/features/mono-gameplay/evidence/self-defense-drowning-shore-2026-12-26/results.json`（新）。
+
+### fallback 落点修复实机复测（2026-12-26 续，`9340457` 后）
+
+- **实机**（隔离服 25575 / 桥接 25576 / sidecar 8765 含 dig/place/collect/inspect；pad3 x -268..-264, z -410..-406，1 格高土包 y=90）：`resume-ok-6` 运行中（cut 7）召唤僵尸 → 138ms 暂停（`suspended`，`last_self_defense.target {via:'move', x:-274, y:90, z:-407, landing:'fallback'}`，y 已下探到地面 90，修复前为 92）→ 击杀 → **3062ms 恢复**（修复前 `resume-ok-3` 同类场景 8197ms）→ `attempts:2, preempted:1` → `succeeded`（cut 25 / verified 25 / `stock_delta {dirt:24, rotten_flesh:1}`）。
+- **场景坑与已知限制**：`resume-ok-4/5` 用 2 格高土包（y=90..91）时失败 `move_timeout`——2 格垂直落差 pathfinder 攀爬依赖 `allowParkour` 站位、不稳定（实测单格台阶可上、2 格无台阶上不去）；`terrain.flatten` 对「2 格高且四周无台阶」的平台会因顶层站位只能选顶面 y=92 而 `move_timeout`，记为已知限制（本次未改，1 格高/有台阶地形正常）。
+- **证据**：`docs/features/mono-gameplay/evidence/self-defense-preempt-resume-2026-12-26/results.json` 增 `fallback_fix_retest`。测试条已清理（移除测试垫与流水、清实体、角色满血归位 (-260.5,90,-405.5)、背包清空、`gamerule spawn_mobs/spawn_phantoms true`、白天、晴），sidecar 已停，未触碰 AstrBot。

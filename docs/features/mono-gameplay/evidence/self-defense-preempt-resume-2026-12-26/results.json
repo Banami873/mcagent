@@ -178,5 +178,180 @@
       "suspended": [],
       "active": null
     }
+  },
+  "fallback_fix_retest": {
+    "note": "修复 fallback 落点（9340457）后复测：1 格高土包顶（y=91）触发撤离，fallback 目标 y 下探到地面 90，击杀到恢复 3062ms（修复前同类场景 8197ms）；resume-ok-6 attempts 2 / preempted 1 / succeeded cut 25 verified 25",
+    "run": {
+      "run_id": "resume-ok-6",
+      "region": "pad3",
+      "pad": {
+        "x0": -268,
+        "x1": -264,
+        "z0": -410,
+        "z1": -406
+      },
+      "submit": {
+        "ok": true,
+        "accepted": true,
+        "run_id": "resume-ok-6",
+        "task": "terrain.flatten",
+        "status": "running"
+      },
+      "before_pause": {
+        "run_id": "resume-ok-6",
+        "task": "terrain.flatten",
+        "state": "running",
+        "attempts": 1,
+        "preempted": 0,
+        "result_status": null,
+        "result_reason": null,
+        "progress": {
+          "step": "intent",
+          "action": "dig",
+          "phase": "dig",
+          "cut": 6,
+          "at": {
+            "x": -267,
+            "y": 90,
+            "z": -409
+          }
+        },
+        "data": null
+      },
+      "during": {
+        "ms": 138,
+        "active": null,
+        "suspended": [
+          {
+            "run_id": "resume-ok-6",
+            "task": "terrain.flatten",
+            "state": "suspended",
+            "attempts": 1,
+            "preempted": 1
+          }
+        ],
+        "self_defense": {
+          "reason": "hostile_nearby",
+          "preempted": 1,
+          "paused": {
+            "run_id": "resume-ok-6",
+            "task": "terrain.flatten"
+          },
+          "landing": "fallback"
+        },
+        "self_defense_paused": {
+          "run_id": "resume-ok-6",
+          "task": "terrain.flatten",
+          "since": 1798247463321
+        },
+        "self": {
+          "x": -266.59,
+          "y": 91,
+          "z": -407.59,
+          "health": 20
+        }
+      },
+      "resumed": {
+        "ms": 3062,
+        "state": "running",
+        "attempts": 2,
+        "preempted": 1,
+        "last_resume": {
+          "at": 1798247466371,
+          "run_id": "resume-ok-6",
+          "task": "terrain.flatten"
+        },
+        "self_defense_paused": null,
+        "progress": {
+          "step": "intent",
+          "phase": "dig",
+          "cut": 7
+        }
+      },
+      "final": {
+        "run_id": "resume-ok-6",
+        "task": "terrain.flatten",
+        "state": "finished",
+        "attempts": 2,
+        "preempted": 1,
+        "result_status": "succeeded",
+        "result_reason": null,
+        "progress": {
+          "step": "cut",
+          "phase": "dig",
+          "cut": 25,
+          "at": {
+            "x": -264,
+            "y": 90,
+            "z": -406
+          }
+        },
+        "data": {
+          "region": "pad3",
+          "option": "gravel",
+          "walking_y": 90,
+          "cut": 25,
+          "filled": 0,
+          "drained": 0,
+          "placed": {
+            "gravel": 0,
+            "hand": 0,
+            "sponge": 0
+          },
+          "verified": 25,
+          "stock_delta": {
+            "dirt": 24,
+            "rotten_flesh": 1
+          }
+        }
+      },
+      "elapsed_ms": 13856,
+      "after": {
+        "self_defense_paused": null,
+        "last_resume": {
+          "at": 1798247466371,
+          "run_id": "resume-ok-6",
+          "task": "terrain.flatten"
+        },
+        "last_self_defense": {
+          "reason": "hostile_nearby",
+          "preempted": 1,
+          "paused": {
+            "run_id": "resume-ok-6",
+            "task": "terrain.flatten"
+          }
+        },
+        "self": {
+          "x": -263.5,
+          "y": 90,
+          "z": -406.53,
+          "health": 20
+        },
+        "suspended": [],
+        "active": null
+      }
+    },
+    "self_defense": {
+      "reason": "hostile_nearby",
+      "preempted": 1,
+      "target": {
+        "via": "move",
+        "x": -274,
+        "y": 90,
+        "z": -407,
+        "range": 2,
+        "timeout_ms": 8000,
+        "request_id": "self_defense",
+        "landing": "fallback"
+      },
+      "paused": {
+        "run_id": "resume-ok-6",
+        "task": "terrain.flatten"
+      }
+    },
+    "notes": [
+      "resume-ok-4/5 在 2 格高土包（y=90..91）上失败 move_timeout：2 格垂直落差 pathfinder 无法稳定攀爬（parkour 结果不稳定），属测试场景问题；改成 1 格高土包（y=90）后复测通过",
+      "测试条已清理：移除测试垫与流水、清实体、角色满血归位 (-260.5,90,-405.5)、背包清空、gamerule spawn_mobs/spawn_phantoms true、白天、天气晴"
+    ]
   }
 }
