@@ -23,6 +23,7 @@
 | 单步动作先取消自主任务 | 21:01:16 `character.autonomous.cancelled_for_action {task_id: char-task-4717f7e4, action: go_to}` → sidecar run `cancelled`（cut=1、tree_remaining=4）→ `char-do-18572c1f go_to` 完成 |
 | 自然公屏抢占（窗口短） | 21:04:19 自主 `char-task-f019811c` 运行中，公屏指令让模型提交用户任务 `char-task-c81079b3`（origin=mc）；sidecar 抢占（`attempts=2, preempted=1`），用户任务 5 秒内 `no_path` 失败，自主任务自动恢复并砍完 3 根原木；挂起窗口 5.2 秒小于 5 秒轮询周期，插件未记 `suspended/resumed` 审计，任务表终态正确 |
 | 两任务并存时不指定任务号叫停优先用户任务 | 21:09:12 自主 `char-task-2b0bfcad`（6 格高树）→ 21:09:20 用户 `char-task-637e5baf` 抢占（`preempted=1`）→ 21:09:23 `character.stop {task_id: char-task-637e5baf, ok: true}` → 用户任务 `cancelled`（cut=1、tree_remaining=4），自主任务自动恢复 `succeeded`（`attempts=2, preempted=1, cut=5`），21:09:45 公屏通知 |
+| 热重载后重绑平台实例（`13b48e6`） | 21:23:39 热重载：`Removed platform adapter mcagent_mc from plugin` → 插件重新加载 → 21:23:39.909 WS 重连；21:24:04 公屏点名 `mc_chat.enter_llm published=true`，21:24:11 模型公屏回复（`publish_mc_chat` 依赖重绑后的平台实例）；21:25:57（重载后 138 秒，超过 120 秒宽限期）无平台实例缺失告警。注：当日自主额度在重载前 21:21:25 已耗尽（用量 2,002,110 输入 + 3,208 输出 / 限额 2,000,000），重载后自主回合未再触发属额度耗尽，不是重载导致 |
 
 ## 失败
 
@@ -30,10 +31,10 @@
 
 ## 未验证
 
-- 热重载兼容（`13b48e6`）：仅验证完整重启，尚未在服主热重载插件后复验。
 - QQ 发起任务回原 QQ 会话、`autonomy.speak_qq` 私聊、角色离线时跳过通知、通知发送失败的记录。
 - `mc_chat.allowed_players` 非空时名单外玩家消息丢弃；`a05b3c3` 宽限期后真实平台实例缺失的告警。
 - 自主 `GO` 地点动作、自主回合的静默/放弃分支细节。
+- 热重载后自主回合触发：重载前当日额度已耗尽，未能单独观察；平台重绑与公屏链路已由点名进模型验证。
 - 每日自主额度耗尽：20:25 实测耗尽后停止触发（`budget_exhausted`，不写审计），测试期调高额度后恢复。
 
 ## 已知小问题
@@ -42,4 +43,5 @@
 
 ## 环境收尾
 
-待服主确认后：插件配置恢复为测试前状态（`budget.daily_autonomous_tokens=500000`、`autonomy.enabled=false`、`idle_minutes=10`、`allowed_tasks=[]`，备份 `astrbot_plugin_mcagent_config.backup-20261226.json`）；停止测试 sidecar；清理 `test_yard` 测试树与掉落物。
+- 已按服主选择：清理 `test_yard` 测试树与掉落物（`fill 10 111 10 10 121 10 air` 无残留、`kill @e[type=item]` 无掉落物）；停止测试 sidecar（`node src/server.js` 后台任务已结束）。
+- 保留测试期插件配置（`budget.daily_autonomous_tokens=2000000`、`autonomy.enabled=true`、`idle_minutes=1`、`allowed_tasks=["woodcut.gather"]`），恢复测试前配置的备份为 `astrbot_plugin_mcagent_config.backup-20261226.json`。

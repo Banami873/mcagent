@@ -27,11 +27,12 @@
       "execution_preempt_and_auto_resume_with_suspended_resumed_audit",
       "single_step_action_cancels_autonomous_first",
       "natural_mc_chat_user_task_preempts_autonomous_at_sidecar_level",
-      "stop_without_task_id_prefers_user_task_when_both_exist"
+      "stop_without_task_id_prefers_user_task_when_both_exist",
+      "hot_reload_rebinds_mc_platform_instance_13b48e6"
     ],
     "failed": [],
     "unverified": [
-      "hot_reload_rebinds_mc_platform_instance_13b48e6",
+      "autonomy_turn_after_hot_reload (daily autonomous budget exhausted at 21:21:25 before reload)",
       "qq_origin_task_notification_back_to_qq_session",
       "autonomy_speak_qq_private_message",
       "notification_skipped_when_character_offline",
@@ -81,6 +82,16 @@
       "wake_started_ts": "20:32:45.579",
       "wake_ok_ts": "20:32:46.187",
       "enter_llm_woke": true
+    },
+    "hot_reload_2123": {
+      "reload_ts": "21:23:39.177",
+      "platform_removed_ts": "21:23:39.193",
+      "ws_reconnected_ts": "21:23:39.909",
+      "mc_chat_enter_llm_ts": "21:24:04.104",
+      "reply_ts": "21:24:11",
+      "grace_check_ts": "21:25:57",
+      "platform_missing_warning": false,
+      "autonomy_budget_exhausted_ts": "21:21:25"
     }
   }
 }
