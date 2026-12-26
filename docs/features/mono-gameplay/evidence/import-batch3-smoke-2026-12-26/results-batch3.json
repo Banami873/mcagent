@@ -1,0 +1,243 @@
+{
+  "catalog": {
+    "http": 200,
+    "count": 15,
+    "names": [
+      "breed.animals",
+      "build.structure",
+      "craft.item",
+      "ensure.item",
+      "farm.harvest",
+      "inventory.unload",
+      "item.give",
+      "mine.collect",
+      "move.to",
+      "shear.sheep",
+      "smelt.item",
+      "storage.deposit",
+      "storage.withdraw",
+      "terrain.flatten",
+      "woodcut.gather"
+    ],
+    "pass": true
+  },
+  "storage_deposit_multi": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "storage_zone",
+      "item": "apple",
+      "count": 10,
+      "deposited": 10,
+      "before": {
+        "inventory": 10,
+        "container": 0
+      },
+      "after": {
+        "inventory": 0,
+        "container": 6
+      },
+      "inventory_delta": -10,
+      "container_delta": 6,
+      "containers": [
+        {
+          "container": {
+            "x": -395,
+            "y": 90,
+            "z": -231,
+            "block": "chest"
+          },
+          "deposited": 4,
+          "before": {
+            "inventory": 10,
+            "container": 60
+          },
+          "after": {
+            "inventory": 6,
+            "container": 64
+          },
+          "inventory_delta": -4,
+          "container_delta": 4
+        },
+        {
+          "container": {
+            "x": -393,
+            "y": 90,
+            "z": -231,
+            "block": "chest"
+          },
+          "deposited": 6,
+          "before": {
+            "inventory": 6,
+            "container": 0
+          },
+          "after": {
+            "inventory": 0,
+            "container": 6
+          },
+          "inventory_delta": -6,
+          "container_delta": 6
+        }
+      ],
+      "containers_checked": 2,
+      "container": {
+        "x": -393,
+        "y": 90,
+        "z": -231,
+        "block": "chest"
+      },
+      "verified": true
+    },
+    "elapsed_ms": 1266,
+    "apple_in_inv": 0,
+    "container_trips": [
+      {
+        "x": -395,
+        "deposited": 4,
+        "before": 60,
+        "after": 64
+      },
+      {
+        "x": -393,
+        "deposited": 6,
+        "before": 0,
+        "after": 6
+      }
+    ],
+    "pass": true
+  },
+  "storage_withdraw_multi": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "region": "storage_zone",
+      "item": "apple",
+      "count": 10,
+      "withdrawn": 10,
+      "before": 0,
+      "after": 10,
+      "containers_checked": 2,
+      "verified": true,
+      "containers": [
+        {
+          "container": {
+            "x": -393,
+            "y": 90,
+            "z": -231,
+            "block": "chest"
+          },
+          "taken": 6,
+          "before": 0,
+          "after": 6,
+          "increment": 6
+        },
+        {
+          "container": {
+            "x": -395,
+            "y": 90,
+            "z": -231,
+            "block": "chest"
+          },
+          "taken": 4,
+          "before": 6,
+          "after": 10,
+          "increment": 4
+        }
+      ]
+    },
+    "elapsed_ms": 816,
+    "apple_in_inv": 10,
+    "container_trips": [
+      {
+        "x": -393,
+        "taken": 6
+      },
+      {
+        "x": -395,
+        "taken": 4
+      }
+    ],
+    "pass": true
+  },
+  "storage_withdraw_short": {
+    "status": "blocked",
+    "reason": "missing_materials",
+    "data": {
+      "region": "storage_zone",
+      "item": "apple",
+      "count": 100,
+      "needed": 100,
+      "found": 60,
+      "withdrawn": 60,
+      "remaining": 40,
+      "containers_checked": 2,
+      "containers": [
+        {
+          "container": {
+            "x": -395,
+            "y": 90,
+            "z": -231,
+            "block": "chest"
+          },
+          "taken": 60,
+          "before": 10,
+          "after": 70,
+          "increment": 60
+        }
+      ],
+      "containers_found": 2
+    },
+    "elapsed_ms": 812,
+    "pass": true
+  },
+  "item_give": {
+    "status": "succeeded",
+    "reason": null,
+    "data": {
+      "player": "Mono_probe_pal",
+      "item": "apple",
+      "count": 2,
+      "region": "storage_zone",
+      "before": 5,
+      "after": 3,
+      "inventory_delta": -2,
+      "recipient": {
+        "name": "Mono_probe_pal",
+        "x": -392.5,
+        "y": 90,
+        "z": -228.8
+      },
+      "distance": 1.22,
+      "verified": true
+    },
+    "elapsed_ms": 839,
+    "apple_in_bot_inv": 3,
+    "pal_apple_before": 0,
+    "pal_auto_picked": true,
+    "pal_apple_after": 2,
+    "pass": true
+  },
+  "item_give_missing": {
+    "status": "blocked",
+    "reason": "missing_materials",
+    "data": {
+      "player": "Mono_probe_pal",
+      "item": "diamond",
+      "count": 1,
+      "needed": 1,
+      "found": 0,
+      "have": 0
+    },
+    "pass": true
+  },
+  "item_give_ghost": {
+    "status": "blocked",
+    "reason": "player_not_found",
+    "data": {
+      "player": "NoSuchPlayer_",
+      "item": "apple",
+      "count": 1
+    },
+    "pass": true
+  }
+}

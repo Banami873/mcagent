@@ -71,6 +71,7 @@
 | `smelt.item` | PhiCraft 的熔炼状态机（只参考流程）；现有 `smelt` 能力已实现未实机 | 无 | 不复制代码；已注册，单测通过，未实机 | 已并入 |
 | `mine.collect` | `mineflayer-collectblock`（已安装）与现有 `scan`/`collect` | 无 | MIT；已注册，单测通过，未实机 | 已并入 |
 | `ensure.item` | `mineflayer-crafting-util` 0.5.0（MIT，只用于规划，不调用其执行函数） | 已批准并登记 `THIRD-PARTY.md` | 已注册，单测通过，2026-12-26 隔离服冒烟通过 | 已并入 |
-| `storage.deposit` / `storage.withdraw` | YAYArq/minecraft-storage-bot、ItayosOnTop/Chester 的参数形状与槽位保护 | 无 | 只参考设计；已注册，单测通过，2026-12-26 隔离服冒烟通过 | 已并入 |
+| `storage.deposit` / `storage.withdraw` | YAYArq/minecraft-storage-bot、ItayosOnTop/Chester 的参数形状与槽位保护 | 无 | 只参考设计；已注册，单测通过，2026-12-26 隔离服冒烟通过（含跨容器多趟累计） | 已并入 |
+| `item.give` / `give_item` | Blockhead `give_item` 的交付语义与 mineflayer 内置 `toss` | 无 | 只参考语义，不复制代码；已注册，单测通过，2026-12-26 隔离服冒烟通过（第二测试号实际收件） | 已并入 |
 | `farm.harvest` / `breed.animals` / `shear.sheep` | YourBrotherAaron/Minecraft-bot、mcRobot、craftagent 的完成判定 | 无 | 只参考设计；新增农业与畜牧能力，已注册，单测通过，2026-12-26 隔离服冒烟通过 | 已并入 |
 | `combat.defend` | Pvp-bot 的守卫循环 | 无 | 当前架构由自保反射承担、不任务化；是否改需服主拍板 | 待定 |

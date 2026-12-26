@@ -59,8 +59,8 @@ Blockhead（MIT，commit `6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`，TS ESM）�
 
 ### 落地状态核对（2026-12-26，以代码为准）
 
-- **已注册的内置任务（6 个）**：`terrain.flatten`（v2：勘察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核，缺料返回备货报价）、`build.structure`（支持房间/墙/塔/金字塔，材料限木板族：`planks` 或具体木种如 `oak_planks`）、`craft.item`（工作台合成并自动补木板/木棍；3×3 配方依赖显式定位工作台）、`woodcut.gather`（伐木，内部用拾取与选工具原语）、`move.to`（去已登记地点）、`inventory.unload`（按丢弃授权丢弃腾位，**不是**把物品存进箱子）。
-- **计划中但未注册的任务**：`collect.resource`、`terrain.clear`、`terrain.excavate`、`smelt.item`、`ensure.item`、`item.store`、`item.retrieve`、`item.give`、`storage.*`、`explore`、`food.gather`、`hunt` 等均未注册，不要当作可用任务提交。
+- **已注册的内置任务（15 个）**：`terrain.flatten`（v2：勘察报价 → 砍树 → 围堤 → 挖高 → 排水 → 填低 → 复核，缺料返回备货报价）、`build.structure`（支持房间/墙/塔/金字塔，材料限木板族：`planks` 或具体木种如 `oak_planks`）、`craft.item`（工作台合成并自动补木板/木棍；3×3 配方依赖显式定位工作台）、`woodcut.gather`（伐木，内部用拾取与选工具原语）、`move.to`（去已登记地点）、`inventory.unload`（按丢弃授权丢弃腾位，**不是**把物品存进箱子）、`smelt.item`、`mine.collect`、`storage.deposit`/`storage.withdraw`（支持跨容器多趟累计）、`farm.harvest`、`breed.animals`、`shear.sheep`、`ensure.item`、`item.give`（交付给显式指定玩家）。
+- **计划中但未注册的任务**：`collect.resource`、`terrain.clear`、`terrain.excavate`、`item.store`、`item.retrieve`、`storage.organize`/`storage.create`/`storage.register`、`explore`、`food.gather`、`hunt`、`equip.best`、`utility.sleep`、`utility.eat`、`recover.death` 等均未注册，不要当作可用任务提交。
 - **防御与熔炼的边界**：`combat.defend` 不注册成任务，由常驻自保反射承担（默认撤离，自动反击默认关闭）；熔炼底层能力 `smelt` 已经写好，但默认关闭且尚未实机验证，`smelt.item` 任务仍未做。P4 里「容器/拾取/放置/熔炼未封装」等早期缺口说法，除 `smelt.item` 任务与存储授权规则外，底层原语大多已具备。
 
 **不拆借**（ADR 0002 已排除，这里再确认）：Blockhead 的 `src/agent/*`（调度器、任务租约、看门狗）、`src/llm/*`、`src/memory/*`（SQLite 记忆）、`src/tools/registry.ts`（工具注册用我们的任务注册表）、`src/dashboard`、`src/tui`、`src/policy/*`（只对照，判定权在我们）。移植时统一 TS ESM 改 CommonJS，zod 校验改成任务注册表的 `validate`。

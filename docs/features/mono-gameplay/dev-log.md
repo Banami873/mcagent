@@ -1509,3 +1509,15 @@
 - **已知限制**：`plant` 仍要求「作物方块出现且种子数减少 1」，播种瞬间捡到种子可能误报（干净场景 3 次复跑未复现）；`breed.animals` 等待幼崽时间固定 12000ms；未覆盖 `smelt.item`、`mine.collect` 与自动反击实机。
 - **环境收尾**：测试用动物、掉落物与箱子内容已清理，测试角色下线、sidecar 已停止；服主石圈、耕地、箱子、工作台与测试平台保留。
 - **提交**：`19a9d88`（畜牧元数据兜底）、`12646ca`（`collect` 等待掉落物）、`ccf629d`（`move` 范围预检查与空路径收口）、`6d43b4b`（`farm.harvest` 增量轮询），随后提交文档与证据（均仅本地 main，尚未推送）。
+
+### 第三批导入：交付物品与仓储跨容器多趟搬运（2026-12-26）
+
+- **起因**：服主选定第三批候选 `equip.best`、`item.give`、存储点多趟搬运，随后确认「`equip.best` 先不做，任务显式传玩家名即可，可以起测试号，可以」。
+- **复用清单**：
+  - `item.give` / `give_item`：只参考 Blockhead `give_item` 的交付语义与 mineflayer 内置 `toss`，不复制代码；新增薄能力 `give_item`（在 `capabilities/index.js` 内，只对显式玩家名、3 格内面向对方分块丢出并回读自己背包；支持可选 `region` 授权校验；默认关闭需显式启用）与任务 `src/tasks/builtins/give.js`；不读对方背包、不保证对方已拾取。
+  - 仓储多趟：复用既有容器能力与 `storage.deposit`/`storage.withdraw` 任务名，不新增任务名；`deposit` 打开容器后先按剩余目标量请求，遇到 `inventory_full` 且 `detail.capacity > 0` 时按剩余容量补存再换下一个容器，累计 `deposited` 并记录逐容器明细；`withdraw` 补齐跨容器 `containers` 明细与不足时的 `remaining`。
+- **改动**：新增 `src/tasks/builtins/give.js`（`item.give`，参数 `player`/`item`/`count?`/`region?`，`requires: ['move','give_item','inventory']`，靠近玩家失败按移动结果收口，玩家不可见 `player_not_found`、物品不足 `missing_materials`、区域外 `out_of_scope`）；`src/capabilities/index.js` 新增 `give_item` 并加入 `NEW_CAPABILITIES`；`src/tasks/builtins/index.js` 注册 `item.give`；`src/tasks/builtins/storage.js` 改造存入为跨容器累计、取出回执累计容器明细；新增 `test/tasks-give-item.test.js`（6 项）并在 `test/tasks-storage.test.js` 补 3 项跨容器用例；同步 `mcagent-body/README.md`、根 `README.md`、`TASK-FRAMEWORK.md`、`IMPORT-CONVENTIONS.md`、`HIGH-LEVEL-TOOLS-PLAN.md`。
+- **验证**：`node --test test/tasks-storage.test.js test/tasks-give-item.test.js` 19 项通过；`test/capabilities.test.js test/tasks-builtins.test.js test/tasks-ensure-item.test.js` 40 项通过。隔离服冒烟（`127.0.0.1:25575`，第二测试号 `Mono_probe_pal` 用 `@wp2508/mineflayer` 登录并自动走近拾取掉落物）：目录 15 个任务齐全；`storage.deposit` 苹果 10 个跨两箱存入（第一箱 60→64 存 4，第二箱 0→6 存 6）；`storage.withdraw` 跨两箱取回 10 个（6+4）；取 100 个不足 `blocked missing_materials`（withdrawn=60、needed=100、remaining=40）；`item.give` 靠近 3.08 格外的收件人后交付 2 个苹果成功（交付方 5→3，收件人实际拾到 2 个）；缺物品 `blocked missing_materials`、玩家不可见 `blocked player_not_found`。证据见 `evidence/import-batch3-smoke-2026-12-26/`。
+- **已知限制**：`item.give` 单次上限 64、不读对方背包、不保证对方已拾取；`storage.deposit` 成功回执 `containers` 只列实际存入的容器，跳过/满箱记录在阻塞回执 `trips`/`last_error`；全部容器满仍不足的实机场景未单独构造（单测覆盖）。
+- **环境收尾**：测试区掉落物已清理，`(-395,90,-231)` 恢复空箱子、临时箱子 `(-393,90,-231)` 已移除，两个测试号背包清空并下线，sidecar 已停止；服主客户端 `Banami873` 未动。
+- **提交**：`f8eaa2a`（`item.give` 与 `give_item`）、`0146452`（仓储跨容器多趟累计），随后提交文档与证据（均仅本地 main，尚未推送）。

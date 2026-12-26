@@ -34,8 +34,8 @@
 ## 能力（`src/capabilities/`）
 
 - 基础能力（默认启用）：`move, follow, flee, swim, walk_through_door, turn, shield, interact, inventory, sort, equip, toss, eat`。
-- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt, container_open, container_take, container_put, container_close, crop_state, till, plant, entities, feed_animal, shear, craft_plan`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。其中 `smelt`、容器存取、农业、畜牧与 `craft_plan` 均已有单测但尚未做实机验证。`container_*` 打开后必须显式传 `window_id`；`crop_state` 只读授权区域内作物状态，`till`/`plant` 分别耕地与播种；`entities` 只读授权区域实体，`feed_animal`/`shear` 按 `entity_id` 投喂繁殖与剪羊毛；`craft_plan` 是只读规划能力，用 `mineflayer-crafting-util` 生成多级合成计划，执行仍走 `craft` 能力。
-- **统一回执**：34 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
+- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt, container_open, container_take, container_put, container_close, crop_state, till, plant, entities, feed_animal, shear, craft_plan, give_item`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。其中 `smelt` 尚未实机验证；容器存取、农业、畜牧、`craft_plan` 与 `give_item` 已有单测并在 2026-12-26 隔离服冒烟通过。`container_*` 打开后必须显式传 `window_id`；`crop_state` 只读授权区域内作物状态，`till`/`plant` 分别耕地与播种；`entities` 只读授权区域实体，`feed_animal`/`shear` 按 `entity_id` 投喂繁殖与剪羊毛；`craft_plan` 是只读规划能力，用 `mineflayer-crafting-util` 生成多级合成计划，执行仍走 `craft` 能力；`give_item` 只对显式指定的玩家、在 3 格内面向对方丢出并回读自己背包，不读对方背包、不保证对方已拾取。
+- **统一回执**：35 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
 - **完成确认与动作成功分开**：`collect`（拾取）、`interact`（交互）、`follow`（跟随）、`eat`（进食）、`sort`（整理）会等一小段物理证据（几百毫秒到 1.5 秒内）并在 `state.confirmed` 如实标注是否观察到预期变化（背包增量、方块属性变化、靠近目标、食物消耗、背包快照变化）。等不到证据时 `confirmed: false`，但 `ok` 仍为 `true`、不抛错——它只表示「做了，但截止时没确认到结果」，调用方决定是否重试。`dig`、`place`、`toss` 本来就做结果核对，不一致仍抛 `verification_failed`。
 - `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
 - `place` 必须显式给 `item` 并与主手一致；`select_tool` 参数为方块坐标与可选 `require_harvest`；`attack` 参数为目标实体编号 `entity_id` 与可选 `timeout_ms`（只打防御半径内敌对生物；当前版本没有 `use_pvp` 参数，`mineflayer-pvp` 只是底层可选库）。
@@ -60,12 +60,13 @@
 | `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单；3×3 配方传 `region` 以定位授权区域内工作台，不传 `region` 时不再隐式找附近工作台 |
 | `smelt.item` | `region`、`item`、`count?`、`fuel?` | 在授权区域内找最近熔炉、靠近后烧炼，回读背包核对产物增量；未实机。产物名称映射只覆盖 `primitives/smelt.js` 的 `SMELT_OUTPUT` 常见项，未覆盖的物品会因无法核对而报 `verification_failed`；区域内没有熔炉时阻塞 `station_not_found`；缺原料/燃料阻塞 `missing_materials` 并带备货请求 |
 | `mine.collect` | `region`、`block`、`count?` | 在授权区域内扫描目标方块、靠近、选工具、挖掘、拾取，并回读方块消失与背包掉落物增量，区分 `mined` 与 `picked`；未实机。掉落物名称映射只覆盖常见方块（`stone`→`cobblestone`、矿石→粗矿等），未列出的按同名统计；背包满时阻塞 `inventory_full`，不自动卸货 |
-| `storage.deposit` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力存入指定数量，并回读容器与背包变化；2026-12-26 隔离服冒烟通过。单次只操作一个容器，不跨容器拆分；物品不足阻塞 `missing_materials`，容器放不下阻塞 `inventory_full` |
-| `storage.withdraw` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力取出指定数量，并回读容器与背包变化；2026-12-26 隔离服冒烟通过。单次只操作一个容器；容器内数量不足阻塞 `missing_materials`，背包满阻塞 `inventory_full` |
+| `storage.deposit` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力存入指定数量，并回读容器与背包变化；2026-12-26 隔离服冒烟通过。支持跨多个容器多趟累计：容器容量不足时按剩余容量补存并换下一个，回执带累计 `deposited` 与逐容器明细 `containers`；物品不足阻塞 `missing_materials`，所有容器都放不下仍不足阻塞 `inventory_full` 并带 `deposited/remaining/trips` |
+| `storage.withdraw` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力取出指定数量，并回读容器与背包变化；2026-12-26 隔离服冒烟通过。支持跨多个容器多趟累计，回执 `containers` 列出每个容器的取出来源；数量不足阻塞 `missing_materials` 并带 `withdrawn/needed/remaining/containers`，背包满阻塞 `inventory_full` |
 | `farm.harvest` | `region`、`crop`、`count?`、`replant?` | 在授权农田区域内收割成熟作物（`wheat`/`carrots`/`potatoes`/`beetroots`/`nether_wart`），默认按需补种，回读作物方块消失与产物入包增量；2026-12-26 隔离服冒烟通过。`till` 能力未接入本任务流程 |
 | `breed.animals` | `region`、`animal`、`count?`、`item?` | 在授权区域内找可繁殖动物、靠近后投喂并等待幼崽出现，回读背包食物消耗与幼崽数量；2026-12-26 隔离服冒烟通过。26.3 数据缺 `metadataKeys` 时按实测索引识别幼年与羊剪毛状态；等待时间可用 `MCAGENT_BREED_WAIT_MS` 调整 |
 | `shear.sheep` | `region`、`count?` | 在授权区域内找未剪毛的成年羊、靠近后剪毛，回读背包羊毛增量与羊的剪毛状态；2026-12-26 隔离服冒烟通过。需要剪刀，缺工具阻塞 `no_tool` |
 | `ensure.item` | `item`、`count?`、`region?` | 把背包内物品补到指定数量：`craft_plan` 规划多级合成链，逐步经 `craft` 能力执行并回读总数；已有足够数量直接成功；缺基础材料阻塞 `missing_materials` 并带基础材料清单与备货请求；需要工作台时必须传 `region`（区域内找最近工作台），否则阻塞 `station_required`；2026-12-26 隔离服冒烟通过 |
+| `item.give` | `player`、`item`、`count?`、`region?` | 把背包里的指定物品交给任务显式指定的玩家：靠近玩家到 3 格内后经 `give_item` 能力面向对方丢出，并回读自己背包核对减少量；显式玩家名即视为授权（不走丢弃授权）；`count` 默认 1、上限 64；物品不足阻塞 `missing_materials`，玩家不可见阻塞 `player_not_found`，给了 `region` 但玩家不在区域内阻塞 `out_of_scope`；不读对方背包、不保证对方已拾取；2026-12-26 隔离服冒烟通过 |
 
 ## 缺料请求接口（`material_request`）
 
