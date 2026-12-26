@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { createServer } = require('../src/server');
 const { createSession } = require('../src/session');
+const { createRegistry, createKernel, PRIORITY_BANDS } = require('../src/tasks');
 
 function fakeSession(overrides = {}) {
   const calls = [];
@@ -306,4 +307,229 @@ test('未连接时 POST /stop 用真实 Session 也返回 200 且幂等', async 
       assert.equal(session.status().manual_exit, true);
     }
   });
+});
+
+const L1_WRITES = [
+  ['/turn', { yaw: 0, pitch: 0 }, 'turn'],
+  ['/move', { x: 1, y: 64, z: 1 }, 'move'],
+  ['/swim', { to_y: 60 }, 'swim'],
+  ['/shield', { hold_ms: 100 }, 'shield'],
+  ['/walk_through_door', { x: 1, y: 64, z: 1 }, 'walkThroughDoor'],
+  ['/sort', {}, 'sortInventory'],
+  ['/equip', { item: 'stone', destination: 'hand' }, 'equip'],
+  ['/toss', { item: 'dirt', count: 1 }, 'toss'],
+  ['/eat', { item: 'bread' }, 'eat'],
+  ['/interact', { x: 1, y: 64, z: 1 }, 'interact'],
+  ['/follow', { player: 'Alex' }, 'follow'],
+  ['/flee', {}, 'flee'],
+];
+
+function writeSession(overrides = {}) {
+  const calls = [];
+  const record = (name, result) => (...args) => {
+    calls.push([name, ...args]);
+    return result;
+  };
+  return {
+    state: 'connected',
+    calls,
+    status() {
+      return { state: this.state, connected: this.state === 'connected', self: { x: 0, y: 64, z: 0 } };
+    },
+    inventory() {
+      return { items: [], total_count: 0 };
+    },
+    turn: record('turn', { turned: true }),
+    move: record('move', { result: 'arrived' }),
+    swim: record('swim', { swim: true }),
+    shield: record('shield', { shield: 'shield' }),
+    walkThroughDoor: record('walkThroughDoor', { passed: true }),
+    sortInventory: record('sortInventory', { sorted: { merges: 0 } }),
+    equip: record('equip', { equipped: { name: 'stone', destination: 'hand' } }),
+    toss: record('toss', { tossed: { name: 'dirt', count: 1 } }),
+    eat: record('eat', { ate: { name: 'bread' } }),
+    interact: record('interact', { interacted: true }),
+    follow: record('follow', { following: true }),
+    flee: record('flee', { fled: true }),
+    chat: record('chat', { accepted: true }),
+    stop: record('stop', { stopped: true }),
+    quit: record('quit', { quit: true, manual_exit: true }),
+    login: record('login', { login: true, already_online: true }),
+    ...overrides,
+  };
+}
+
+function blockingKernel() {
+  const registry = createRegistry();
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  let markStarted;
+  const started = new Promise((resolve) => {
+    markStarted = resolve;
+  });
+  registry.define({
+    name: 'demo.block',
+    version: 1,
+    title: '阻塞任务',
+    params: {},
+    priority: PRIORITY_BANDS.user,
+    requires: ['move'],
+    async run(ctx) {
+      markStarted();
+      await new Promise((resolve) => {
+        gate.then(resolve);
+        if (ctx.signal.aborted) resolve();
+        else ctx.signal.addEventListener('abort', resolve, { once: true });
+      });
+      if (ctx.signal.aborted) return { status: 'cancelled' };
+      return { status: 'succeeded' };
+    },
+  });
+  const kernel = createKernel({
+    registry,
+    capabilities: new Set(['move']),
+    act: async () => ({}),
+    observe: async () => ({}),
+    settleMs: 5,
+  });
+  return { kernel, release, started };
+}
+
+async function postJson(base, path, body = {}) {
+  const res = await fetch(`${base}${path}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  return { status: res.status, body: await res.json() };
+}
+
+async function withKernelServer(session, options, fn) {
+  const server = createServer(session, options);
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    await fn(base);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+test('写入口准入：有活动任务时 12 个 L1 写路由返回 409 且不调用 session', async () => {
+  const session = writeSession();
+  const { kernel, release, started } = blockingKernel();
+  const running = kernel.submit({ run_id: 'run-1', task: 'demo.block', params: {} });
+  await started;
+  try {
+    await withKernelServer(session, { kernel }, async (base) => {
+      for (const [path, body] of L1_WRITES) {
+        const res = await postJson(base, path, body);
+        assert.equal(res.status, 409, `${path} 应返回 409`);
+        assert.equal(res.body.error, 'busy');
+        assert.equal(res.body.reason, 'busy');
+        assert.deepEqual(res.body.active, {
+          run_id: 'run-1',
+          task: 'demo.block',
+          priority: PRIORITY_BANDS.user,
+        });
+      }
+      assert.equal(session.calls.length, 0, '被拒时不应调用 session');
+
+      // 控制路由与只读路由不受写入口准入影响
+      assert.equal((await postJson(base, '/chat', { text: 'hi' })).status, 200);
+      assert.equal((await postJson(base, '/stop', {})).status, 200);
+      assert.equal((await postJson(base, '/quit', {})).status, 200);
+      assert.equal((await postJson(base, '/login', {})).status, 200);
+      assert.equal((await postJson(base, '/tasks/cancel', { run_id: 'missing' })).status, 404);
+      assert.equal((await postJson(base, '/tasks/run', { run_id: 'u1', task: 'no.such' })).status, 400);
+      assert.equal((await fetch(`${base}/health`)).status, 200);
+      assert.equal((await fetch(`${base}/status`)).status, 200);
+      assert.equal((await fetch(`${base}/inventory`)).status, 200);
+      assert.equal((await fetch(`${base}/tasks/status`)).status, 200);
+    });
+  } finally {
+    release();
+    await running;
+  }
+});
+
+test('写入口准入：内核空闲时 12 个 L1 写路由正常执行', async () => {
+  const session = writeSession();
+  const { kernel } = blockingKernel();
+  await withKernelServer(session, { kernel }, async (base) => {
+    for (const [path, body, method] of L1_WRITES) {
+      const res = await postJson(base, path, body);
+      assert.equal(res.status, 200, `${path} 应放行`);
+      assert.ok(session.calls.some((call) => call[0] === method), `${path} 应调用 session.${method}`);
+    }
+  });
+});
+
+test('写入口准入：自保暂停时写路由返回 409 self_defense_paused 并带被暂停任务', async () => {
+  const session = writeSession();
+  const { kernel, started } = blockingKernel();
+  const running = kernel.submit({ run_id: 'run-1', task: 'demo.block', params: {} });
+  await started;
+  await kernel.pause('self_defense');
+  try {
+    await withKernelServer(session, { kernel }, async (base) => {
+      for (const [path, body] of L1_WRITES) {
+        const res = await postJson(base, path, body);
+        assert.equal(res.status, 409, `${path} 应返回 409`);
+        assert.equal(res.body.error, 'busy');
+        assert.equal(res.body.reason, 'self_defense_paused');
+        assert.deepEqual(res.body.active, {
+          run_id: 'run-1',
+          task: 'demo.block',
+          priority: PRIORITY_BANDS.user,
+        });
+      }
+      assert.equal(session.calls.length, 0);
+    });
+  } finally {
+    await kernel.stopAll('test');
+    await running;
+  }
+});
+
+test('/l2/run 准入：写动作被拒返回 409，observe 放行', async () => {
+  const session = writeSession();
+  const { kernel, release, started } = blockingKernel();
+  const l2Calls = [];
+  const actions = ['go_to', 'dig_block', 'place_block', 'open', 'take', 'put', 'craft', 'equip', 'eat', 'close', 'observe'];
+  const l2 = {
+    actions,
+    catalog: () => actions.map((name) => ({ name })),
+    run: async (action, params) => {
+      l2Calls.push([action, params]);
+      return { ok: true, action, status: 'succeeded', summary: action, reason: null, at: Date.now(), data: {} };
+    },
+  };
+  const running = kernel.submit({ run_id: 'run-1', task: 'demo.block', params: {} });
+  await started;
+  try {
+    await withKernelServer(session, { kernel, l2 }, async (base) => {
+      for (const action of actions.filter((name) => name !== 'observe')) {
+        const res = await postJson(base, '/l2/run', { action, params: {} });
+        assert.equal(res.status, 409, `${action} 应返回 409`);
+        assert.equal(res.body.error, 'busy');
+        assert.equal(res.body.reason, 'busy');
+        assert.deepEqual(res.body.active, {
+          run_id: 'run-1',
+          task: 'demo.block',
+          priority: PRIORITY_BANDS.user,
+        });
+      }
+      assert.deepEqual(l2Calls, [], '写动作被拒时不应调用 l2.run');
+
+      const observed = await postJson(base, '/l2/run', { action: 'observe', params: {} });
+      assert.equal(observed.status, 200);
+      assert.deepEqual(l2Calls.map((call) => call[0]), ['observe']);
+    });
+  } finally {
+    release();
+    await running;
+  }
 });

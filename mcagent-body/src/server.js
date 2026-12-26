@@ -14,10 +14,11 @@ const STARTED_AT = Date.now();
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 class HttpError extends Error {
-  constructor(status, code, message) {
+  constructor(status, code, message, extra = null) {
     super(message || code);
     this.status = status;
     this.code = code;
+    this.extra = extra;
   }
 }
 
@@ -69,6 +70,18 @@ function createHandler(session, options = {}) {
   const kernel = options.kernel || null;
   const l2 = options.l2 || null;
   const needs = options.needs || null;
+
+  // 单步写入口准入：内核空闲才放行，占用返回 409（error=busy、reason、active）。
+  function assertWriteAdmission() {
+    if (!kernel || typeof kernel.admit !== 'function') return;
+    const decision = kernel.admit('write');
+    if (!decision || decision.allowed !== false) return;
+    throw new HttpError(409, decision.code || 'busy', decision.detail || '身体正被占用', {
+      reason: decision.reason,
+      active: decision.active,
+    });
+  }
+
   const routes = {
     'GET /health': async () => ({
       ok: true,
@@ -79,6 +92,7 @@ function createHandler(session, options = {}) {
     'GET /status': async () => session.status(),
     'POST /turn': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.turn(body);
     },
     'POST /chat': async (req) => {
@@ -87,18 +101,22 @@ function createHandler(session, options = {}) {
     },
     'POST /move': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.move(body);
     },
     'POST /swim': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.swim(body);
     },
     'POST /shield': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.shield(body);
     },
     'POST /walk_through_door': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.walkThroughDoor(body);
     },
     'POST /stop': async (req) => {
@@ -117,30 +135,37 @@ function createHandler(session, options = {}) {
     'GET /inventory': async () => session.inventory(),
     'POST /sort': async (req) => {
       await readJson(req);
+      assertWriteAdmission();
       return session.sortInventory();
     },
     'POST /equip': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.equip(body.item, body.destination);
     },
     'POST /toss': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.toss(body.item, body.count);
     },
     'POST /eat': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.eat(body.item);
     },
     'POST /interact': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.interact(body.x, body.y, body.z);
     },
     'POST /follow': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.follow(body.player, body);
     },
     'POST /flee': async (req) => {
       const body = await readJson(req);
+      assertWriteAdmission();
       return session.flee(body);
     },
   };
@@ -162,6 +187,7 @@ function createHandler(session, options = {}) {
         }
         timeoutMs = body.timeout_ms;
       }
+      if (action !== 'observe') assertWriteAdmission();
       const controller = new AbortController();
       const timer = timeoutMs === null ? null : setTimeout(() => controller.abort('timeout'), timeoutMs);
       try {
@@ -263,7 +289,7 @@ function createHandler(session, options = {}) {
       send(res, 200, payload);
     } catch (err) {
       if (err instanceof HttpError) {
-        send(res, err.status, { error: err.code });
+        send(res, err.status, { error: err.code, ...(err.extra || {}) });
         return;
       }
       const BAD_REQUEST = new Set([
