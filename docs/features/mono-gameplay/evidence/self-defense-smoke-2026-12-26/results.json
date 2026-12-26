@@ -1,0 +1,376 @@
+{
+  "meta": {
+    "date": "2026-12-26",
+    "scope": "自保反射（L0/L1）与撤离落点安全校验隔离服实机冒烟（G05/G09）",
+    "environment": "隔离测试服 127.0.0.1:25575（服主启动，Easy，生存）+ 控制台桥接 25576 + sidecar 127.0.0.1:8765（默认基础能力）+ 角色 Mono_official",
+    "test_strip": "stone 平台顶面 y=90（脚底），x -280..-240，z -416..-394；白天；gamerule spawn_mobs=false / spawn_phantoms=false（26.3 蛇形命名，测后恢复 true）",
+    "notes": [
+      "T1-T6 为清理自然刷怪后的干净环境结果（sd-smoke5.js，临时脚本不入库）",
+      "T5 期间 status.self.oxygen 恒为 null：真实 26.3 minecraft-data 的 player 无 metadataKeys，mineflayer 不设置 bot.oxygenLevel；溺水源自本次新增的头部浸水时长估算",
+      "T5 触发后 swim 约 1.3s 从 y=90 上浮到 y≈93.15（DBG finish arrived），松开控制后会在浅池中缓慢下沉并周期性再触发，不会自行爬上岸",
+      "T6 单次记录 landing=fallback（未复现；随后 4 次移动中触发均为 safe，疑与移动中跳起瞬间 y 取整/区块读取有关，留待调优）"
+    ]
+  },
+  "smoke": [
+    {
+      "name": "T1_hostile_basic",
+      "triggered": true,
+      "matched": true,
+      "latency_ms": 92,
+      "motion_done_ms": 1273,
+      "last_self_defense": {
+        "at": 1798244935536,
+        "level": "defense",
+        "priority": 800,
+        "reason": "hostile_nearby",
+        "nearest": {
+          "name": "zombie",
+          "distance": 5
+        },
+        "target": {
+          "via": "move",
+          "x": -268,
+          "y": 90,
+          "z": -405,
+          "range": 2,
+          "timeout_ms": 8000,
+          "request_id": "self_defense",
+          "landing": "safe"
+        },
+        "preempted": 0
+      },
+      "before": {
+        "x": -260.5,
+        "y": 90,
+        "z": -405.5,
+        "health": 20
+      },
+      "after": {
+        "x": -266.5,
+        "y": 90,
+        "z": -404.55,
+        "health": 20
+      },
+      "moved": 6.07,
+      "motion_after": null
+    },
+    {
+      "name": "T2_cliff_edge",
+      "triggered": true,
+      "matched": true,
+      "target": {
+        "via": "move",
+        "x": -278,
+        "y": 90,
+        "z": -413,
+        "range": 2,
+        "timeout_ms": 8000,
+        "request_id": "self_defense",
+        "landing": "safe"
+      },
+      "before": {
+        "x": -278.5,
+        "y": 90,
+        "z": -405.5
+      },
+      "after": {
+        "x": -277.55,
+        "y": 90,
+        "z": -411.5,
+        "health": 20
+      },
+      "fell": false
+    },
+    {
+      "name": "T3_lava_landing",
+      "triggered": true,
+      "matched": true,
+      "target": {
+        "via": "move",
+        "x": -266,
+        "y": 90,
+        "z": -411,
+        "range": 2,
+        "timeout_ms": 8000,
+        "request_id": "self_defense",
+        "landing": "safe"
+      },
+      "before": {
+        "x": -260.5,
+        "y": 90,
+        "z": -405.5
+      },
+      "after": {
+        "x": -265.5,
+        "y": 90,
+        "z": -410.5,
+        "health": 20
+      }
+    },
+    {
+      "name": "T4a_low_health",
+      "triggered": true,
+      "matched": true,
+      "last_self_defense": {
+        "at": 1798244949623,
+        "level": "self_preserve",
+        "priority": 900,
+        "reason": "low_health",
+        "nearest": null,
+        "target": {
+          "via": "move",
+          "x": -252,
+          "y": 90,
+          "z": -405,
+          "range": 2,
+          "timeout_ms": 8000,
+          "request_id": "self_defense",
+          "landing": "safe"
+        },
+        "preempted": 0
+      },
+      "before": {
+        "x": -260.5,
+        "y": 90,
+        "z": -405.5,
+        "health": 20
+      },
+      "after": {
+        "x": -253.61,
+        "y": 90,
+        "z": -404.5,
+        "health": 11
+      }
+    },
+    {
+      "name": "T4b_critical_health",
+      "triggered": true,
+      "matched": true,
+      "last_self_defense": {
+        "at": 1798244954216,
+        "level": "safety",
+        "priority": 1000,
+        "reason": "critical_health",
+        "nearest": null,
+        "target": {
+          "via": "move",
+          "x": -246,
+          "y": 90,
+          "z": -404,
+          "range": 2,
+          "timeout_ms": 8000,
+          "request_id": "self_defense",
+          "landing": "safe"
+        },
+        "preempted": 0
+      },
+      "before": {
+        "x": -253.61,
+        "y": 90,
+        "z": -404.5,
+        "health": 20
+      },
+      "after": {
+        "x": -247.59,
+        "y": 90,
+        "z": -403.69,
+        "health": 5
+      }
+    },
+    {
+      "name": "T5_drowning",
+      "triggered": true,
+      "matched": true,
+      "latency_ms": 6806,
+      "samples_head": [
+        {
+          "ms": 11,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        },
+        {
+          "ms": 307,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        },
+        {
+          "ms": 1148,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        },
+        {
+          "ms": 1235,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        }
+      ],
+      "samples_tail": [
+        {
+          "ms": 6508,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        },
+        {
+          "ms": 6606,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        },
+        {
+          "ms": 6714,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        },
+        {
+          "ms": 6806,
+          "y": 90,
+          "oxygen": null,
+          "in_water": true
+        }
+      ],
+      "last_self_defense": {
+        "at": 1798244965334,
+        "level": "safety",
+        "priority": 1000,
+        "reason": "drowning",
+        "nearest": null,
+        "target": {
+          "via": "swim",
+          "x": -260.5,
+          "y": 94,
+          "z": -405.5,
+          "range": 1,
+          "timeout_ms": 8000,
+          "request_id": "self_defense"
+        },
+        "preempted": 0
+      },
+      "after": {
+        "x": -260.5,
+        "y": 91.74,
+        "z": -405.89,
+        "oxygen": null,
+        "in_water": true,
+        "health": 20
+      }
+    },
+    {
+      "name": "T6_preempt_motion",
+      "mid": {
+        "x": -258.87,
+        "z": -405.33
+      },
+      "move_res": {
+        "request_id": "smoke-move",
+        "result": "stopped",
+        "target": {
+          "x": -235,
+          "y": 90,
+          "z": -405,
+          "range": 1
+        },
+        "elapsed_ms": 961
+      },
+      "triggered": true,
+      "matched": true,
+      "last_self_defense": {
+        "at": 1798244970997,
+        "level": "defense",
+        "priority": 800,
+        "reason": "hostile_nearby",
+        "nearest": {
+          "name": "zombie",
+          "distance": 4.705270304683566
+        },
+        "target": {
+          "via": "move",
+          "x": -251,
+          "y": 90,
+          "z": -405,
+          "range": 2,
+          "timeout_ms": 8000,
+          "request_id": "self_defense",
+          "landing": "fallback"
+        },
+        "preempted": 0
+      },
+      "after": {
+        "x": -251.5,
+        "y": 90,
+        "z": -404.54,
+        "health": 20
+      },
+      "motion_after": null
+    }
+  ],
+  "boundary_probes": {
+    "hostile_radius_9_blocks_noai": "no_trigger (1200ms 内无新自保记录)",
+    "hostile_radius_7_5_blocks_noai": {
+      "trigger_ms": 184,
+      "nearest": {
+        "name": "zombie",
+        "distance": 8
+      }
+    },
+    "health_13_no_trigger": true,
+    "health_12": {
+      "trigger_ms": 223,
+      "reason": "low_health",
+      "level": "self_preserve"
+    },
+    "health_7": {
+      "reason": "low_health",
+      "level": "self_preserve"
+    },
+    "health_6": {
+      "reason": "critical_health",
+      "level": "safety"
+    }
+  },
+  "swim_probe": {
+    "target": {
+      "x": -260.5,
+      "y": 94,
+      "z": -405.5,
+      "range": 1
+    },
+    "result": "arrived",
+    "elapsed_ms": 1289,
+    "distance": 0.52,
+    "samples": [
+      {
+        "t_ms": 517,
+        "y": 90.97,
+        "in_water": true
+      },
+      {
+        "t_ms": 1031,
+        "y": 92.46,
+        "in_water": true
+      },
+      {
+        "t_ms": 1548,
+        "y": 93.71,
+        "in_water": false
+      }
+    ]
+  },
+  "move_refine_probe": {
+    "before_fix": {
+      "result": "arrived",
+      "elapsed_ms": 6364,
+      "distance": 1.84
+    },
+    "after_fix": {
+      "result": "arrived",
+      "elapsed_ms": 1375,
+      "distance": 1.84
+    }
+  }
+}

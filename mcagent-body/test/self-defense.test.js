@@ -346,3 +346,84 @@ test('escapeTarget 真实方块形状：主方向落点脚部是水（浅水）�
   assert.equal(esc.landing, 'safe');
   assert.notEqual(`${esc.x},${esc.z}`, '-8,0', '不应选水里落点');
 });
+
+test('assessThreat 可用 options.oxygenLevel 覆盖缺失的 bot.oxygenLevel', () => {
+  const bot = botView({ oxygenLevel: undefined });
+  assert.equal(assessThreat(bot), null);
+  const t = assessThreat(bot, { oxygenLevel: 5 });
+  assert.equal(t.reason, 'drowning');
+  assert.equal(t.level, 'safety');
+});
+
+test('常驻自保：真实 26.3 无 oxygenLevel 时按头部浸水时长估算氧气触发溺水上浮', async () => {
+  const bot = botView({ oxygenLevel: undefined });
+  bot.entity = { position: { x: 0, y: 64, z: 0 }, isInWater: true };
+  // 脚 y=64、眼 y≈65.62（水下），y>=66 为空气
+  bot.blockAt = (pos) => ({ name: Math.round(pos.y) <= 65 ? 'water' : 'air', boundingBox: 'empty' });
+  let now = 1000;
+  const session = fakeSession(bot);
+  const defense = createSelfDefense({ session, kernel: fakeKernel(), options: { cooldownMs: 60000, now: () => now } });
+  assert.equal(await defense.tick(), null, '刚入水不触发');
+  now += 8000;
+  assert.equal(await defense.tick(), null, '8 秒时估算氧气约 9.3，未低于阈值 8');
+  now += 1500;
+  const act = await defense.tick();
+  assert.ok(act, '9.5 秒后应触发溺水');
+  assert.equal(act.reason, 'drowning');
+  assert.equal(session.calls.swim.length, 1);
+  assert.ok(session.calls.swim[0].y > 64, '应向上浮');
+  assert.equal(session.calls.move.length, 0);
+});
+
+test('常驻自保：浅水涉水（头在空气中）不计溺水', async () => {
+  const bot = botView({ oxygenLevel: undefined });
+  bot.entity = { position: { x: 0, y: 64, z: 0 }, isInWater: true };
+  bot.blockAt = () => ({ name: 'air', boundingBox: 'empty' });
+  let now = 1000;
+  const session = fakeSession(bot);
+  const defense = createSelfDefense({ session, kernel: fakeKernel(), options: { cooldownMs: 60000, now: () => now } });
+  assert.equal(await defense.tick(), null);
+  now += 30000;
+  assert.equal(await defense.tick(), null, '头未入水不应触发溺水');
+  assert.equal(session.calls.swim.length, 0);
+});
+
+test('常驻自保：出水后浸水计时重置', async () => {
+  const bot = botView({ oxygenLevel: undefined });
+  bot.entity = { position: { x: 0, y: 64, z: 0 }, isInWater: true };
+  let submerged = true;
+  bot.blockAt = (pos) => ({ name: submerged && Math.round(pos.y) <= 65 ? 'water' : 'air', boundingBox: 'empty' });
+  let now = 1000;
+  const session = fakeSession(bot);
+  const defense = createSelfDefense({ session, kernel: fakeKernel(), options: { cooldownMs: 60000, now: () => now } });
+  assert.equal(await defense.tick(), null);
+  now += 8000;
+  assert.equal(await defense.tick(), null);
+  submerged = false;
+  bot.entity.isInWater = false;
+  assert.equal(await defense.tick(), null, '出水重置计时');
+  submerged = true;
+  bot.entity.isInWater = true;
+  now += 2000;
+  assert.equal(await defense.tick(), null, '重新入水 2 秒不应沿用之前计时');
+});
+
+test('escapeTarget 溺水按头顶上方第一格非水确定上浮高度（深水也能到水面）', () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.entity = { position: { x: 0.5, y: 60, z: 0.5 } };
+  // 水柱 y=60..69，y>=70 为空气
+  bot.blockAt = (pos) => ({ name: Math.round(pos.y) >= 70 ? 'air' : 'water', boundingBox: 'empty' });
+  const t = assessThreat(bot);
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.via, 'swim');
+  assert.equal(esc.y, 70, '应直接瞄准水面上方而非只升 4 格');
+});
+
+test('escapeTarget 溺水时不在水中（异常快照）仍退回原 +4 目标', () => {
+  const bot = botView({ oxygenLevel: 5 });
+  bot.blockAt = () => ({ name: 'air', boundingBox: 'empty' });
+  const t = assessThreat(bot);
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.via, 'swim');
+  assert.equal(esc.y, 68);
+});

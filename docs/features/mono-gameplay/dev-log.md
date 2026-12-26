@@ -1224,3 +1224,31 @@
 - **测试命令与结果**：先红后绿：新增 4 项初始 4 红（`landing` 与落点均为 `-8,0`），补实现后 `node --test test/self-defense.test.js` → **21 passed / 0 failed**；定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js` → **95 passed / 0 failed**。
 - **未验证 / 阻塞**：隔离服实机未跑（需服主批准启测试服 + 重启 sidecar）；`landingSafe` 仍只查落点三格、不评估路径可达性与沿途危险（复杂地形/中间隔墙/路上岩浆留给实机）；未 push；AstrBot 未重载。
 - **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/self_defense.js`、`test/self-defense.test.js`、`docs/features/mono-gameplay/dev-log.md`。
+
+## 自保反射隔离服实机冒烟（G05/G09，2026-12-26 续）
+
+- **背景**：服主启动隔离测试服（`127.0.0.1:25575`，Easy，控制台桥接 25576）并指示「现在测试」。在干净测试条（x -280..-240、z -416..-394，stone 顶面 y=90；白天；`gamerule spawn_mobs false` / `spawn_phantoms false`，26.3 为蛇形命名，测后恢复 true）上用 sidecar（默认基础能力）实测自保反射与落点校验。
+- **复用清单（验收号｜仓库与版本｜已有实现与可复用符号｜现有测试｜上游版本与许可｜直接调用/复制修改/新写｜不能直接用的证据｜最小改动）**：
+  - G05/G09｜根仓 `mcagent-body` @ `e38a790`｜`self_defense.js` 的 `assessThreat`/`escapeTarget`/`createSelfDefense`、`session.js` 的 `swim`/`move`、`hazard_blocks.js` 的 `WATER_BLOCK_NAMES`｜`test/self-defense.test.js`、`test/l1-motion.test.js`、`test/session.test.js`｜mineflayer 生态 MIT（锁定）｜**直接调用** `blockAt`/`boundingBox`/`setControlState`/`GoalNear`，**新写** 浸水时长估算氧气、`headUnderwater`、`estimateOxygen`，**修改** `session.swim` 水平对齐早退条件、`session.move` refine 分支改下一拍重设目标｜不能直接用的证据：真实 26.3 `minecraft-data` 的 `player` 无 `metadataKeys`，`bot.oxygenLevel` 恒为 `undefined`（溺水阈值永不触发）；`swim` 对同 x/z 的垂直目标会立即 `arrived` 原地不动；`move` 在 `goal_reached` 回调内同步 `setGoal` 后 pathfinder 停走 5 秒才靠卡住重设补最后 0.8 格｜最小改动：仅改上述三处，不动协议、权限与既有语义。
+- **实机发现与修复（均先红后绿单测）**：
+  1. **溺水检测**：真实 26.3 无 `oxygenLevel`，`assessThreat` 增 `options.oxygenLevel` 覆盖；`createSelfDefense` 在 `bot.oxygenLevel` 缺失时按「眼睛所在格是水」持续时长估算氧气（20→0 共 15s，阈值 8 → 约 9s 触发），浅水涉水不计、出水重置。`test/self-defense.test.js` 追加 4 项。
+  2. **溺水上浮**：`escapeTarget` 溺水改为从眼睛向上找第一格非水作为目标高度（深水一次瞄准水面，最多 24 格；无 `blockAt`/异常退回 +4）；`session.swim` 水平已对齐时仅在目标不在上方（`dy <= range`）才早退，垂直上浮会继续按住 jump 直到进入范围。追加 `self-defense` 2 项 + `l1-motion` 1 项。
+  3. **撤离寻路收紧停顿**：`session.move` 的 `goal_reached` 收紧分支改为 `setTimeout(0)` 下一拍 `setGoal`（与 `path_update` timeout 分支一致）；实测 `/move` 到自保目标 `elapsed_ms` 6364 → 1375，撤离 1.27s 内走完 6.07 格且不掉血。
+- **改动路径**：
+  - `mcagent-body/src/self_defense.js`：`assessThreat` 支持 `options.oxygenLevel`；新增 `headUnderwater`/`estimateOxygen`；控制器按浸水时长估算氧气并重置计时；`escapeTarget` 溺水按水面扫描定目标高度。
+  - `mcagent-body/src/session.js`：`swim` 垂直目标不再水平早退；`move` refine 分支延迟一拍重设目标。
+  - `mcagent-body/test/self-defense.test.js`、`mcagent-body/test/l1-motion.test.js`：共追加 7 项。
+  - `docs/features/mono-gameplay/evidence/self-defense-smoke-2026-12-26/results.json`：实机结果与边界探针证据。
+- **实机结果**：
+  - T1 敌对触发 92ms（僵尸 5 格）→ `defense/hostile_nearby`，目标 (-268,90,-405) `landing:safe`，1.27s 移动 6.07 格，血量 20。
+  - T2 平台西缘（主方向悬空）→ 自动偏转 (-278,90,-413) `safe`，未坠落，血量 20。
+  - T3 主方向落点岩浆 → 改选 (-266,90,-411) `safe`，未入岩浆，血量 20。
+  - T4a 血量 11 → `low_health/self_preserve`；T4b 血量 5 → `critical_health/safety`，目标均 `safe`。
+  - T5 溺水：头部浸水约 9.0s 触发 `drowning`，swim 目标 (-260.5,94,-405.5)，约 1.3s 上浮到 y≈93.15；浅池中松手后会缓慢下沉并周期性再触发，不会自行爬上岸（深水/上岸路径留待调优）。
+  - T6 在途 `/move` 被抢占：`move` 返回 `stopped`，自保接管撤离；单次记录 `landing:fallback`（未复现，随后 4 次移动中触发均 `safe`）。
+  - 阈值边界：9 格无触发、7.5 格 184ms 触发；血 13 不触发、12 → `low_health`、7 → `low_health`、6 → `critical_health`。
+  - 首轮污染说明：26.3 的 `gamerule` 用蛇形名（`spawn_mobs`/`spawn_phantoms`），旧写法静默失败叠加 `time set midnight` 导致自然刷怪围攻，首轮数据作废；已用 `gamerule spawn_mobs false` + 白天重跑并清理。
+- **测试命令与结果**：`node --test test/self-defense.test.js test/l1-motion.test.js` → **43 passed / 0 failed**；定向回归 `node --test test/self-defense.test.js test/session.test.js test/l1-motion.test.js test/server.test.js test/tasks-kernel.test.js test/tasks-routes.test.js test/l2-actions.test.js test/capabilities.test.js test/tasks-builtins.test.js test/tasks-loop.test.js test/tasks-terrain.test.js test/tasks-build.test.js test/tasks-craft.test.js test/smelt-provision.test.js test/task-reason.test.js test/tasks-registry.test.js test/tasks-needs.test.js` → **197 passed / 0 failed**。
+- **未验证 / 阻塞**：任务内核 `stopAll` 抢占实机未覆盖（默认基础能力下无可跑长任务，仅单测）；深水溺水上岸路径、T6 单次 `fallback`、敌对半径/血量/撤离 8 格等默认值实机调优留待后续；AstrBot 未重载未触碰；未 push。
+- **环境恢复**：`gamerule spawn_mobs true`、`spawn_phantoms true`、`time set day`、水/岩浆已清、角色满血站测试条中心 (-260.5,90,-405.5)、测试条保留作场地；sidecar 已停；未触碰 AstrBot 与真实客户端。
+- **回退**：`git revert` 对应提交；涉及 `mcagent-body/src/self_defense.js`、`src/session.js`、`test/self-defense.test.js`、`test/l1-motion.test.js`、`docs/features/mono-gameplay/dev-log.md`、`docs/features/mono-gameplay/evidence/self-defense-smoke-2026-12-26/results.json`。

@@ -289,3 +289,24 @@ test('/walk_through_door 远处拒绝、非门方块拒绝、门开不了返回 
   assert.equal(res.result, 'door_not_open');
   assert.equal(res.passed, false);
 });
+
+test('/swim 水平已对齐但目标在上方时继续上浮直到进入范围', async () => {
+  const { session, bot } = make();
+  bot.controls = {};
+  bot.setControlState = (k, v) => { bot.controls[k] = v; };
+  bot.getControlState = (k) => Boolean(bot.controls[k]);
+  bot.lookAt = async () => {};
+  bot.entity.isInWater = true;
+  bot.entity.height = 1.62;
+  bot.entity.position = { x: 0, y: 60, z: 0 };
+  const p = session.swim({ x: 0, y: 64, z: 0, range: 1, timeout_ms: 2000, request_id: 'swim-up' });
+  await wait(150);
+  assert.equal(bot.controls.forward, true, '不应在水平对齐时立刻收口');
+  assert.equal(bot.controls.jump, true);
+  assert.equal(session.status().motion.type, 'swim');
+  bot.entity.position = { x: 0, y: 63, z: 0 };
+  const res = await p;
+  assert.equal(res.result, 'arrived');
+  assert.equal(bot.controls.forward, false);
+  assert.equal(bot.controls.jump, false);
+});

@@ -7,7 +7,7 @@
 
 const { HOSTILE_MOBS } = require('./capabilities');
 const { PRIORITY_BANDS } = require('./tasks/registry');
-const { HAZARD_BLOCKS, LIQUID_BLOCKS } = require('./hazard_blocks');
+const { HAZARD_BLOCKS, LIQUID_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
 
 const DEFAULT_CHECK_MS = 200;
 const DEFAULT_COOLDOWN_MS = 4000;
@@ -16,6 +16,7 @@ const DEFAULT_ESCAPE_DISTANCE = 8;
 const DEFAULT_LOW_HEALTH = 12;
 const DEFAULT_CRITICAL_HEALTH = 6;
 const DEFAULT_LOW_OXYGEN = 8;
+const DEFAULT_OXYGEN_FULL_MS = 15000; // 原版水下 300 tick 耗尽空气，oxygenLevel 量程 0..20
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -56,7 +57,7 @@ function assessThreat(bot, options = {}) {
   };
   if (!bot) return null;
   const health = num(bot.health);
-  const oxygen = num(bot.oxygenLevel);
+  const oxygen = num(options.oxygenLevel) ?? num(bot.oxygenLevel);
   const p = bot.entity && bot.entity.position;
   const hostile = nearestHostile(bot, cfg.hostileRadius);
 
@@ -132,7 +133,29 @@ function escapeTarget(bot, threat, options = {}) {
   const cfg = { escapeDistance: options.escapeDistance ?? DEFAULT_ESCAPE_DISTANCE };
   const p = (bot && bot.entity && bot.entity.position) || { x: 0, y: 64, z: 0 };
   if (threat.reason === 'drowning') {
-    return { via: 'swim', x: p.x, y: p.y + 4, z: p.z, range: 1, timeout_ms: 8000, request_id: 'self_defense' };
+    let targetY = p.y + 4;
+    if (bot && typeof bot.blockAt === 'function') {
+      let Vec3 = null;
+      try {
+        ({ Vec3 } = require('vec3'));
+      } catch (_) {
+        Vec3 = null;
+      }
+      if (Vec3) {
+        const isWaterAt = (yy) => {
+          try {
+            return WATER_BLOCK_NAMES.includes(blockName(bot.blockAt(new Vec3(Math.floor(p.x), Math.floor(yy), Math.floor(p.z)))));
+          } catch (_) {
+            return false;
+          }
+        };
+        // 从眼睛所在格向上找第一格非水，直接瞄准水面上方（深水也能一次浮出，最多 24 格）
+        let yy = Math.floor(p.y + 1.62);
+        for (let i = 0; i < 24 && isWaterAt(yy); i++) yy += 1;
+        if (yy > p.y + 4 && !isWaterAt(yy)) targetY = yy;
+      }
+    }
+    return { via: 'swim', x: p.x, y: targetY, z: p.z, range: 1, timeout_ms: 8000, request_id: 'self_defense' };
   }
   const nearest = threat.nearest && threat.nearest.position;
   let dx = 1;
@@ -175,6 +198,33 @@ function escapeTarget(bot, threat, options = {}) {
   return { ...(fallback || primary), landing: 'fallback' };
 }
 
+// 真实 26.3 的 minecraft-data 没有 player 的 metadataKeys，mineflayer 不会设置 bot.oxygenLevel。
+// 此时按「眼睛所在格是水」持续时长估算氧气（20 → 0 共 15 秒），供溺水阈值使用。
+function headUnderwater(bot) {
+  const ent = bot && bot.entity;
+  if (!ent) return false;
+  const p = ent.position;
+  if (!p) return Boolean(ent.isInWater);
+  if (ent.isInWater === false) return false;
+  if (typeof bot.blockAt !== 'function') return Boolean(ent.isInWater);
+  let Vec3;
+  try {
+    ({ Vec3 } = require('vec3'));
+  } catch (_) {
+    return Boolean(ent.isInWater);
+  }
+  try {
+    const b = bot.blockAt(new Vec3(Math.floor(p.x), Math.floor(p.y + 1.62), Math.floor(p.z)));
+    return WATER_BLOCK_NAMES.includes(blockName(b));
+  } catch (_) {
+    return Boolean(ent.isInWater);
+  }
+}
+
+function estimateOxygen(submergedMs) {
+  return Math.max(0, 20 * (1 - submergedMs / DEFAULT_OXYGEN_FULL_MS));
+}
+
 // 常驻反射控制器：tick() 做一次评估；start()/stop() 管理定时器；status() 暴露最近动作。
 function createSelfDefense({ session, kernel = null, getKernel = null, options = {} } = {}) {
   if (!session) throw new Error('createSelfDefense requires session');
@@ -191,11 +241,25 @@ function createSelfDefense({ session, kernel = null, getKernel = null, options =
   };
   let timer = null;
   let last = null;
+  let submergedSince = null;
 
   async function tick() {
     const bot = session.bot;
-    if (session.state !== 'connected' || session.dead || !bot) return null;
-    const threat = assessThreat(bot, cfg);
+    if (session.state !== 'connected' || session.dead || !bot) {
+      submergedSince = null;
+      return null;
+    }
+    let oxygenOverride;
+    if (num(bot.oxygenLevel) === null) {
+      const nowMs = cfg.now();
+      if (headUnderwater(bot)) {
+        if (submergedSince === null) submergedSince = nowMs;
+        oxygenOverride = estimateOxygen(Math.max(0, nowMs - submergedSince));
+      } else {
+        submergedSince = null;
+      }
+    }
+    const threat = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride });
     if (!threat) return null;
     // 冷却：同/低优先级不重复；更高优先级（如 safety 打断 defense）可立即抢占。
     const escalation = Boolean(last && threat.priority > last.priority);

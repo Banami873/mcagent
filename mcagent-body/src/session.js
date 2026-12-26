@@ -931,11 +931,15 @@ class Session {
           refinements += 1;
           radius = Math.max(0, radius - tuning.refineStep);
           resetStuck();
-          try {
-            applyGoal(radius);
-          } catch (err) {
-            finish('no_path', { distance: dist === null ? null : round(dist), reason: `refine_failed:${err.message}` });
-          }
+          // 不在 goal_reached 回调栈内直接改 pathfinder 状态，下一拍再重设更小半径目标
+          setTimeout(() => {
+            if (settled) return;
+            try {
+              applyGoal(radius);
+            } catch (err) {
+              finish('no_path', { distance: dist === null ? null : round(dist), reason: `refine_failed:${err.message}` });
+            }
+          }, 0);
           return;
         }
         finish('arrived', { distance: dist === null ? null : round(dist), within_range: false });
@@ -1120,7 +1124,10 @@ class Session {
         }
         const dx = x - p.x;
         const dz = z - p.z;
-        if (Math.hypot(dx, dz) < 0.05) {
+        const dy = y - p.y;
+        // 水平已对齐时：目标不在上方（或在范围内）才收口；溺水垂直上浮目标在上方，
+        // 必须继续按住 jump 直到真正进入范围，否则原地立即 arrived 浮不上去。
+        if (Math.hypot(dx, dz) < 0.05 && dy <= range + 1e-6) {
           finish('arrived', { distance: d === null ? null : round(d), within_range: false });
           return;
         }
