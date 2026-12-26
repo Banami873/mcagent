@@ -1215,3 +1215,122 @@ test('resume 在已有活动任务时不抢占恢复，返回 resumed:false', as
   assert.equal(defRes.status, 'succeeded');
   assert.equal(rootRes.status, 'succeeded');
 });
+
+test('准入判断：空闲时单步写放行', async () => {
+  const { kernel } = createHarness({ tasks: [makeDef()], capabilities: ['move'] });
+  assert.deepEqual(kernel.admit('write'), { allowed: true, reason: null, active: null });
+});
+
+test('准入判断：有活动任务时单步写被拒并带占用者，任务提交同级仍 busy', async () => {
+  const gate = deferred();
+  const tasks = [
+    makeDef({
+      name: 'user.walk',
+      params: { region: 'region_id' },
+      requires: ['move'],
+      async run() {
+        await gate.promise;
+        return { status: 'succeeded' };
+      },
+    }),
+    makeDef({ name: 'user.other', params: {}, requires: ['move'] }),
+  ];
+  const { kernel } = createHarness({ tasks, capabilities: ['move'] });
+  const running = kernel.submit({ run_id: 'r1', task: 'user.walk', params: { region: 'a' } });
+  await wait(10);
+  assert.equal(kernel.status().lease.run_id, 'r1');
+
+  const denied = kernel.admit('write');
+  assert.equal(denied.allowed, false);
+  assert.equal(denied.code, 'busy');
+  assert.equal(denied.reason, 'busy');
+  assert.deepEqual(denied.active, { run_id: 'r1', task: 'user.walk', priority: PRIORITY_BANDS.user });
+
+  const taskDenied = kernel.admit('task', { priority: PRIORITY_BANDS.user });
+  assert.equal(taskDenied.allowed, false);
+  assert.equal(taskDenied.reason, 'busy');
+  await assert.rejects(
+    () => kernel.start({ run_id: 'r2', task: 'user.other', params: {} }),
+    (err) => err.code === 'busy' && err.detail.active.run_id === 'r1',
+  );
+
+  gate.resolve();
+  await running;
+  assert.deepEqual(kernel.admit('write'), { allowed: true, reason: null, active: null });
+});
+
+test('准入判断：自保暂停时单步写与任务提交均拒绝并标 self_defense_paused', async () => {
+  const started = deferred();
+  const tasks = [
+    makeDef({
+      name: 'user.walk',
+      params: {},
+      requires: ['move'],
+      async run(ctx) {
+        started.resolve();
+        await new Promise((resolve) => {
+          if (ctx.signal.aborted) resolve();
+          else ctx.signal.addEventListener('abort', resolve, { once: true });
+        });
+        return { status: 'cancelled' };
+      },
+    }),
+  ];
+  const { kernel } = createHarness({ tasks, capabilities: ['move'] });
+  const running = kernel.submit({ run_id: 'p-1', task: 'user.walk', params: {} });
+  await started.promise;
+  await kernel.pause('self_defense');
+  assert.equal(kernel.status().lease, null);
+  assert.equal(kernel.status().suspended.length, 1);
+
+  for (const [mode, opts] of [['write', undefined], ['task', { priority: PRIORITY_BANDS.defense }]]) {
+    const denied = kernel.admit(mode, opts);
+    assert.equal(denied.allowed, false);
+    assert.equal(denied.code, 'busy');
+    assert.equal(denied.reason, 'self_defense_paused');
+    assert.deepEqual(denied.active, { run_id: 'p-1', task: 'user.walk', priority: PRIORITY_BANDS.user });
+  }
+  await assert.rejects(
+    () => kernel.start({ run_id: 'x-1', task: 'user.walk', params: {} }),
+    (err) => err.code === 'busy' && err.detail.reason === 'self_defense_paused' && err.detail.active.run_id === 'p-1',
+  );
+
+  await kernel.stopAll('test');
+  await running;
+  assert.deepEqual(kernel.admit('write'), { allowed: true, reason: null, active: null });
+});
+
+test('任务提交准入保持原规则：高优先级仍可抢占低优先级活动任务', async () => {
+  const userStarted = deferred();
+  let userRuns = 0;
+  const tasks = [
+    makeDef({
+      name: 'user.walk',
+      params: {},
+      requires: ['move'],
+      async run(ctx) {
+        userRuns += 1;
+        if (userRuns === 1) {
+          userStarted.resolve();
+          await new Promise((resolve) => {
+            if (ctx.signal.aborted) resolve();
+            else ctx.signal.addEventListener('abort', resolve, { once: true });
+          });
+          return { status: 'cancelled' };
+        }
+        return { status: 'succeeded' };
+      },
+    }),
+    makeDef({ name: 'defend.fight', params: {}, priority: PRIORITY_BANDS.defense, requires: ['move'] }),
+  ];
+  const { kernel } = createHarness({ tasks, capabilities: ['move'] });
+  const first = kernel.submit({ run_id: 'u-1', task: 'user.walk', params: {} });
+  await userStarted.promise;
+  assert.equal(kernel.admit('task', { priority: PRIORITY_BANDS.defense }).allowed, true);
+  const second = kernel.submit({ run_id: 'd-1', task: 'defend.fight', params: {} });
+  const [firstRes, secondRes] = await Promise.all([first, second]);
+  assert.equal(secondRes.status, 'succeeded');
+  assert.equal(firstRes.status, 'succeeded');
+  assert.equal(firstRes.preempted, 1);
+  assert.equal(userRuns, 2);
+});

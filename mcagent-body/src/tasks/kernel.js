@@ -583,6 +583,36 @@ function createKernel(options = {}) {
     startAttempt(newEntry);
   }
 
+  function admissionDeny(entry, reason) {
+    return {
+      allowed: false,
+      code: 'busy',
+      reason,
+      active: { run_id: entry.run_id, task: entry.def.name, priority: entry.priority },
+      detail: reason === 'self_defense_paused'
+        ? `身体正被自保反射占用（${entry.def.name} 暂停中）`
+        : `身体正被 ${entry.def.name} 占用`,
+    };
+  }
+
+  // 准入判断：mode='task' 保持任务提交规则（优先级比较、低优先级可抢占、自保暂停期间拒绝）；
+  // mode='write' 只放行完全空闲（无活动任务且无暂停任务）的单步写。
+  function admit(mode = 'task', opts = {}) {
+    if (mode === 'write') {
+      if (active) return admissionDeny(active, 'busy');
+      if (suspended.length > 0) return admissionDeny(suspended[suspended.length - 1], 'self_defense_paused');
+      return { allowed: true, reason: null, active: null };
+    }
+    if (mode === 'task') {
+      const priority = opts && opts.priority;
+      if (active && active.priority >= priority) return admissionDeny(active, 'busy');
+      // 暂停栈非空且无活动任务：身体由自保反射占用（pause 挂起了原任务），新提交同样拒绝。
+      if (!active && suspended.length > 0) return admissionDeny(suspended[suspended.length - 1], 'self_defense_paused');
+      return { allowed: true, reason: null, active: null };
+    }
+    throw new TaskError('invalid_params', `未知准入模式: ${String(mode)}`);
+  }
+
   function launch(opts = {}) {
     return serial(async () => {
       if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
@@ -617,18 +647,11 @@ function createKernel(options = {}) {
         timeoutMs = Math.min(def.timeoutMs, overrideTimeout);
       }
       if (runs.has(runId)) throw new TaskError('duplicate_run_id', `run_id 已存在: ${runId}`, { run_id: runId });
-      if (active && active.priority >= priority) {
-        throw new TaskError('busy', `身体正被 ${active.def.name} 占用`, {
-          active: { run_id: active.run_id, task: active.def.name, priority: active.priority },
-        });
-      }
-      // 暂停栈非空且无活动任务：身体由自保反射占用（pause 挂起了原任务），新提交同样拒绝。
-      if (!active && suspended.length > 0) {
-        const pausedEntry = suspended[suspended.length - 1];
-        throw new TaskError('busy', `身体正被自保反射占用（${pausedEntry.def.name} 暂停中）`, {
-          active: { run_id: pausedEntry.run_id, task: pausedEntry.def.name, priority: pausedEntry.priority },
-          reason: 'self_defense_paused',
-        });
+      const admission = admit('task', { priority });
+      if (!admission.allowed) {
+        const detail = { active: admission.active };
+        if (admission.reason === 'self_defense_paused') detail.reason = 'self_defense_paused';
+        throw new TaskError(admission.code, admission.detail, detail);
       }
 
       const entry = createEntry({
@@ -825,7 +848,7 @@ function createKernel(options = {}) {
     return registry.catalog(caps);
   }
 
-  return { submit, start, cancel, stopAll, pause, resume, status, events, onEvent, catalog };
+  return { submit, start, cancel, stopAll, pause, resume, admit, status, events, onEvent, catalog };
 }
 
 module.exports = {
