@@ -1482,3 +1482,16 @@
 - **验证**：main 上定向运行 `node --test test/tasks-smelt.test.js test/tasks-mine-collect.test.js test/tasks-builtins.test.js` 共 27 项通过、0 失败；未实机（未连隔离测试服），`smelt` 能力本身也尚未实机；未改插件侧与模组。
 - **已知限制**：`smelt.item` 产物名称映射只覆盖 `SMELT_OUTPUT` 常见项，未覆盖物品会报 `verification_failed`；`mine.collect` 掉落物映射只覆盖常见方块、背包满不自动卸货；两者都要求目标熔炉/方块已在授权区域内可见。
 - **提交**：规范 `d2df69c`；`smelt.item` `431ff83`；`mine.collect` `1bce952`（均仅本地 main，尚未推送；本地另有此前两个 MCP 撤回提交未推送）。
+
+### 第二批导入：仓储存取、农业畜牧与多级合成补齐（2026-12-26）
+
+- **起因**：按 `IMPORT-CONVENTIONS.md` 与服主「按规范继续下一批，允许新增 npm 依赖」的指示，用三个子代理在独立 worktree 并行实现仓储、农业、畜牧三组能力与任务，主模型复核合并；随后新增依赖 `mineflayer-crafting-util@0.5.0`（MIT，已登记根与 `mcagent-body` 的 `THIRD-PARTY.md`）并实现 `ensure.item`。
+- **复用清单**：
+  - `storage.deposit` / `storage.withdraw`：复用现有 `scan` 找容器、`move`/`approachTarget` 靠近、`observe` 回读；新增薄能力 `container_open`/`container_take`/`container_put`/`container_close`（显式 `window_id`，复用 `primitives/container.js` 的方块名单与窗口逻辑）；只参考社区仓储机器人的参数形状与槽位保护，不复制代码。
+  - `farm.harvest`：复用 `dig`/`collect`/`move` 与新增薄能力 `crop_state`（只读授权区域作物）、`till`（耕地）、`plant`（播种），新增 `primitives/farm.js`；只参考社区完成判定思路，不复制代码。
+  - `breed.animals` / `shear.sheep`：复用 `move` 与新增薄能力 `entities`（只读授权区域实体）、`feed_animal`（按 `entity_id` 投喂繁殖）、`shear`（剪羊毛），新增 `primitives/livestock.js`；只参考社区流程，不复制代码。
+  - `ensure.item`：新增 `primitives/craftplan.js` 薄适配 `mineflayer-crafting-util` 0.5.0（只调用规划方法，不调用其 `bot.craftPlan`/`bot.craftItem`，执行仍走 `primitives/craft.js` 的窗口点击以避开 26.3 下 `bot.craft` 的丢产物问题），新增只读能力 `craft_plan`；会话启动时加载该生态插件。
+- **改动**：新增 `src/capabilities/container.js`、`src/primitives/farm.js`、`src/primitives/livestock.js`、`src/primitives/craftplan.js` 与任务 `src/tasks/builtins/{storage,farm,livestock,ensure}.js`，在 `capabilities/index.js`（新增能力默认关闭）、`tasks/builtins/index.js`、`session.js` 注册；新增 `test/tasks-storage.test.js`（10 项）、`test/tasks-farm.test.js`（13 项）、`test/tasks-livestock.test.js`（13 项）、`test/tasks-ensure-item.test.js`（11 项）；同步 `mcagent-body/README.md`、根 `README.md`、`TASK-FRAMEWORK.md`、`IMPORT-CONVENTIONS.md`、两份 `THIRD-PARTY.md`。
+- **验证**：main 上合并后定向运行 `tasks-storage`、`tasks-farm`、`tasks-livestock`、`tasks-builtins` 共 44 项通过；`capabilities`、`capabilities-inspect-craft`、`tasks-registry`、`task-reason`、`tasks-mine-collect`、`tasks-smelt` 共 52 项通过；`tasks-ensure-item` 11 项通过；`tasks-builtins`、`tasks-craft` 等回归 48 项通过。均未实机（未连隔离测试服）；新增能力默认关闭，需在 `MCAGENT_CAPABILITIES` 显式启用。
+- **已知限制**：仓储单次只操作一个容器、不跨容器拆分；`farm.harvest` 的 `till` 能力未接入任务流程；`breed.animals` 在 26.3 数据缺 `metadataKeys` 时幼崽/繁殖状态主要靠背包增量判定；`ensure.item` 需要工作台时必须显式传 `region`；规划失败时基础材料清单来自无库存约束的规划器，木种可能只是示例。
+- **提交**：仓储 `ec3fa56`；农业 `b337f3f`；畜牧 `473d719`；依赖 `14b1166`；`ensure.item` `472b15a`；文档同步见随后提交（均仅本地 main，尚未推送）。

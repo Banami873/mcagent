@@ -70,7 +70,7 @@
 |---|---|---|---|---|
 | `smelt.item` | PhiCraft 的熔炼状态机（只参考流程）；现有 `smelt` 能力已实现未实机 | 无 | 不复制代码；已注册，单测通过，未实机 | 已并入 |
 | `mine.collect` | `mineflayer-collectblock`（已安装）与现有 `scan`/`collect` | 无 | MIT；已注册，单测通过，未实机 | 已并入 |
-| `ensure.item` | `mineflayer-crafting-util`（许可待核，可能无 LICENSE，不能直接复制） | 待定 | 先用现有 `craft` 能力在任务层做多级规划 | 次批 |
-| `storage.deposit` / `storage.withdraw` | YAYArq/minecraft-storage-bot、ItayosOnTop/Chester 的参数形状与槽位保护 | 无 | 只参考设计 | 次批 |
-| `farm.harvest` / `breed.animals` / `shear.sheep` | YourBrotherAaron/Minecraft-bot、mcRobot、craftagent 的完成判定 | 待定 | 需要先补耕地、播种、喂食、剪毛能力 | 后续单独工作包 |
+| `ensure.item` | `mineflayer-crafting-util` 0.5.0（MIT，只用于规划，不调用其执行函数） | 已批准并登记 `THIRD-PARTY.md` | 已注册，单测通过，未实机 | 已并入 |
+| `storage.deposit` / `storage.withdraw` | YAYArq/minecraft-storage-bot、ItayosOnTop/Chester 的参数形状与槽位保护 | 无 | 只参考设计；已注册，单测通过，未实机 | 已并入 |
+| `farm.harvest` / `breed.animals` / `shear.sheep` | YourBrotherAaron/Minecraft-bot、mcRobot、craftagent 的完成判定 | 无 | 只参考设计；新增农业与畜牧能力，已注册，单测通过，未实机 | 已并入 |
 | `combat.defend` | Pvp-bot 的守卫循环 | 无 | 当前架构由自保反射承担、不任务化；是否改需服主拍板 | 待定 |

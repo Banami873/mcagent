@@ -34,8 +34,8 @@
 ## 能力（`src/capabilities/`）
 
 - 基础能力（默认启用）：`move, follow, flee, swim, walk_through_door, turn, shield, interact, inventory, sort, equip, toss, eat`。
-- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。其中 `smelt`（熔炉烧炼）已实现并有单测，但尚未做实机验证。
-- **统一回执**：23 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
+- 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt, container_open, container_take, container_put, container_close, crop_state, till, plant, entities, feed_animal, shear, craft_plan`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。其中 `smelt`、容器存取、农业、畜牧与 `craft_plan` 均已有单测但尚未做实机验证。`container_*` 打开后必须显式传 `window_id`；`crop_state` 只读授权区域内作物状态，`till`/`plant` 分别耕地与播种；`entities` 只读授权区域实体，`feed_animal`/`shear` 按 `entity_id` 投喂繁殖与剪羊毛；`craft_plan` 是只读规划能力，用 `mineflayer-crafting-util` 生成多级合成计划，执行仍走 `craft` 能力。
+- **统一回执**：34 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
 - **完成确认与动作成功分开**：`collect`（拾取）、`interact`（交互）、`follow`（跟随）、`eat`（进食）、`sort`（整理）会等一小段物理证据（几百毫秒到 1.5 秒内）并在 `state.confirmed` 如实标注是否观察到预期变化（背包增量、方块属性变化、靠近目标、食物消耗、背包快照变化）。等不到证据时 `confirmed: false`，但 `ok` 仍为 `true`、不抛错——它只表示「做了，但截止时没确认到结果」，调用方决定是否重试。`dig`、`place`、`toss` 本来就做结果核对，不一致仍抛 `verification_failed`。
 - `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
 - `place` 必须显式给 `item` 并与主手一致；`select_tool` 参数为方块坐标与可选 `require_harvest`；`attack` 参数为目标实体编号 `entity_id` 与可选 `timeout_ms`（只打防御半径内敌对生物；当前版本没有 `use_pvp` 参数，`mineflayer-pvp` 只是底层可选库）。
@@ -60,6 +60,12 @@
 | `craft.item` | `item`、`count?`、`region?` | 合成，缺料自动补木板/木棍或返回缺料清单；3×3 配方传 `region` 以定位授权区域内工作台，不传 `region` 时不再隐式找附近工作台 |
 | `smelt.item` | `region`、`item`、`count?`、`fuel?` | 在授权区域内找最近熔炉、靠近后烧炼，回读背包核对产物增量；未实机。产物名称映射只覆盖 `primitives/smelt.js` 的 `SMELT_OUTPUT` 常见项，未覆盖的物品会因无法核对而报 `verification_failed`；区域内没有熔炉时阻塞 `station_not_found`；缺原料/燃料阻塞 `missing_materials` 并带备货请求 |
 | `mine.collect` | `region`、`block`、`count?` | 在授权区域内扫描目标方块、靠近、选工具、挖掘、拾取，并回读方块消失与背包掉落物增量，区分 `mined` 与 `picked`；未实机。掉落物名称映射只覆盖常见方块（`stone`→`cobblestone`、矿石→粗矿等），未列出的按同名统计；背包满时阻塞 `inventory_full`，不自动卸货 |
+| `storage.deposit` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力存入指定数量，并回读容器与背包变化；未实机。单次只操作一个容器，不跨容器拆分；物品不足阻塞 `missing_materials`，容器放不下阻塞 `inventory_full` |
+| `storage.withdraw` | `region`、`item`、`count?` | 在授权区域内扫描容器、靠近后经容器能力取出指定数量，并回读容器与背包变化；未实机。单次只操作一个容器；容器内数量不足阻塞 `missing_materials`，背包满阻塞 `inventory_full` |
+| `farm.harvest` | `region`、`crop`、`count?`、`replant?` | 在授权农田区域内收割成熟作物（`wheat`/`carrots`/`potatoes`/`beetroots`/`nether_wart`），默认按需补种，回读作物方块消失与产物入包增量；未实机。`till` 能力未接入本任务流程 |
+| `breed.animals` | `region`、`animal`、`count?`、`item?` | 在授权区域内找可繁殖动物、靠近后投喂并等待幼崽出现，回读背包食物消耗与幼崽数量；未实机。幼崽/繁殖状态在 26.3 数据缺 `metadataKeys` 时主要靠背包增量判定；等待时间可用 `MCAGENT_BREED_WAIT_MS` 调整 |
+| `shear.sheep` | `region`、`count?` | 在授权区域内找未剪毛的成年羊、靠近后剪毛，回读背包羊毛增量与羊的剪毛状态；未实机。需要剪刀，缺工具阻塞 `no_tool` |
+| `ensure.item` | `item`、`count?`、`region?` | 把背包内物品补到指定数量：`craft_plan` 规划多级合成链，逐步经 `craft` 能力执行并回读总数；已有足够数量直接成功；缺基础材料阻塞 `missing_materials` 并带基础材料清单与备货请求；需要工作台时必须传 `region`（区域内找最近工作台），否则阻塞 `station_required`；未实机 |
 
 ## 缺料请求接口（`material_request`）
 
@@ -85,13 +91,13 @@ node --test test/<相关>.test.js   # 定向单测，替身会话，不连服务
 npm start              # 默认连 127.0.0.1:25575，角色 Mono_official，协议版本 26.3
 ```
 
-环境变量：`BODY_PORT`（默认 8765）、`BODY_HOST`（只允许回环）、`MC_HOST`、`MC_PORT`、`MC_USERNAME`、`MC_AUTH`（`offline`）、`MC_VERSION`（默认 `26.3`；实测 `version: false` 自动探测会直接断线）、`MC_RECONNECT`、`MCAGENT_CAPABILITIES`（逗号分隔，默认仅基础能力；要跑任务需显式启用 `scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt` 中所需项，例如 `move,follow,flee,swim,walk_through_door,turn,shield,interact,inventory,sort,equip,toss,eat,scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt`）。自保相关开关（默认纯撤离、不反击）：`MCAGENT_SELF_DEFENSE_COUNTER_ATTACK`（只有设为 `'true'` 才开启自动反击，且能力集必须含 `attack`）、`MCAGENT_SELF_DEFENSE_ATTACK_TIMEOUT_MS`（单次攻击超时，缺省 5000）、`MCAGENT_SELF_DEFENSE_LEASH_RADIUS`（追击牵引半径，超出即撤离）、`MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS`（未击杀后的重试冷却）、`MCAGENT_SELF_DEFENSE_WEAPON`（反击前先装备到主手的武器名，装备失败不阻塞反击）。
+环境变量：`BODY_PORT`（默认 8765）、`BODY_HOST`（只允许回环）、`MC_HOST`、`MC_PORT`、`MC_USERNAME`、`MC_AUTH`（`offline`）、`MC_VERSION`（默认 `26.3`；实测 `version: false` 自动探测会直接断线）、`MC_RECONNECT`、`MCAGENT_CAPABILITIES`（逗号分隔，默认仅基础能力；要跑任务需按需显式启用 `scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt,container_open,container_take,container_put,container_close,crop_state,till,plant,entities,feed_animal,shear,craft_plan` 中所需项，例如 `move,follow,flee,swim,walk_through_door,turn,shield,interact,inventory,sort,equip,toss,eat,scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt,craft_plan`）。自保相关开关（默认纯撤离、不反击）：`MCAGENT_SELF_DEFENSE_COUNTER_ATTACK`（只有设为 `'true'` 才开启自动反击，且能力集必须含 `attack`）、`MCAGENT_SELF_DEFENSE_ATTACK_TIMEOUT_MS`（单次攻击超时，缺省 5000）、`MCAGENT_SELF_DEFENSE_LEASH_RADIUS`（追击牵引半径，超出即撤离）、`MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS`（未击杀后的重试冷却）、`MCAGENT_SELF_DEFENSE_WEAPON`（反击前先装备到主手的武器名，装备失败不阻塞反击）。
 
 启动前确认 8765 空闲：MCC 的桥接会占用同一端口，需先停 `Mcc.Cli.exe`。启动前也要确认测试服里没有残留的同名会话（同一时间只允许一个 mono 在线）。
 
 ## 依赖
 
-核心连接为 `@wp2508/mineflayer@4.42.10`（自带 26.3/协议 777 修补栈，`testedVersions` 含 `26.3`）与 `mineflayer-pathfinder@2.4.5`。会话启动时还会加载以下生态插件（各自版本锁定见 `package.json`，均为 MIT）：`mineflayer-tool`（自动选工具）、`mineflayer-collectblock`（掉落物拾取）、`mineflayer-pvp`（底层攻击辅助库，未引入额外 PVP 策略模块）、`mineflayer-armor-manager`（护甲管理）、`mineflayer-auto-eat`（自动进食）。后五者加载失败只记日志、不直接让进程崩溃，但对应能力在调用时会报不支持。直接依赖还有 `prismarine-world`、`vec3`、`zod`。清单与切回官方包的条件见 [THIRD-PARTY.md](THIRD-PARTY.md)。
+核心连接为 `@wp2508/mineflayer@4.42.10`（自带 26.3/协议 777 修补栈，`testedVersions` 含 `26.3`）与 `mineflayer-pathfinder@2.4.5`。会话启动时还会加载以下生态插件（各自版本锁定见 `package.json`，均为 MIT）：`mineflayer-tool`（自动选工具）、`mineflayer-collectblock`（掉落物拾取）、`mineflayer-pvp`（底层攻击辅助库，未引入额外 PVP 策略模块）、`mineflayer-armor-manager`（护甲管理）、`mineflayer-auto-eat`（自动进食）、`mineflayer-crafting-util`（只用于生成多级合成计划，不调用其 `bot.craftPlan`/`bot.craftItem`）。后六者加载失败只记日志、不直接让进程崩溃，但对应能力在调用时会报不支持。直接依赖还有 `prismarine-world`、`vec3`、`zod`。清单与切回官方包的条件见 [THIRD-PARTY.md](THIRD-PARTY.md)。
 
 **安装注意**：`@wp2508/*` 系列在 `registry.npmmirror.com` 上不全（`minecraft-protocol@1.69.9`、`prismarine-block@1.23.1` 均 404），必须用官方源，仓库已带 `.npmrc`。用镜像源会误报成“版本不存在”。
 
