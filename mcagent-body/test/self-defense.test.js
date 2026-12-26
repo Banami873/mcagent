@@ -327,6 +327,43 @@ test('escapeTarget 真实方块形状：全部候选都悬空时退回主方向'
   assert.equal(esc.landing, 'fallback');
 });
 
+test('escapeTarget fallback 时从水平落点向下找第一处可站立地面', () => {
+  const bot = botView({ entity: { position: { x: 0, y: 92, z: 0 } }, entities: hostile('z', 'zombie', 5, 92, 0) });
+  // 水平落点 y=92 的脚底 y=91 全是空气（悬空），下方 y=90 是可站立地面（支撑在 y=89）
+  bot.blockAt = (pos) => {
+    if (Math.round(pos.y) === 89) return realBlock('grass_block');
+    return realBlock('air');
+  };
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.landing, 'fallback');
+  assert.equal(esc.x, -8);
+  assert.equal(esc.z, 0);
+  assert.equal(esc.y, 90, 'fallback 目标应下探到可站立地面 y=90');
+});
+
+test('escapeTarget fallback 时下方找不到任何地面仍退回原脚底 y', () => {
+  const bot = botView({ entity: { position: { x: 0, y: 92, z: 0 } }, entities: hostile('z', 'zombie', 5, 92, 0) });
+  bot.blockAt = () => realBlock('air');
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.landing, 'fallback');
+  assert.equal(esc.x, -8);
+  assert.equal(esc.z, 0);
+  assert.equal(esc.y, 92, '找不到地面时保持原脚底 y，不阻塞逃生');
+});
+
+test('escapeTarget 主方向安全时仍返回 landing:safe 且 y 不变', () => {
+  const bot = botView({ entity: { position: { x: 0, y: 92, z: 0 } }, entities: hostile('z', 'zombie', 5, 92, 0) });
+  bot.blockAt = realWorld({ '-8,91,0': 'grass_block' });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.landing, 'safe');
+  assert.equal(esc.x, -8);
+  assert.equal(esc.z, 0);
+  assert.equal(esc.y, 92);
+});
+
 test('escapeTarget 真实方块形状：主方向脚/头被实心方块堵住改选方向', () => {
   const blocked = { '-8,64,0': 'stone', '-8,65,0': 'stone' };
   for (const overrides of [blocked, { '-8,64,0': 'air', '-8,65,0': 'stone' }]) {

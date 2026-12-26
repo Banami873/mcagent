@@ -18,6 +18,7 @@ const DEFAULT_LOW_HEALTH = 12;
 const DEFAULT_CRITICAL_HEALTH = 6;
 const DEFAULT_LOW_OXYGEN = 8;
 const DEFAULT_OXYGEN_FULL_MS = 15000; // 原版水下 300 tick 耗尽空气，oxygenLevel 量程 0..20
+const FALLBACK_SCAN_DEPTH = 64; // fallback 向下找地面时的最大下探格数
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -128,6 +129,17 @@ function landingSafe(bot, x, y, z) {
   return isSolidSupport(support);
 }
 
+// fallback 专用：目标水平位置 8 格外悬空时，从候选 y 向下找第一处可站立地面。
+// 复用 landingSafe 的判定（脚/头可站立、脚底实心支撑，均排除液体与危险方块）；找不到或不可读返回 null。
+function groundBelow(bot, x, y, z) {
+  if (!bot || typeof bot.blockAt !== 'function') return null;
+  const startY = Math.round(y);
+  for (let yy = startY; yy >= startY - FALLBACK_SCAN_DEPTH; yy--) {
+    if (landingSafe(bot, x, yy, z) === true) return yy;
+  }
+  return null;
+}
+
 // 纯函数：根据威胁算确定性撤离目标；溺水向上浮，其余沿远离最近威胁的水平方向。
 // 主方向落点危险/悬空时，按 ±45°/±90°/±135°/180° 依次找第一个安全落点；全不安全退回主方向（不阻塞逃生）。
 function escapeTarget(bot, threat, options = {}) {
@@ -196,7 +208,9 @@ function escapeTarget(bot, threat, options = {}) {
     if (verdict === true) return { ...t, landing: 'safe' };
     if (!fallback) fallback = t;
   }
-  return { ...(fallback || primary), landing: 'fallback' };
+  const base = fallback || primary;
+  const groundY = groundBelow(bot, base.x, base.y, base.z);
+  return { ...base, ...(groundY !== null ? { y: groundY } : {}), landing: 'fallback' };
 }
 
 // 真实 26.3 的 minecraft-data 没有 player 的 metadataKeys，mineflayer 不会设置 bot.oxygenLevel。
