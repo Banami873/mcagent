@@ -343,10 +343,40 @@ test('mine.collect 正常路径：扫描→靠近→选工具→挖→拾取→�
     .reduce((sum, it) => sum + it.count, 0);
   assert.equal(cobble, 2);
   assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 2);
-  assert.ok(w.world.calls.some((c) => c[0] === 'move' && c[1].range === 2));
+  assert.equal(
+    w.world.calls.filter((c) => c[0] === 'move' && c[1].range === 2).length,
+    0,
+    '目标已在触及范围内时不应再走位',
+  );
   assert.ok(w.world.calls.some((c) => c[0] === 'move' && String(c[1].request_id || '').startsWith('collect:')));
   assert.ok(!w.world.calls.some((c) => c[0] === 'move' && c[1].x === 10));
   assert.equal(res.progress.step, 'mined');
+});
+
+test('mine.collect 批量作业：触及范围内有多块目标时只走位到第一块一次，其余连续挖完', async () => {
+  const w = createWorld();
+  w.bot.entity.position = { x: -4, y: 64, z: -4 };
+  w.set(0, 64, 0, 'stone');
+  w.set(1, 64, 0, 'stone');
+  const runtime = w.transport();
+
+  const res = await runtime.kernel.submit({
+    run_id: 'm-batch',
+    task: 'mine.collect',
+    params: { region: 'quarry', block: 'stone', count: 2 },
+    scope: SCOPE,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.mined, 2);
+  assert.equal(res.data.picked, 2);
+  assert.equal(res.data.sites.length, 2);
+  assert.equal(w.world.blocks.get(keyOf(0, 64, 0)).name, 'air');
+  assert.equal(w.world.blocks.get(keyOf(1, 64, 0)).name, 'air');
+  const approachMoves = w.world.calls.filter((c) => c[0] === 'move' && c[1].range === 2);
+  assert.equal(approachMoves.length, 1, '只需走位到第一个目标一次');
+  assert.equal(approachMoves[0][1].x, 0);
+  assert.equal(approachMoves[0][1].z, 0);
+  assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 2);
 });
 
 test('mine.collect 挖铁矿按 raw_iron 统计背包增量', async () => {
@@ -428,7 +458,7 @@ test('mine.collect 需要工具的方块没有镐子时 blocked no_tool 并带 r
 
 test('mine.collect 取消：在途靠近移动被中止，返回 cancelled 且不继续挖掘', async () => {
   const w = createWorld();
-  w.set(1, 64, 0, 'stone');
+  w.set(4, 64, 4, 'stone'); // 初始站位够不到，必须先走位
   const runtime = w.transport();
   w.world.moveGate = (opts) => opts.range === 2 && !String(opts.request_id || '').startsWith('collect:');
 
@@ -443,5 +473,5 @@ test('mine.collect 取消：在途靠近移动被中止，返回 cancelled 且�
   assert.equal(res.status, 'cancelled');
   await wait(30);
   assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0);
-  assert.equal(w.world.blocks.get(keyOf(1, 64, 0)).name, 'stone');
+  assert.equal(w.world.blocks.get(keyOf(4, 64, 4)).name, 'stone');
 });

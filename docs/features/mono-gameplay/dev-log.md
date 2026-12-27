@@ -1589,3 +1589,9 @@
   - 日志：新增 `src/log.js`，日志同时输出终端并追加写入 `logs/body.log`（`MCAGENT_LOG_FILE` 可覆盖，目录自动创建，每行带 ISO 时间戳，超过 5MB 轮转到 `.1` 只保留一个旧文件，文件不可写不影响请求）。HTTP 4xx/5xx、`POST /tasks/run` 受理/拒绝、`POST /tasks/cancel` 各记一行（只记 task/run_id/状态码/结果，不记 token 与请求体）。
 - **验证**：`node --test test/primitives.test.js test/capabilities.test.js test/tasks-mine-collect.test.js test/tasks-terrain.test.js test/tasks-builtins.test.js test/session.test.js test/server.test.js test/l2-actions.test.js` 134 项通过，`test/tasks-kernel.test.js` 24 项通过。
 - **未验证**：未实机复验空手挖石头被拦与日志文件内容；真实 mineflayer 物品 `type` 与 `harvestTools` 键的对应关系仅按 prismarine-block 约定实现，需实机确认。
+### 批量作业减少走位：mine.collect 与 terrain.flatten（2026-12-27）
+
+- **起因**：实机整平/挖 6 块泥土时“走走停停，挪几格愣好久”，不是 pathfinder 卡，而是每挖一格就按排序取最近/第一个目标重新走位，即使下一块就在身边。
+- **改动**：`mine.collect` 增加与 dig 能力一致的触及判定（脚距 ≤ 4.2 或眼距 ≤ 4.5），排序后优先在当前站位触及范围内选最近目标，范围内有目标时不再调用 move，只有范围内没有目标才走位到最近目标；`terrain.flatten` 新增 `chooseReachableCut`，按层序待挖列表里挑第一格当前站位能挖且不是脚下支撑的格子，都够不到时退回列表第一个，用于 dig 阶段的 cut、fill 阶段的 above 与 trees 阶段的 targets。`digTarget` 自身流程、水位/排水/填低/围堤/报价、`select_tool`/`dig` 能力均未改。
+- **测试**：新增 mine.collect 多目标只走位一次、terrain.flatten 同站位连续挖掘无额外走位两项定向测试；调整受行为变化影响的既有断言（触及范围内不再走位、站脚底方块前的离开时机、取消用例改用范围外目标）。`node --test test/tasks-mine-collect.test.js test/tasks-terrain.test.js test/tasks-builtins.test.js test/tasks-loop.test.js` 共 54 项通过（worktree 无 node_modules，临时用 `NODE_PATH` 指向主工作区依赖）。
+- **未验证**：未实机复验整平/采集的走位停顿改善；未验证高树冠等边缘场景下 trees 阶段新选择顺序的实机表现。

@@ -306,6 +306,42 @@ test('terrain.flatten 挖到需要工具的方块且没有镐子时 blocked no_t
   assert.equal(equipped.nameAt(0, 64, 0), 'air');
 });
 
+test('terrain.flatten 同一站位触及范围内有多格待挖：首次靠近后连续挖完，中间不再走位', async () => {
+  const w = createWorld();
+  const scope = { regions: [regionOf('strip', { x: 0, y: 62, z: 0 }, { x: 8, y: 67, z: 2 })] };
+  for (let x = 0; x <= 8; x += 1) {
+    for (let z = 0; z <= 2; z += 1) {
+      w.set(x, 62, z, 'stone');
+      w.set(x, 63, z, 'stone');
+    }
+  }
+  // 同一层三格高出基准面，初始站位够不到，走到第一格旁后其余两格都在触及范围内
+  w.set(4, 64, 0, 'stone');
+  w.set(5, 64, 0, 'stone');
+  w.set(6, 64, 0, 'stone');
+  w.bot.entity.position = { x: 0, y: 64, z: 0 };
+  const runtime = w.transport();
+
+  const res = await runtime.kernel.submit({
+    run_id: 'f-batch', task: 'terrain.flatten', params: { region: 'strip' }, scope,
+  });
+  assert.equal(res.status, 'succeeded');
+  assert.equal(res.data.cut, 3);
+  for (const x of [4, 5, 6]) assert.equal(w.nameAt(x, 64, 0), 'air');
+  const calls = w.world.calls;
+  const digs = calls.filter((c) => c[0] === 'dig');
+  assert.equal(digs.length, 3);
+  // 只统计任务走位（排除 collect 拾取时的移动）
+  const walkMoves = calls.filter((c) => c[0] === 'move' && !String(c[1].request_id || '').startsWith('collect:'));
+  assert.equal(walkMoves.length, 1, '只在首次靠近第一格时走位一次');
+  const firstDig = calls.findIndex((c) => c[0] === 'dig');
+  const lastDig = calls.map((c) => c[0]).lastIndexOf('dig');
+  const movesBetween = calls
+    .slice(firstDig, lastDig + 1)
+    .filter((c) => c[0] === 'move' && !String(c[1].request_id || '').startsWith('collect:'));
+  assert.equal(movesBetween.length, 0, '连续挖完这些格子之间不应再有走位');
+});
+
 test('terrain.flatten 显式高度：挖高填低，材料不足时给报价并阻塞', async () => {
   const w = createWorld();
   setupBaseline(w);
@@ -821,14 +857,14 @@ test('terrain.flatten 站在待挖方块上时先让开再挖，不挖自己脚�
   });
   assert.equal(res.status, 'succeeded');
   assert.equal(res.data.cut, 9);
+  assert.equal(w.nameAt(0, 64, 0), 'air');
   const calls = w.world.calls;
-  const firstDig = calls.findIndex((c) => c[0] === 'dig');
-  assert.ok(firstDig > 0, '应先移动再挖');
-  assert.equal(calls[firstDig][1], 0);
-  assert.equal(calls[firstDig][2], 64);
-  const moved = calls.slice(0, firstDig).find((c) => c[0] === 'move');
-  assert.ok(moved, '挖之前应有让位移动');
-  assert.equal(moved[1].y, 64, '应移到同层的干燥站位而不是站在方块顶上');
+  // 脚下方块 (0,64,0) 被挖之前，角色必须先离开原位（让位走位或拾取走位），绝不能站在它顶上挖
+  const footDig = calls.findIndex((c) => c[0] === 'dig' && c[1] === 0 && c[2] === 64 && c[3] === 0);
+  assert.ok(footDig > 0, '应挖掉脚下方块');
+  const movedBefore = calls.slice(0, footDig).findIndex((c) => c[0] === 'move');
+  assert.ok(movedBefore >= 0, '挖脚下方块之前应先离开原位');
+  assert.ok(calls[movedBefore][1].y < 65, '应移到下方的干燥站位而不是站在方块顶上');
 });
 
 test('findReachPose：邻接列没有站位时在 2 格内找到可达的干燥站位', () => {
