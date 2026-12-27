@@ -452,6 +452,7 @@ class Session {
       in_water: typeof bot.entity.isInWater === 'boolean' ? bot.entity.isInWater : null,
       oxygen: num(bot.oxygenLevel),
       blocking: Boolean(bot.usingHeldItem || (bot.entity && bot.entity.usingItem)),
+      held: bot.heldItem ? { name: bot.heldItem.name, count: bot.heldItem.count } : null,
       yaw_deg: bot.entity.yaw === undefined ? null : deg(bot.entity.yaw),
       pitch_deg: bot.entity.pitch === undefined ? null : deg(bot.entity.pitch),
     } : null;

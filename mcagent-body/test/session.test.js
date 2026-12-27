@@ -86,6 +86,9 @@ test('spawn 后状态为 connected 并带坐标', () => {
   assert.equal(status.connected, true);
   assert.equal(status.self.x, 0);
   assert.equal(status.self.gamemode, 'survival');
+  assert.equal(status.self.held, null);
+  bots[0].heldItem = { name: 'stone_pickaxe', count: 1 };
+  assert.deepEqual(session.status().self.held, { name: 'stone_pickaxe', count: 1 });
 });
 
 test('默认以锁定的 26.3 连接，不走自动探测的 version:false', () => {
