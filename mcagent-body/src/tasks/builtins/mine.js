@@ -25,6 +25,10 @@ const SCAN_COUNT = 128;
 const APPROACH_RANGE = 2;
 const COLLECT_RADIUS = 3;
 const COLLECT_TIMEOUT_MS = 6000;
+const EYE_HEIGHT = 1.62;
+// 触及判定与 dig 能力一致：脚到方块中心 ≤ 4.2 或眼到方块中心 ≤ 4.5。
+const DIG_REACH = 4.2;
+const DIG_EYE_REACH = 4.5;
 
 // 方块名与掉落物名不一致的常见映射；未列出的方块按同名物品统计。
 const DROP_ITEMS = Object.freeze({
@@ -79,6 +83,25 @@ function validateMine(params) {
 
 function keyOf(pos) {
   return `${pos.x},${pos.y},${pos.z}`;
+}
+
+function footDistance(pos, blockPos) {
+  return Math.hypot(pos.x - (blockPos.x + 0.5), pos.y - (blockPos.y + 0.5), pos.z - (blockPos.z + 0.5));
+}
+
+function eyeDistance(eye, blockPos) {
+  return Math.hypot(eye.x - (blockPos.x + 0.5), eye.y - (blockPos.y + 0.5), eye.z - (blockPos.z + 0.5));
+}
+
+function eyeOf(pos) {
+  return pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : null;
+}
+
+// 当前站位是否已经够得着目标方块（脚或眼任一在挖掘距离内）。
+function inDigReach(selfPos, blockPos) {
+  if (!selfPos) return false;
+  return footDistance(selfPos, blockPos) <= DIG_REACH
+    || eyeDistance(eyeOf(selfPos), blockPos) <= DIG_EYE_REACH;
 }
 
 function evidenceData(region, params, targetCount, state, dropItem, extra = {}) {
@@ -268,41 +291,46 @@ function registerMineCollect(registry) {
 
         const selfPos = observedPosition(obs);
         available.sort((a, b) => (selfPos ? distance(a, selfPos) - distance(b, selfPos) : 0));
-        const target = available[0];
+        // 优先挖当前站位已经够得着的目标，避免每挖一格都重新走位；
+        // 够得着的目标里取最近的，都不够得着才走位到最近目标。
+        const reachable = selfPos ? available.filter((h) => inDigReach(selfPos, h)) : [];
+        const target = reachable[0] || available[0];
         const targetPos = { x: target.x, y: target.y, z: target.z };
         const targetKey = keyOf(targetPos);
 
-        const approached = await approachTarget(ctx, targetPos, {
-          range: APPROACH_RANGE,
-          timeoutMs: 20000,
-          extra: evidenceData(region, params, targetCount, state, dropItem, {
-            target_pos: targetPos,
-            sites: state.sites,
-          }),
-        });
-        if (approached) {
-          if (approached.status === 'failed' && approached.reason === 'died') {
-            return {
-              status: 'failed',
-              reason: 'died',
-              data: evidenceData(region, params, targetCount, state, dropItem, {
-                target_pos: targetPos,
-                sites: state.sites,
-              }),
-            };
-          }
-          state.skipped[targetKey] = true;
-          state.lastError = { status: approached.status || 'blocked', reason: approached.reason || null };
-          guard.checkpoint(`skip_move:${targetKey}:${approached.reason || approached.status}`);
-          ctx.progress({
-            step: 'skip',
-            at: targetPos,
-            reason: approached.reason || approached.status,
-            mined: state.mined,
-            picked: state.picked,
-            target: targetCount,
+        if (reachable.length === 0) {
+          const approached = await approachTarget(ctx, targetPos, {
+            range: APPROACH_RANGE,
+            timeoutMs: 20000,
+            extra: evidenceData(region, params, targetCount, state, dropItem, {
+              target_pos: targetPos,
+              sites: state.sites,
+            }),
           });
-          return undefined;
+          if (approached) {
+            if (approached.status === 'failed' && approached.reason === 'died') {
+              return {
+                status: 'failed',
+                reason: 'died',
+                data: evidenceData(region, params, targetCount, state, dropItem, {
+                  target_pos: targetPos,
+                  sites: state.sites,
+                }),
+              };
+            }
+            state.skipped[targetKey] = true;
+            state.lastError = { status: approached.status || 'blocked', reason: approached.reason || null };
+            guard.checkpoint(`skip_move:${targetKey}:${approached.reason || approached.status}`);
+            ctx.progress({
+              step: 'skip',
+              at: targetPos,
+              reason: approached.reason || approached.status,
+              mined: state.mined,
+              picked: state.picked,
+              target: targetCount,
+            });
+            return undefined;
+          }
         }
 
         try {
