@@ -1658,3 +1658,13 @@
 - **测试**：`resilience/supervisor/session/self-defense/server/l1-motion/l2-actions/capabilities/primitives/tasks-kernel/tasks-routes` 共 214 项通过（未跑全量）。
 - **提交**：根仓 `b72bc76`/`7359878`/`4782aba`/`c79e7c9`/`c3029c7`/`78a95a4`，合并 `15fb3d1`；未 push。
 - **未验证**：实机复测（真实 mineflayer 的受击事件、包监听心跳与位置重置效果、看门狗阈值）；进程监督未实机演练；WP5 及之后尚未开工。
+
+### 持久目标与计划（2026-12-27）
+
+- **起因**：`UNIFIED-DESIGN-2026-12-27.md` 3.1–3.2 与 `EXECUTION-PLAN-2026-12-27.md` WP4：单槽任务表没有目标、计划与步骤进度，多步的事只能由模型每轮自己记住下一步。
+- **改动**（插件仓，分支 `work/wp4-goals`）：新增 `mcagent/goals.py`（目标状态机、步骤校验、同来源排队、追加要求、截止时间、原子落盘 `data_dir/goals.json`、损坏隔离降级、审计）；`mcagent/snapshot.py` 的【正在做的事】接入真实目标/计划/步骤进度与卡点；`main.py` 初始化 `GoalManager` 并把 `goals` 传给 `CharacterSkills` 与快照，`mc_task` 新增 `append` 与 `plan` 动作；`mcagent/skills.py` 提交任务时按当前目标步骤绑定或排队、结果回写推进/暂停/叫停目标、`task_status` 带目标与计划摘要；`mcagent/labels.py` 补排队中/进行中/已跳过状态标签。
+- **行为限制**：步骤推进只更新计划进度，不自动提交下一步任务（模型或用户需通过现有入口发起下一步），自动补做留给 WP5；直接基本动作不建立目标；只保存目标与计划，不保存执行层细粒度步骤数据。
+- **文档**：新增 `GOALS-AND-PLANS.md`；更新 `UNIFIED-DESIGN-2026-12-27.md` 状态/3.4/第 7 节/相关文档、`EXECUTION-PLAN-2026-12-27.md` WP4 与 WP5 状态。
+- **测试**：`test_goals.py`、`test_goal_wiring.py`、`test_snapshot.py`、`test_tools.py`、`test_mc_chat_entry.py`、`test_autonomy.py`、`test_autonomy_wiring.py`、`test_task_notifications.py` 共 135 项通过（未跑全量）。
+- **提交**：插件仓 `b9d0c6f`/`df755ca`/`f0e0d74`/`4c3245c`/`4b990ce`，合并 `9211104`；未 push；插件文件已从 main 重新同步到 AstrBot 目录，未重载。
+- **未验证**：实机复测（目标持久化、排队提升、追加要求、改计划与快照展示的端到端效果）；WP5 组合任务与 WP6 专注模式尚未开工。
