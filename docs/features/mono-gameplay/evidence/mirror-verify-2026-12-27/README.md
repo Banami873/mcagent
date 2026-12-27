@@ -79,3 +79,22 @@
 - **修复（根仓 `f1647d5`）**：`src/session.js` 新增 `_enableArmorManager`：加载插件时临时包裹 `bot.on` 摘掉它注册的 `playerCollect` 监听；包装 `armorManager.equipAll` 先 `sanitizeContainer(bot.inventory)` 再调原实现；换成自己的 `playerCollect` 监听，延迟 100ms 调 `equipAll()` 并 `.catch` 只记 `armor auto-equip failed` 日志。新增测试 `test/equip-item-compat.test.js` 第 5 条；`session/equip-item-compat/l2-actions` 48 passed。
 - **验证**：21:36 重启 sidecar 后角色在线（hp 20，位置 -494.6,127,1164.4），截至 21:36:48 稳定。因角色尚未再次死亡，生产环境下的“重生触发”路径未实机复现（单测已覆盖同一逻辑）。
 - **注意**：镜像当前为夜晚且角色活动区有僵尸/蜘蛛反复击杀（21:29–21:34 已死 3 次）；建议测试前把时间调到白天或切和平，或把角色带回安全区。
+
+## 补充五：自保反击默认开启与评估（2026-12-27 21:47–21:55）
+
+**背景**：服主在镜像里放了十几只僵尸，发现自保只逃不打、逃得慢且走走停停、给了钻石剑也不用。核查为原自保实现的设计（`counterAttack` 默认关、撤离 8 格、冷却 4 秒、不选武器）。
+
+**改动**（根仓 `038b5e4`、`972997d`、`ae08426`）：
+- 自动反击默认开启（`MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=false` 可关）；`server.js` 新增 `MCAGENT_SELF_DEFENSE_ENGAGE_HEALTH / ESCAPE_DISTANCE / COOLDOWN_MS`。
+- 新增纯函数 `evaluateEngagement`：武器（最佳剑/斧等级：石3 铁4 钻5 下界6，空手1，自动从背包挑选并装备、已手持不重复切）、血量（<14 不接战）、敌人强度（僵尸/蜘蛛类 2、骷髅3、苦力怕视为不可近战、末影人6 等；容量 = 武器强度×2 + (血量-14)/2）。`capacity` 满血钻剑 13：约 6 只僵尸可打，12 只（强度 24）直接撤。
+- 评估能赢且目标在警戒圈 8 格内就上前反击（攻击/牵引范围按距离放开，上限 8）；打斗中血量跌破 14 或敌人变多按 `outmatched` 中止转撤离；击杀后清零冷却立即接下一个目标。
+- 撤离参数：默认 8→16 格、`range` 2→1、冷却 4000→1000ms；fallback 落点不接受超过 4 格的深谷落差。
+- 攻击原语：以 `clear` 中止但目标已死时按击杀回报，避免击杀被记成取消（`test/primitives.test.js` 新增覆盖）。
+- 测试：`test/self-defense.test.js` 60 passed；全量 `npm test` 481 passed / 0 failed。
+
+**实机**（重启 sidecar 后，默认命令、未加任何自保环境变量）：
+- 21:51:44 生成僵尸：`counter-attack zombie#15255 weapon=diamond_sword(5) enemy=2/13` → 自动切钻石剑并上前；21:51:47 服务端出“Monster Hunter”进度（击杀成功），但回执当时记成 `aborted_clear`（后修复）。
+- 21:54:19 生成尸壳：`counter-attack husk#15642 weapon=diamond_sword(5) enemy=2/12` → 21:54:21 `counter-attack killed husk#15642 swings=0 via=pvp`（约 2.4 秒，被击中 1 次掉 0.45 血）。
+- 角色当时手持泥土，反击时自动切到背包里的钻石剑并保持。
+
+**未验证**：多目标连续击杀、血量跌破 14 的 `outmatched` 中止、十几只僵尸时的撤离节奏（单测覆盖，未实机复现）；苦力怕判定只做了单测。

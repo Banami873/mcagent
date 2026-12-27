@@ -1805,3 +1805,10 @@
 - **根因**：`mineflayer-armor-manager` 的 `playerCollect` 自动穿甲在 setTimeout 里调 `equipItem`，无 nbt 清理、无 catch；`server.js` 的 `unhandledRejection` 记日志后 exit(1)。所以每次死亡重生后几乎必崩。
 - **修复**：`mcagent-body/src/session.js` 新增 `_enableArmorManager`：摘掉插件自带 `playerCollect` 监听，包装 `equipAll` 先 `sanitizeContainer`，换成带 `.catch` 的自动穿甲；测试新增 `test/equip-item-compat.test.js` 第 5 条，`session/equip-item-compat/l2-actions` 48 passed。提交 `f1647d5`，sidecar 已重启（21:36 在线 hp20）。
 - **未验证**：重启后角色未再死亡，重生路径实机未复现（单测覆盖）；镜像为夜晚有僵尸反复杀角色，待服主决定是否调白天/和平。
+
+### 自保反击默认开启与武器/血量/敌强度评估（2026-12-27 21:47–21:55）
+
+- **起因**：镜像实机里服主放十几只僵尸，发现自保只逃不打、逃得慢且走走停停、给钻石剑也不用；核查为原实现（counterAttack 默认关、撤离 8 格、冷却 4 秒、不选武器）。
+- **改动**：`self_defense.js` 反击默认开启并新增 `evaluateEngagement`（武器等级自动选背包最佳剑/斧并装备、血量<14 不接战、敌人强度 vs 容量、苦力怕不近战）；能赢时 8 格内上前打，打斗中跌破门槛按 outmatched 中止，击杀后立即可接下一个；撤离 16 格、range 1、冷却 1 秒、fallback 落差 ≤4。`session.js`/`server.js` 透传 `MCAGENT_SELF_DEFENSE_ENGAGE_HEALTH/ESCAPE_DISTANCE/COOLDOWN_MS`，`MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=false` 可关。`primitives/combat.js` clear 中止但目标已死时按击杀回报。测试：self-defense 60 passed、全量 `npm test` 481 passed。
+- **实机**：重启 sidecar（默认命令）后，21:51 生成僵尸 → 自动切钻石剑、上前、两秒内击杀（Monster Hunter 进度）；21:54 生成尸壳 → `counter-attack killed husk#15642 swings=0 via=pvp`（2.4 秒）。
+- **未验证**：多只连续击杀、outmatched 中止、十几只时的撤离节奏未实机复现（单测覆盖）。
