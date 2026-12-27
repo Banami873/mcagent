@@ -9,6 +9,7 @@
   },
   "scripts": {
     "start": "node src/server.js",
+    "start:supervised": "node src/supervisor.js",
     "test": "node --test"
   },
   "dependencies": {

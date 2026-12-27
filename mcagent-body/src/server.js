@@ -409,6 +409,15 @@ function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  // 进程级未捕获错误先落日志再退出，交给监督进程按退避重启，避免无记录消失。
+  process.on('uncaughtException', (err) => {
+    log(`uncaught exception: ${err && err.stack ? err.stack : err}`);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (err) => {
+    log(`unhandled rejection: ${err && err.stack ? err.stack : err}`);
+    process.exit(1);
+  });
 }
 
 if (require.main === module) {
