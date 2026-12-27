@@ -5,7 +5,7 @@
 
 const { TaskError } = require('../tasks/errors');
 const { normalizeScope, regionsContain, assertWritable, assertBlockWritable } = require('./scope');
-const { selectTool } = require('../primitives/tool');
+const { selectTool, harvestRequirement, noToolError } = require('../primitives/tool');
 const { attack: attackPrimitive } = require('../primitives/combat');
 const { collectDrops } = require('../primitives/collect');
 const { eat: eatPrimitive } = require('../primitives/food');
@@ -911,6 +911,9 @@ function createCapabilityExecutor(options = {}) {
         throw new TaskError('out_of_range', '挖掘目标超出触及范围', { target: pos });
       }
       if (typeof bot.dig !== 'function') throw new TaskError('capability_unavailable', '执行器不支持破坏方块');
+      // 需要工具的方块（如石头）：主手不能收获就拒绝，即使调用方没先 select_tool。
+      const requirement = harvestRequirement(bot, block);
+      if (requirement && !requirement.canHarvest) throw noToolError(block, requirement.required);
       const signal = meta.signal;
       return abortable(meta, async () => {
         const onAbort = () => {

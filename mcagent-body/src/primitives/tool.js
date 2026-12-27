@@ -23,6 +23,44 @@ function toolKindFor(blockName) {
   return null;
 }
 
+const TOOL_LABELS = {
+  pickaxe: '镐子',
+  shovel: '铲子',
+  axe: '斧头',
+};
+
+// 方块需要工具当且仅当带 harvestTools（prismarine-block：徒手可挖的方块没有该字段）。
+// 返回 null 表示徒手可挖；否则返回 { required, canHarvest }，canHarvest 按当前主手判断。
+function harvestRequirement(bot, block) {
+  if (!block || !block.harvestTools) return null;
+  const required = toolKindFor(block.name) || 'pickaxe';
+  const held = bot && bot.heldItem ? bot.heldItem : null;
+  const heldType = held ? held.type : null;
+  let canHarvest = false;
+  if (held && heldType !== null && heldType !== undefined) {
+    if (typeof block.canHarvest === 'function') {
+      try {
+        canHarvest = Boolean(block.canHarvest(heldType));
+      } catch (_) {
+        canHarvest = false;
+      }
+    } else {
+      canHarvest = Boolean(block.harvestTools[heldType]);
+    }
+  }
+  return { required, canHarvest };
+}
+
+function noToolError(block, required) {
+  const name = String((block && block.name) || '方块');
+  const kind = required || toolKindFor(name) || 'pickaxe';
+  const label = TOOL_LABELS[kind] || '合适工具';
+  return new TaskError('no_tool', `需要${label}才能挖${name}`, {
+    block: name,
+    required: kind,
+  });
+}
+
 async function manualEquip(session, block) {
   const kind = toolKindFor(block && block.name);
   if (!kind || !session || typeof session.equip !== 'function') return null;
@@ -49,41 +87,58 @@ async function manualEquip(session, block) {
 async function selectTool(bot, session, block, options = {}) {
   if (!block) throw new TaskError('block_missing', '目标方块不存在或未加载');
   const before = heldName(bot);
+  const requirement = harvestRequirement(bot, block);
+  const blockName = String(block.name || '');
+  // 需要工具的方块：主手不能收获就抛 no_tool（不吞掉）；徒手可挖的方块保持原行为。
+  const assertHarvestable = () => {
+    const req = harvestRequirement(bot, block);
+    if (req && !req.canHarvest) throw noToolError(block, req.required);
+  };
 
   if (bot.tool && typeof bot.tool.equipForBlock === 'function') {
     try {
-      // requireHarvest=false：没有合适工具也允许空手（mineflayer-tool 的语义），
-      // 是否允许空手挖由调用方在 scope/工具层决定。
+      // requireHarvest=false：没有合适工具也允许空手（mineflayer-tool 的语义）；
+      // 需要工具的方块由下面的 harvestRequirement 兜底拦截。
       await bot.tool.equipForBlock(block, {
         requireHarvest: options.requireHarvest === true,
         getFromChest: false,
       });
     } catch (err) {
       if (err && (err.code === 'NoItem' || /NoItem/.test(String(err.message || '')))) {
-        return { tool: null, changed: false, block: String(block.name || ''), reason: 'no_tool' };
+        if (requirement) {
+          assertHarvestable();
+          return { tool: heldName(bot) || null, changed: false, block: blockName };
+        }
+        return { tool: null, changed: false, block: blockName, reason: 'no_tool' };
       }
       // mineflayer-tool 在 26.3 带 components 的物品上可能失败；按方块类型手动选一把。
       const manual = await manualEquip(session, block);
       if (manual) {
+        assertHarvestable();
         return {
           tool: manual.name,
           changed: manual.name !== before,
-          block: String(block.name || ''),
+          block: blockName,
           inventory: manual.res && manual.res.inventory,
         };
+      }
+      if (requirement) {
+        assertHarvestable();
+        return { tool: heldName(bot) || null, changed: false, block: blockName };
       }
       return {
         tool: null,
         changed: false,
-        block: String(block.name || ''),
+        block: blockName,
         reason: `tool_error: ${err && err.message ? err.message : 'unknown'}`,
       };
     }
+    assertHarvestable();
     const after = heldName(bot);
     return {
       tool: after || null,
       changed: after !== before,
-      block: String(block.name || ''),
+      block: blockName,
     };
   }
 
@@ -91,21 +146,41 @@ async function selectTool(bot, session, block, options = {}) {
   if (!bot.pathfinder || typeof bot.pathfinder.bestHarvestTool !== 'function') {
     const manual = await manualEquip(session, block);
     if (manual) {
+      assertHarvestable();
       return {
         tool: manual.name,
         changed: manual.name !== before,
-        block: String(block.name || ''),
+        block: blockName,
         inventory: manual.res && manual.res.inventory,
       };
     }
-    return { tool: null, changed: false, block: String(block.name || ''), reason: 'no_tool' };
+    if (requirement) {
+      assertHarvestable();
+      return { tool: heldName(bot) || null, changed: false, block: blockName };
+    }
+    return { tool: null, changed: false, block: blockName, reason: 'no_tool' };
   }
   const tool = bot.pathfinder.bestHarvestTool(block);
   if (!tool || !tool.name) {
-    return { tool: null, changed: false, block: String(block.name || '') };
+    if (requirement) {
+      const manual = await manualEquip(session, block);
+      if (manual) {
+        assertHarvestable();
+        return {
+          tool: manual.name,
+          changed: manual.name !== before,
+          block: blockName,
+          inventory: manual.res && manual.res.inventory,
+        };
+      }
+      assertHarvestable();
+      return { tool: heldName(bot) || null, changed: false, block: blockName };
+    }
+    return { tool: null, changed: false, block: blockName };
   }
   if (before === tool.name) {
-    return { tool: tool.name, changed: false, block: String(block.name || '') };
+    assertHarvestable();
+    return { tool: tool.name, changed: false, block: blockName };
   }
   const res = await session.equip(tool.name, 'hand');
   const after = heldName(bot);
@@ -114,12 +189,13 @@ async function selectTool(bot, session, block, options = {}) {
       expected: tool.name, actual: after || null,
     });
   }
+  assertHarvestable();
   return {
     tool: tool.name,
     changed: true,
-    block: String(block.name || ''),
+    block: blockName,
     inventory: res && res.inventory,
   };
 }
 
-module.exports = { selectTool };
+module.exports = { selectTool, harvestRequirement, noToolError, toolKindFor };

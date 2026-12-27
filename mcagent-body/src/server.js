@@ -6,6 +6,7 @@
 const http = require('node:http');
 const { createSession } = require('./session');
 const { createTaskRuntime, parseCapabilities } = require('./tasks/runtime');
+const { createFileLogger } = require('./log');
 
 const VERSION = '0.1.0';
 const MAX_BODY_BYTES = 8 * 1024;
@@ -70,6 +71,7 @@ function createHandler(session, options = {}) {
   const kernel = options.kernel || null;
   const l2 = options.l2 || null;
   const needs = options.needs || null;
+  const log = typeof options.log === 'function' ? options.log : () => {};
 
   // 单步写入口准入：内核空闲才放行，占用返回 409（error=busy、reason、active）。
   function assertWriteAdmission() {
@@ -211,13 +213,28 @@ function createHandler(session, options = {}) {
     };
     routes['POST /tasks/run'] = async (req) => {
       const body = await readJson(req);
-      const accepted = await kernel.start(body);
-      return { ok: true, ...accepted };
+      const taskName = typeof body.task === 'string' ? body.task : '';
+      const runId = body.run_id === undefined ? '' : String(body.run_id);
+      try {
+        const accepted = await kernel.start(body);
+        log(`POST /tasks/run accepted task=${taskName} run_id=${accepted && accepted.run_id !== undefined ? accepted.run_id : runId}`);
+        return { ok: true, ...accepted };
+      } catch (err) {
+        log(`POST /tasks/run rejected task=${taskName} run_id=${runId} code=${(err && err.code) || 'error'}`);
+        throw err;
+      }
     };
     routes['POST /tasks/cancel'] = async (req) => {
       const body = await readJson(req);
-      const result = await kernel.cancel(body.run_id, body.reason || 'cancelled');
-      return { ok: true, ...result };
+      const runId = body.run_id === undefined ? '' : String(body.run_id);
+      try {
+        const result = await kernel.cancel(body.run_id, body.reason || 'cancelled');
+        log(`POST /tasks/cancel run_id=${runId} cancelled=${Boolean(result && result.cancelled)}`);
+        return { ok: true, ...result };
+      } catch (err) {
+        log(`POST /tasks/cancel rejected run_id=${runId} code=${(err && err.code) || 'error'}`);
+        throw err;
+      }
     };
   }
 
@@ -257,6 +274,7 @@ function createHandler(session, options = {}) {
   return async function handler(req, res) {
     const remote = req.socket && req.socket.remoteAddress;
     if (remote && !LOOPBACK.has(remote)) {
+      log(`${req.method} ${req.url || ''} 403 loopback_only`);
       send(res, 403, { error: 'loopback_only' });
       return;
     }
@@ -265,11 +283,13 @@ function createHandler(session, options = {}) {
     try {
       path = new URL(req.url, 'http://127.0.0.1').pathname;
     } catch (err) {
+      log(`${req.method} ${req.url || ''} 400 bad_url`);
       send(res, 400, { error: 'bad_url' });
       return;
     }
 
     if (!allowedMethods.has(path)) {
+      log(`${req.method} ${path} 404 unknown_path`);
       send(res, 404, { error: 'unknown_path' });
       return;
     }
@@ -277,6 +297,7 @@ function createHandler(session, options = {}) {
     const key = `${req.method} ${path}`;
     const route = routes[key];
     if (!route) {
+      log(`${req.method} ${path} 405 method_not_allowed`);
       send(res, 405, {
         error: 'method_not_allowed',
         allowed: [...allowedMethods.get(path)],
@@ -289,6 +310,7 @@ function createHandler(session, options = {}) {
       send(res, 200, payload);
     } catch (err) {
       if (err instanceof HttpError) {
+        log(`${req.method} ${path} ${err.status} ${err.code}`);
         send(res, err.status, { error: err.code, ...(err.extra || {}) });
         return;
       }
@@ -310,6 +332,7 @@ function createHandler(session, options = {}) {
           : err && NOT_FOUND.has(err.code) ? 404
             : err && BAD_REQUEST.has(err.code) ? 400
               : 500;
+      log(`${req.method} ${path} ${status} ${err && err.code ? err.code : 'internal_error'}`);
       send(res, status, { error: err && err.code ? err.code : 'internal_error', detail: err ? err.message : null });
     }
   };
@@ -326,6 +349,10 @@ function main() {
     console.error(`[body] refuse to bind non-loopback host: ${host}`);
     process.exit(1);
   }
+
+  const logger = createFileLogger();
+  const log = (msg) => logger.log(msg);
+  log(`log file: ${logger.filePath}`);
 
   const { createBot } = require('@wp2508/mineflayer');
   const envNumber = (name) => {
@@ -348,7 +375,7 @@ function main() {
     selfDefenseAttackRetryMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS'),
     selfDefenseWeapon: process.env.MCAGENT_SELF_DEFENSE_WEAPON || undefined,
     createBot,
-    log: (msg) => console.log(`[body] ${msg}`),
+    log,
   });
 
   const taskRuntime = createTaskRuntime({
@@ -360,12 +387,12 @@ function main() {
   // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
   session.capabilities = taskRuntime.capabilities;
   session.capabilityAct = taskRuntime.executor.act;
-  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs });
+  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, log });
   server.listen(port, host, () => {
-    console.log(`[body] listening on http://${host}:${port} (version ${VERSION})`);
+    log(`listening on http://${host}:${port} (version ${VERSION})`);
   });
   server.on('error', (err) => {
-    console.error(`[body] listen failed: ${err.message}`);
+    log(`listen failed: ${err.message}`);
     process.exit(1);
   });
 

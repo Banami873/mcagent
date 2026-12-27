@@ -1578,3 +1578,14 @@
 - **文档**：`TASK-FRAMEWORK.md` 第 5 节与验收第 6 条、`MC-CHAT-ENTRY.md` 第 4 节补充坐标参数、授权策略与上下文位置行为。
 - **测试**：插件仓新增坐标区域/地点/anchor 解析与参数改写、白名单越界与非法格式拒绝、空区域白名单 fail-closed、黑名单重叠/名称/地点拒绝、任务目录模式文案、上下文调用方与角色位置、QQ 绑定玩家位置、玩家列表位置格式化、`regions_whitelist` 解析共 13 项测试；插件全量 `426 passed, 1 failed`，唯一失败为既有问题 `test_autonomy_wiring.py::test_queue_autonomy_turn_publishes_cron_event_with_marker`（已用 HEAD 独立 worktree 复现，AstrBot 4.30.5 下 `ctx.get_platform_inst` 缺失，与本轮改动无关）。
 - **未验证**：尚未热重载 AstrBot 插件与实机复验自然语言“把周围地平了”；未改配置（`regions_whitelist` 缺省即白名单，现有 `a`、`test_yard` 区域可覆盖角色附近坐标）。
+
+### 工具前置检查、状态手持物与 sidecar 日志落盘（2026-12-27）
+
+- **起因**：实机测试暴露两个问题：没有镐子时角色会空手撸石头（`selectTool` 以 `requireHarvest:false` 调 `equipForBlock`，没有工具只返回 `no_tool` 不报错，`dig` 能力也没有工具前置检查）；sidecar 日志只打印在启动终端，用户找不到报错。
+- **改动**：
+  - 工具前置：`selectTool` 与 `dig` 对带 `harvestTools` 的方块检查主手能否收获（优先 `block.canHarvest(type)`，否则 `harvestTools[type]`），空手或没有对应工具（镐/铲/斧）时抛 `TaskError('no_tool')`，`detail` 带 `block` 与 `required`；`equipForBlock` 抛 `NoItem`、回退 `bestHarvestTool` 无结果或切换后主手仍不能收获都按 `no_tool` 处理。徒手可挖的方块（泥土/木头/沙子等无 `harvestTools`）保持原行为。
+  - 任务层：`mine.collect` 与 `terrain.flatten` 遇 `no_tool` 返回 `blocked`，`reason` 为 `no_tool`，`data` 带 `required`、目标位置（terrain 另带 `block`）。
+  - 状态：`/status` 的 `self.held` 增加主手物品 `{name, count}`，空手为 `null`。
+  - 日志：新增 `src/log.js`，日志同时输出终端并追加写入 `logs/body.log`（`MCAGENT_LOG_FILE` 可覆盖，目录自动创建，每行带 ISO 时间戳，超过 5MB 轮转到 `.1` 只保留一个旧文件，文件不可写不影响请求）。HTTP 4xx/5xx、`POST /tasks/run` 受理/拒绝、`POST /tasks/cancel` 各记一行（只记 task/run_id/状态码/结果，不记 token 与请求体）。
+- **验证**：`node --test test/primitives.test.js test/capabilities.test.js test/tasks-mine-collect.test.js test/tasks-terrain.test.js test/tasks-builtins.test.js test/session.test.js test/server.test.js test/l2-actions.test.js` 134 项通过，`test/tasks-kernel.test.js` 24 项通过。
+- **未验证**：未实机复验空手挖石头被拦与日志文件内容；真实 mineflayer 物品 `type` 与 `harvestTools` 键的对应关系仅按 prismarine-block 约定实现，需实机确认。

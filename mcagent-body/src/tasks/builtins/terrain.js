@@ -657,6 +657,15 @@ function registerTerrainFlatten(registry) {
             guard.checkpoint(`oor:${key}:${state.cut}`);
             return { done: true, skipped: true };
           }
+          if (code === 'no_tool') {
+            return {
+              blocked: withData({
+                status: 'blocked',
+                reason: 'no_tool',
+                data: { ...dataOf(), at: pos, block: name, required: (err.detail && err.detail.required) || null },
+              }),
+            };
+          }
           if (['out_of_scope', 'protected_block', 'block_not_allowed', 'capability_unavailable'].includes(code)) {
             return { blocked: withData({ status: 'blocked', reason: code, data: { at: pos } }) };
           }
