@@ -13,6 +13,7 @@ const { registerFarmHarvest } = require('./farm');
 const { registerBreedAnimals, registerShearSheep } = require('./livestock');
 const { registerEnsureItem } = require('./ensure');
 const { registerItemGive } = require('./give');
+const { registerPlaceStation } = require('./station');
 
 function registerBuiltinTasks(registry) {
   registerMoveTo(registry);
@@ -30,6 +31,7 @@ function registerBuiltinTasks(registry) {
   registerShearSheep(registry);
   registerEnsureItem(registry);
   registerItemGive(registry);
+  registerPlaceStation(registry);
   return registry;
 }
 
