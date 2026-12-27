@@ -2,7 +2,11 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 const { createServer } = require('../src/server');
+const { createFileLogger } = require('../src/log');
 const { createSession } = require('../src/session');
 const { createRegistry, createKernel, PRIORITY_BANDS } = require('../src/tasks');
 
@@ -532,4 +536,81 @@ test('/l2/run 准入：写动作被拒返回 409，observe 放行', async () => 
     release();
     await running;
   }
+});
+
+test('日志文件：带 ISO 时间戳追加写入，超过上限轮转到 .1，默认路径与 env 覆盖', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mcagent-log-'));
+  const file = path.join(dir, 'nested', 'body.log');
+  const printed = [];
+  const logger = createFileLogger({
+    filePath: file,
+    maxBytes: 200,
+    console: { log: (m) => printed.push(m) },
+  });
+  logger.log('first line');
+  logger.log('second line');
+  const lines = fs.readFileSync(file, 'utf8').trim().split('\n');
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^\[\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z\] first line$/);
+  assert.ok(printed.includes('[body] first line'), '仍保留终端输出');
+
+  logger.log('x'.repeat(150));
+  logger.log('after rotation');
+  const current = fs.readFileSync(file, 'utf8');
+  assert.ok(fs.existsSync(`${file}.1`), '超过上限应轮转到 .1');
+  assert.ok(current.includes('after rotation'));
+  assert.ok(!current.includes('first line'), '轮转后新文件不含旧内容');
+  const backup = fs.readFileSync(`${file}.1`, 'utf8');
+  assert.ok(backup.includes('x'.repeat(150)));
+
+  // 默认路径：启动目录下 logs/body.log；env 可覆盖
+  const defaultLogger = createFileLogger({ env: {}, cwd: dir, console: { log() {} } });
+  assert.equal(defaultLogger.filePath, path.join(dir, 'logs', 'body.log'));
+  const envPath = path.join(dir, 'custom.log');
+  const envLogger = createFileLogger({
+    env: { MCAGENT_LOG_FILE: envPath },
+    cwd: dir,
+    console: { log() {} },
+  });
+  assert.equal(envLogger.filePath, envPath);
+  envLogger.log('env line');
+  assert.ok(fs.readFileSync(envPath, 'utf8').includes('env line'));
+
+  // 文件不可写时不影响调用方
+  const blocker = path.join(dir, 'blocker');
+  fs.writeFileSync(blocker, 'not a dir');
+  const badLogger = createFileLogger({
+    filePath: path.join(blocker, 'body.log'),
+    console: { log() {} },
+  });
+  assert.doesNotThrow(() => badLogger.log('unwritable'));
+});
+
+test('HTTP 失败响应与 tasks/run、tasks/cancel 记入日志，不记录 token 或请求体', async () => {
+  const logs = [];
+  const { kernel, release } = blockingKernel();
+  const session = writeSession();
+  await withKernelServer(session, { kernel, log: (m) => logs.push(m) }, async (base) => {
+    assert.equal((await fetch(`${base}/nope`)).status, 404);
+    const rejected = await postJson(base, '/tasks/run', {
+      run_id: 'bad1', task: 'no.such', token: 'secret-token', params: { secret: 'body-secret' },
+    });
+    assert.equal(rejected.status, 400);
+    assert.equal((await postJson(base, '/tasks/cancel', { run_id: 'missing' })).status, 404);
+    const accepted = await postJson(base, '/tasks/run', { run_id: 'log-1', task: 'demo.block', params: {} });
+    assert.equal(accepted.status, 200);
+    const cancelled = await postJson(base, '/tasks/cancel', { run_id: 'log-1', reason: '测试' });
+    assert.equal(cancelled.status, 200);
+  });
+  release();
+
+  const joined = logs.join('\n');
+  assert.ok(logs.includes('GET /nope 404 unknown_path'));
+  assert.ok(logs.includes('POST /tasks/run 400 unknown_task'));
+  assert.ok(logs.includes('POST /tasks/cancel 404 not_found'));
+  assert.ok(logs.some((l) => l.includes('POST /tasks/run rejected task=no.such run_id=bad1')));
+  assert.ok(logs.some((l) => l.includes('POST /tasks/run accepted task=demo.block run_id=log-1')));
+  assert.ok(logs.some((l) => l.includes('POST /tasks/cancel run_id=log-1 cancelled=true')));
+  assert.ok(!joined.includes('secret-token'), '日志不得记录 token');
+  assert.ok(!joined.includes('body-secret'), '日志不得记录请求体');
 });
