@@ -1640,3 +1640,12 @@
 - **现象**：直接询问新玩家是否来过时模型两次口头否认（Tester3/VisitorX/VisitorY），要求复述快照时又能念出这些行，判定为模型采纳问题而非注入链路问题；`woodcut.gather` 仍会因树顶卡住先失败再重试成功。
 - **证据**：`evidence/real-device-loop-2026-12-27/README.md`；文档状态同步更新 `WORLD-EVENTS.md`、`UNIFIED-DESIGN-2026-12-27.md`、`EXECUTION-PLAN-2026-12-27.md`。
 - **收尾**：恢复插件配置备份，停止临时 sidecar（8766）与隔离测试服及测试脚本。
+
+### WP5 前置任务实机冒烟（2026-12-27）
+
+- **环境**：隔离测试服 25575/25576（模组 WS 18765）；sidecar 临时端口 8766（完整 35 项能力，角色 `Mono_official`）；AstrBot 沿用运行中的进程（已加载 `ac4818b`，内存配置指向 8766），未重载、未改配置；测试服重启后插件链路自动重连。
+- **做法**：控制台搭石头平台 `(8..16,120,8..14)`，放箱子 `(8,121,10)`（16 苹果）、熔炉 `(12,121,10)`、铁矿 `(14,121,10)`，给角色石镐与 8 煤；直连 sidecar `POST /tasks/run`，scope 传 `smoke_zone` 区域。
+- **结果**：`mine.collect`（`iron_ore` 1）成功，`mined=1`、`picked=1`、`verified=true`、站点回读空气且背包粗铁 0→1；`smelt.item`（`raw_iron` 1，燃料 `coal`）成功，熔炉 `(12,121,10)`、`smelted=1`、`fuel_used=1`、铁锭 0→1、`verified=true`；`storage.deposit`（`iron_ingot` 1）成功，背包 1→0、箱子 0→1；`storage.withdraw`（`iron_ingot` 1）成功，箱子 1→0、背包 0→1、`verified=true`。
+- **未验证**：跨容器多趟与缺料/满箱负例（上一批导入冒烟已覆盖）；经插件对话端到端提交这三个任务。
+- **证据**：`evidence/wp5-prereq-smoke-2026-12-27/README.md` 与 `results.json`；更新 `UNIFIED-DESIGN-2026-12-27.md` 第 4 节表、5.1 与第 7 节，`EXECUTION-PLAN-2026-12-27.md` WP5 状态。
+- **收尾**：测试平台、箱子、熔炉、铁矿已 `fill ... air` 清除，掉落物清理，角色背包清空并 tp 回 `(-44.5,72,10.5)`。

@@ -1,0 +1,105 @@
+{
+  "environment": {
+    "server": "127.0.0.1:25575 (console 127.0.0.1:25576, mod ws 127.0.0.1:18765)",
+    "sidecar": "127.0.0.1:8766, role Mono_official, 35 capabilities",
+    "scope": {
+      "regions": [
+        {
+          "id": "smoke_zone",
+          "min": { "x": 7, "y": 120, "z": 7 },
+          "max": { "x": 17, "y": 123, "z": 15 }
+        }
+      ]
+    },
+    "fixtures": {
+      "platform": "stone y=120 x=8..16 z=8..14",
+      "chest": { "x": 8, "y": 121, "z": 10, "item": "apple", "count": 16 },
+      "furnace": { "x": 12, "y": 121, "z": 10 },
+      "iron_ore": { "x": 14, "y": 121, "z": 10 },
+      "given": { "stone_pickaxe": 1, "coal": 8 }
+    }
+  },
+  "mine_collect": {
+    "request": { "task": "mine.collect", "params": { "region": "smoke_zone", "block": "iron_ore", "count": 1 } },
+    "result_status": "succeeded",
+    "result_data": {
+      "block": "iron_ore",
+      "drop_item": "raw_iron",
+      "target": 1,
+      "found": 1,
+      "attempted": 1,
+      "mined": 1,
+      "picked": 1,
+      "verified": true,
+      "sites": [
+        {
+          "x": 14,
+          "y": 121,
+          "z": 10,
+          "mined": true,
+          "verified": true,
+          "after_block": "air",
+          "inventory_before": 0,
+          "inventory_after": 1,
+          "picked_delta": 1,
+          "collected_ids": 1,
+          "collect_confirmed": true
+        }
+      ]
+    }
+  },
+  "smelt_item": {
+    "request": { "task": "smelt.item", "params": { "region": "smoke_zone", "item": "raw_iron", "count": 1, "fuel": "coal" } },
+    "result_status": "succeeded",
+    "result_data": {
+      "furnace": { "x": 12, "y": 121, "z": 10, "block": "furnace" },
+      "item": "raw_iron",
+      "count": 1,
+      "output": "iron_ingot",
+      "smelted": 1,
+      "fuel": "coal",
+      "fuel_used": 1,
+      "before": { "input": 1, "output": 0 },
+      "after": { "input": 0, "output": 1 },
+      "output_increased": 1,
+      "verified": true
+    }
+  },
+  "storage_deposit": {
+    "request": { "task": "storage.deposit", "params": { "region": "smoke_zone", "item": "iron_ingot", "count": 1 } },
+    "result_status": "succeeded",
+    "result_data": {
+      "item": "iron_ingot",
+      "count": 1,
+      "deposited": 1,
+      "before": { "inventory": 1, "container": 0 },
+      "after": { "inventory": 0, "container": 1 },
+      "inventory_delta": -1,
+      "container_delta": 1,
+      "containers_checked": 1,
+      "container": { "x": 8, "y": 121, "z": 10, "block": "chest" }
+    }
+  },
+  "storage_withdraw": {
+    "request": { "task": "storage.withdraw", "params": { "region": "smoke_zone", "item": "iron_ingot", "count": 1 } },
+    "result_status": "succeeded",
+    "result_data": {
+      "item": "iron_ingot",
+      "count": 1,
+      "withdrawn": 1,
+      "before": 0,
+      "after": 1,
+      "containers_checked": 1,
+      "verified": true,
+      "containers": [
+        {
+          "container": { "x": 8, "y": 121, "z": 10, "block": "chest" },
+          "taken": 1,
+          "before": 0,
+          "after": 1,
+          "increment": 1
+        }
+      ]
+    }
+  }
+}
