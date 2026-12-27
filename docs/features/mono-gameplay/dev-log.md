@@ -1798,3 +1798,10 @@
 - **现象**：角色在 (-479,118,1151) 被僵尸打死重生后约 48 秒，sidecar 报 `unhandled rejection: Error: Cannot hash legacy item NBT as a modern component patch`（栈经 mineflayer-armor-manager equipItem → simple_inventory.equip → clickWindow → item_hash.toHashedSlot），Node 22 直接退出，8765 掉线。
 - **处置**：同一命令重启 sidecar；角色上线后再度被 zombie#11811 击杀并重生（(-303.5,64,336.5)，生命 20），截至 21:31:37 未复现。未改代码。
 - **待定**：是否给 armor-manager 自动穿甲加异常兜底与进程级 unhandledRejection 保护（避免单个坏物品打死整个执行后端）；是否改用 `supervisor.js` 自动重启。
+
+### 自动穿甲导致 sidecar 反复崩溃：修复与单测（2026-12-27 21:35）
+
+- **现象复现**：重启后角色再死一次（21:34:17 被僵尸/蜘蛛击杀），21:34:58 同一 `unhandled rejection: Cannot hash legacy item NBT as a modern component patch` 再次出现，进程 exit 1。
+- **根因**：`mineflayer-armor-manager` 的 `playerCollect` 自动穿甲在 setTimeout 里调 `equipItem`，无 nbt 清理、无 catch；`server.js` 的 `unhandledRejection` 记日志后 exit(1)。所以每次死亡重生后几乎必崩。
+- **修复**：`mcagent-body/src/session.js` 新增 `_enableArmorManager`：摘掉插件自带 `playerCollect` 监听，包装 `equipAll` 先 `sanitizeContainer`，换成带 `.catch` 的自动穿甲；测试新增 `test/equip-item-compat.test.js` 第 5 条，`session/equip-item-compat/l2-actions` 48 passed。提交 `f1647d5`，sidecar 已重启（21:36 在线 hp20）。
+- **未验证**：重启后角色未再死亡，重生路径实机未复现（单测覆盖）；镜像为夜晚有僵尸反复杀角色，待服主决定是否调白天/和平。

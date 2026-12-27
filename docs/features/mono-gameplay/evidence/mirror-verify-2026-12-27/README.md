@@ -71,3 +71,11 @@
 - 21:30:00.394 进程报 `unhandled rejection: Error: Cannot hash legacy item NBT as a modern component patch`，调用栈：`toHashedSlot (item_hash.js:443)` ← `acceptClick (inventory.js:687)` ← `clickWindow` ← `moveSlotItem` ← `EventEmitter.equip (simple_inventory.js:107)` ← `mineflayer-armor-manager/dist/lib/equipItem.js:54`。Node 22 对未处理的 rejection 直接退出，sidecar 以 exit 1 结束，8765 不再监听，角色掉线。
 - 21:30:25 重启 sidecar（同一命令）后角色在 (-466,118,1176) 上线并再度被同一僵尸追击，21:31:08 死亡、在 (-303.5,64,336.5) 重生；截至 21:31:37 进程存活、在线、生命 20，未再次触发该异常。
 - 初步判断：重生/背包变化后 armor-manager 自动穿甲遇到旧存档物品（legacy NBT）时抛错且无人捕获；触发条件与可复现性待确认（本次仅在第一次重生后出现）。属执行层健壮性缺陷，非插件问题。
+
+## 补充四：sidecar 二次崩溃与自动穿甲兜底修复（2026-12-27 21:31–21:36）
+
+- 21:34:17 重启后的角色再次死亡（被 zombie#12922 / spider#12921 打死，重生在 -297.5,64,348.5），21:34:58 同一异常再次复现：`unhandled rejection: Cannot hash legacy item NBT as a modern component patch`（栈：toHashedSlot ← acceptClick ← clickWindow ← moveSlotItem ← equip ← **mineflayer-armor-manager equipItem.js:54**），进程 exit 1。
+- **根因**：`mineflayer-armor-manager` 自带的 `playerCollect` 自动穿甲在 `setTimeout` 里直接调 `equipItem`，既不清理 legacy nbt 也不接 `.catch`；`server.js` 的 `unhandledRejection` 按设计记日志后 `process.exit(1)`，整个进程被杀。该异常只在角色死亡重生后（重新拾取/同步护甲物品时）触发，所以每次死亡几乎必现。
+- **修复（根仓 `f1647d5`）**：`src/session.js` 新增 `_enableArmorManager`：加载插件时临时包裹 `bot.on` 摘掉它注册的 `playerCollect` 监听；包装 `armorManager.equipAll` 先 `sanitizeContainer(bot.inventory)` 再调原实现；换成自己的 `playerCollect` 监听，延迟 100ms 调 `equipAll()` 并 `.catch` 只记 `armor auto-equip failed` 日志。新增测试 `test/equip-item-compat.test.js` 第 5 条；`session/equip-item-compat/l2-actions` 48 passed。
+- **验证**：21:36 重启 sidecar 后角色在线（hp 20，位置 -494.6,127,1164.4），截至 21:36:48 稳定。因角色尚未再次死亡，生产环境下的“重生触发”路径未实机复现（单测已覆盖同一逻辑）。
+- **注意**：镜像当前为夜晚且角色活动区有僵尸/蜘蛛反复击杀（21:29–21:34 已死 3 次）；建议测试前把时间调到白天或切和平，或把角色带回安全区。
