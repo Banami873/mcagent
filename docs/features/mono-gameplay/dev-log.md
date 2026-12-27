@@ -1758,3 +1758,9 @@
 - **插件**：`labels.py`/`notifications.py` 补 `place.station` 与 11 个失败原因中文、`collect_unconfirmed`；`metadata.yaml`、`_conf_schema.json`、`fabric.mod.json`、`fabric-mod/README.md`、根 README、TODO 过时文字更新；`player_client.py` 增加 `write_in_progress` 提示、`_unwrap_write` 与 `max_inflight_requests` 信号量；`main.py` 新增 `mc_knowledge`（features.knowledge，读数据目录 knowledge.json 快照，提供 recipe/missing/experience/remember）、自主事件入队受 `event_queue_max` 限制、`mc_do` 承接旧角色动作、`mc_focus_end` 扩展为长期目标入口（set/status/pause/resume/stop）、`mc_character` 不再注册为模型工具（方法保留为旧动作内部分发）；`skills.py` 顶层纯函数搬到 `skills_format.py`；`main.py` 顶层辅助搬到 `wake_queue.py`（479 行）、`mc_chat_flow.py`、`tool_args.py`、`tool_output.py`。`main.py` 4600+ → 约 4020 行，`skills.py` 3256 → 2850 行。
 - **验证**：新增/修改用例：`test_knowledge_wiring.py`、`test_player_client.py`、`test_tools.py`、`test_focus_wiring.py`、`test_autonomy_wiring.py`、`test_labels.py`、`test_task_notifications.py` 等定向 pytest 通过（详见回报）。未跑全量 pytest，未实机。
 - **未验证/遗留**：`fabric-mod/README.md` “尚未在真实 26.3 服务端启动验证”待服主确认；`knowledge.json` 数据未提供（工具按 fail-closed 返回无法确认）；`skills.py` 的 `CharacterSkills` 类内方法未进一步拆；`mc_character` 内部方法仍留在 `main.py` 作旧动作分发；实机与正式验收全部待服主。
+
+### 流程经验教训文档（2026-12-27）
+
+- **起因**：服主让汇总本轮从审查、需求访谈、施工工单到并行子代理与分仓提交的流程经验教训。
+- **改动**：新增 `docs/features/mono-gameplay/LESSONS-2026-12-27.md`，根 README 快速入口加入链接；只改文档，无代码与测试改动。
+- **内容要点**：核对缺陷先核对代码版本；需求提问用具体场景；并行子代理限文件不重叠且回报要复核；验收命令取测试进程自己的退出码、不猜文案；插件仓 post-commit 同步的是整个工作树（提交前看 git status）；文档数字与状态易漂移，没有规格的设计假设要列出待确认；附下次开工检查清单。

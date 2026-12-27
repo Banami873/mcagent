@@ -19,6 +19,7 @@
 ## 快速入口
 
 - [需求基线（最高依据）](docs/features/mono-gameplay/REQUIREMENTS-BASELINE.md)：服主访谈定稿的需求、边界、优先级与防漂移规则；其它文档与它冲突时以它为准
+- [流程经验教训（2026-12-27）](docs/features/mono-gameplay/LESSONS-2026-12-27.md)：核对版本、场景化问需求、并行施工与测试退出码、插件提交同步工作树、文档防漂移
 - 总体设计（主线与模块归位）：`docs/features/mono-gameplay/UNIFIED-DESIGN-2026-12-27.md`
 - 本机部署与调试手册（端口、启动、日志、排障）：`docs/deploy-debug.md`
 - 跨机部署说明：`docs/cross-machine.md`
