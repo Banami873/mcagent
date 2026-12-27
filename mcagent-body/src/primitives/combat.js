@@ -1,7 +1,7 @@
 'use strict';
 
-// L1 attack：优先用 mineflayer-pvp 的 bot.pvp.attack（自动跟随与攻击间隔）；
-// 插件不可用时退回 mineflayer 内置 bot.attack 轮询（与 T2 旧实现一致）。
+// L1 attack：优先用 @nxg-org/mineflayer-custom-pvp 的 bot.swordpvp.attack（走位、跳劈、连击、
+// 受击后撤用插件默认打法）；插件不可用时退回 mineflayer 内置 bot.attack 轮询。
 // 玩家/非敌对/越界拒止与写后核对仍由 capabilities 外壳负责。
 
 const { TaskError } = require('../tasks/errors');
@@ -31,53 +31,60 @@ function isDead(entity) {
   return !entity || entity.dead === true || (typeof entity.health === 'number' && entity.health <= 0);
 }
 
-async function attackWithPvp(bot, entity, opts) {
-  const { signal, timeoutMs, intervalMs } = opts;
+async function attackWithSwordPvp(bot, entity, opts) {
+  const { signal, timeoutMs, intervalMs, findEntity } = opts;
+  const sp = bot && bot.swordpvp;
+  if (!sp || typeof sp.attack !== 'function') {
+    throw new TaskError('capability_unavailable', '高级 PvP 插件不可用');
+  }
   const stop = async () => {
     try {
-      if (bot.pvp && typeof bot.pvp.stop === 'function') await bot.pvp.stop();
+      if (typeof sp.stop === 'function') await sp.stop();
     } catch (_) {
       // 停止失败不掩盖取消结果
     }
   };
+  let swings = 0;
+  const onAttack = () => { swings += 1; };
+  const canListen = typeof sp.on === 'function' && typeof sp.off === 'function';
+  if (canListen) sp.on('attackedTarget', onAttack);
   // 击杀瞬间目标实体先消失，自保会先以 clear 中止在途攻击；此时按击杀回报而不是取消。
   const killedOnClear = () => {
     if (!signal || !signal.aborted || signal.reason !== 'clear') return false;
-    const cur = opts.findEntity ? opts.findEntity() : entity;
+    const cur = findEntity ? findEntity() : entity;
     return isDead(cur);
   };
   try {
-    await bot.pvp.attack(entity);
-  } catch (err) {
-    throw new TaskError('capability_unavailable', `攻击启动失败: ${err && err.message ? err.message : 'unknown'}`);
-  }
-  const deadline = Date.now() + timeoutMs;
-  try {
+    try {
+      await sp.attack(entity);
+    } catch (err) {
+      throw new TaskError('capability_unavailable', `攻击启动失败: ${err && err.message ? err.message : 'unknown'}`);
+    }
+    const deadline = Date.now() + timeoutMs;
     for (;;) {
       if (signal && signal.aborted) break;
-      const cur = opts.findEntity ? opts.findEntity() : entity;
+      const cur = findEntity ? findEntity() : entity;
       if (isDead(cur)) {
         await stop();
-        return { killed: true, via: 'pvp' };
+        return { killed: true, swings, via: 'pvp' };
       }
       const remaining = deadline - Date.now();
       if (remaining <= 0) break;
       await sleepAbortable(Math.min(intervalMs, remaining), signal);
     }
   } catch (err) {
-    if (killedOnClear()) {
-      await stop();
-      return { killed: true, via: 'pvp' };
-    }
     await stop();
+    if (killedOnClear()) return { killed: true, swings, via: 'pvp' };
     throw err;
+  } finally {
+    if (canListen) sp.off('attackedTarget', onAttack);
   }
   await stop();
   if (signal && signal.aborted) {
-    if (killedOnClear()) return { killed: true, via: 'pvp' };
+    if (killedOnClear()) return { killed: true, swings, via: 'pvp' };
     throw new TaskError('cancelled', '原语已取消');
   }
-  throw new TaskError('target_alive', '攻击超时目标仍存活');
+  throw new TaskError('target_alive', '攻击超时目标仍存活', { swings });
 }
 
 async function attackWithBuiltin(bot, entity, opts) {
@@ -113,8 +120,8 @@ async function attackWithBuiltin(bot, entity, opts) {
 }
 
 function attack(bot, entity, opts = {}) {
-  if (bot.pvp && typeof bot.pvp.attack === 'function') {
-    return attackWithPvp(bot, entity, opts);
+  if (bot.swordpvp && typeof bot.swordpvp.attack === 'function') {
+    return attackWithSwordPvp(bot, entity, opts);
   }
   if (typeof bot.attack !== 'function') {
     throw new TaskError('capability_unavailable', '执行器不支持攻击');

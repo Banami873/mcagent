@@ -1812,3 +1812,16 @@
 - **改动**：`self_defense.js` 反击默认开启并新增 `evaluateEngagement`（武器等级自动选背包最佳剑/斧并装备、血量<14 不接战、敌人强度 vs 容量、苦力怕不近战）；能赢时 8 格内上前打，打斗中跌破门槛按 outmatched 中止，击杀后立即可接下一个；撤离 16 格、range 1、冷却 1 秒、fallback 落差 ≤4。`session.js`/`server.js` 透传 `MCAGENT_SELF_DEFENSE_ENGAGE_HEALTH/ESCAPE_DISTANCE/COOLDOWN_MS`，`MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=false` 可关。`primitives/combat.js` clear 中止但目标已死时按击杀回报。测试：self-defense 60 passed、全量 `npm test` 481 passed。
 - **实机**：重启 sidecar（默认命令）后，21:51 生成僵尸 → 自动切钻石剑、上前、两秒内击杀（Monster Hunter 进度）；21:54 生成尸壳 → `counter-attack killed husk#15642 swings=0 via=pvp`（2.4 秒）。
 - **未验证**：多只连续击杀、outmatched 中止、十几只时的撤离节奏未实机复现（单测覆盖）。
+
+### 战斗引擎切换为 @nxg-org/mineflayer-custom-pvp（2026-12-27 晚）
+
+- **起因**：服主反馈近战一直兜圈子、转身拉开距离又被追上、不会跑跳/跳劈/后退；决定接入 `@nxg-org/mineflayer-custom-pvp`，不沿用之前 stash 里的接入与配置（stash 视为错误决策）。
+- **改动**：
+  - 文档先行：新增 `docs/features/mono-gameplay/PVP-ENGINE.md`（现状、改后行为、前提限制、失败行为、影响范围）。
+  - 依赖：`mcagent-body/package.json` 新增 `@nxg-org/mineflayer-custom-pvp@1.7.16`（GPL-3.0），移除 `mineflayer-pvp@1.3.2`；传递依赖 `@nxg-org/mineflayer-tracker/trajectories/physics-util/util-plugin`（GPL-3.0）与 `smooth-look`（MIT，带 `three`、`tween.js`）。
+  - 新增 `mcagent-body/src/primitives/pvp.js`：`patchAttackPacket` 把上游 `lib/util/customAttack.js` 的旧 `use_entity(mouse=1)` 发包改走 `bot.attack`（26.3 协议已拆成独立 `attack` 包）；`loadCustomPvp` 打补丁后加载插件（`bot.swordpvp`/`bot.bowpvp`），重复调用不重复加载，失败只记日志。
+  - `mcagent-body/src/session.js`：生态插件加载里用 `loadCustomPvp` 替换 `mineflayer-pvp` 加载。
+  - `mcagent-body/src/primitives/combat.js`：`attack` 优先走 `bot.swordpvp`（轮询击杀/超时/取消，统计 `attackedTarget` 挥击数，返回 `via:'pvp'`），不可用退回内置 `bot.attack` 轮询；取消/抢占/自保 clear 中止与「取消瞬间目标已死按击杀回报」语义不变。使用插件默认配置（跳劈 hop、智能侧移、受击后撤、wtap、受击取消击退），不写任何自定走位覆写。
+  - 文档：`mcagent-body/README.md`、`mcagent-body/THIRD-PARTY.md`、根 `THIRD-PARTY.md`、根 `README.md` 快速入口同步。
+- **验证**：`node --test test/primitives.test.js test/pvp.test.js test/capabilities.test.js test/self-defense.test.js` → 94 passed / 0 failed；另用真实模块确认补丁穿透到 `lib/util/index.js` 的 `attack` 导出并委托 `bot.attack`。
+- **未验证**：未实机（未连隔离服，未重启 sidecar）；插件在 26.3 下的实际走位/跳劈/后撤/追踪与 `@nxg-org/mineflayer-tracker`、`smooth-look` 兼容性待隔离服实测；未跑全量测试。

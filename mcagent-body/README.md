@@ -38,7 +38,7 @@
 - **统一回执**：35 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
 - **完成确认与动作成功分开**：`collect`（拾取）、`interact`（交互）、`follow`（跟随）、`eat`（进食）、`sort`（整理）会等一小段物理证据（几百毫秒到 1.5 秒内）并在 `state.confirmed` 如实标注是否观察到预期变化（背包增量、方块属性变化、靠近目标、食物消耗、背包快照变化）。等不到证据时 `confirmed: false`，但 `ok` 仍为 `true`、不抛错——它只表示「做了，但截止时没确认到结果」，调用方决定是否重试。`dig`、`place`、`toss` 本来就做结果核对，不一致仍抛 `verification_failed`。
 - `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
-- `place` 必须显式给 `item` 并与主手一致；`select_tool` 参数为方块坐标与可选 `require_harvest`；`attack` 参数为目标实体编号 `entity_id` 与可选 `timeout_ms`（只打防御半径内敌对生物；当前版本没有 `use_pvp` 参数，`mineflayer-pvp` 只是底层可选库）。
+- `place` 必须显式给 `item` 并与主手一致；`select_tool` 参数为方块坐标与可选 `require_harvest`；`attack` 参数为目标实体编号 `entity_id` 与可选 `timeout_ms`（只打防御半径内敌对生物；底层用 `@nxg-org/mineflayer-custom-pvp` 的 `bot.swordpvp` 走位/跳劈/连击/受击后撤，插件不可用时退回内置 `bot.attack` 轮询；没有 `use_pvp` 参数）。
 - 权限范围 `scope`：`regions`、`places`、`allowedBlocks`、`protectedBlocks`、`allowDiscard`、`discardItems`、`attackRange`；写动作前校验，越界/受保护返回 `out_of_scope` / `protected_block` / `block_not_allowed`。
 
 ## L2 基本动作与参数约定（`/l2/run`）
@@ -98,7 +98,7 @@ npm start              # 默认连 127.0.0.1:25575，角色 Mono_official，协�
 
 ## 依赖
 
-核心连接为 `@wp2508/mineflayer@4.42.10`（自带 26.3/协议 777 修补栈，`testedVersions` 含 `26.3`）与 `mineflayer-pathfinder@2.4.5`。会话启动时还会加载以下生态插件（各自版本锁定见 `package.json`，均为 MIT）：`mineflayer-tool`（自动选工具）、`mineflayer-collectblock`（掉落物拾取）、`mineflayer-pvp`（底层攻击辅助库，未引入额外 PVP 策略模块）、`mineflayer-armor-manager`（护甲管理）、`mineflayer-auto-eat`（自动进食）、`mineflayer-crafting-util`（只用于生成多级合成计划，不调用其 `bot.craftPlan`/`bot.craftItem`）。后六者加载失败只记日志、不直接让进程崩溃，但对应能力在调用时会报不支持。直接依赖还有 `prismarine-world`、`vec3`、`zod`。清单与切回官方包的条件见 [THIRD-PARTY.md](THIRD-PARTY.md)。
+核心连接为 `@wp2508/mineflayer@4.42.10`（自带 26.3/协议 777 修补栈，`testedVersions` 含 `26.3`）与 `mineflayer-pathfinder@2.4.5`。会话启动时还会加载以下生态插件（各自版本锁定见 `package.json`）：`mineflayer-tool`（MIT，自动选工具）、`mineflayer-collectblock`（MIT，掉落物拾取）、`@nxg-org/mineflayer-custom-pvp`（GPL-3.0，近战/弓战斗引擎；走位、跳劈、连击与受击后撤用插件默认配置，会自行加载 `@nxg-org/mineflayer-util-plugin`、`tracker`、`smooth-look` 等依赖，加载时把其旧版攻击发包改走 mineflayer 自带 `bot.attack` 以适配 26.3）、`mineflayer-armor-manager`（MIT，护甲管理）、`mineflayer-auto-eat`（MIT，自动进食）、`mineflayer-crafting-util`（MIT，只用于生成多级合成计划，不调用其 `bot.craftPlan`/`bot.craftItem`）。这些插件加载失败只记日志、不直接让进程崩溃，但对应能力在调用时会报不支持（`attack` 退回内置轮询）。直接依赖还有 `prismarine-world`、`vec3`、`zod`。清单与切回官方包的条件见 [THIRD-PARTY.md](THIRD-PARTY.md)。
 
 **安装注意**：`@wp2508/*` 系列在 `registry.npmmirror.com` 上不全（`minecraft-protocol@1.69.9`、`prismarine-block@1.23.1` 均 404），必须用官方源，仓库已带 `.npmrc`。用镜像源会误报成“版本不存在”。
 

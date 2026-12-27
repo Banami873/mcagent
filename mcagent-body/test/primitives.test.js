@@ -120,12 +120,15 @@ test('look_at 调用 mineflayer 内置 bot.lookAt', async () => {
   assert.throws(() => lookAt({}, { x: 0, y: 0, z: 0 }), (e) => e.code === 'capability_unavailable');
 });
 
-test('attack 优先走 pvp：击杀后返回 via=pvp，取消时调用 pvp.stop', async () => {
+test('attack 优先走 swordpvp：击杀后返回 via=pvp 并统计挥击，取消时调用 swordpvp.stop', async () => {
   const entity = { id: 7, name: 'zombie', position: { x: 1, y: 64, z: 0 }, health: 10 };
   let stops = 0;
+  let onAttack = null;
   const bot = {
-    pvp: {
-      async attack(e) { assert.equal(e, entity); },
+    swordpvp: {
+      on(ev, fn) { if (ev === 'attackedTarget') onAttack = fn; },
+      off(ev, fn) { if (ev === 'attackedTarget' && onAttack === fn) onAttack = null; },
+      async attack(e) { assert.equal(e, entity); onAttack(); onAttack(); },
       async stop() { stops += 1; },
     },
   };
@@ -134,7 +137,9 @@ test('attack 优先走 pvp：击杀后返回 via=pvp，取消时调用 pvp.stop'
   });
   assert.equal(killed.killed, true);
   assert.equal(killed.via, 'pvp');
+  assert.equal(killed.swings, 2);
   assert.equal(stops, 1);
+  assert.equal(onAttack, null, '结束后必须移除 attackedTarget 监听');
 
   const ac = new AbortController();
   const pending = attack(bot, entity, {
@@ -144,12 +149,12 @@ test('attack 优先走 pvp：击杀后返回 via=pvp，取消时调用 pvp.stop'
   const before = stops;
   ac.abort('cancelled');
   await assert.rejects(() => pending, (e) => e.code === 'cancelled');
-  assert.ok(stops > before, '取消后必须调用 pvp.stop');
+  assert.ok(stops > before, '取消后必须调用 swordpvp.stop');
 });
 
 test('attack 以 clear 中止但目标已死时按击杀回报（pvp 与 builtin 两条路径）', async () => {
   const entity = { id: 7, name: 'zombie', health: 10 };
-  const pvpBot = { pvp: { async attack() {}, async stop() {} } };
+  const pvpBot = { swordpvp: { async attack() {}, async stop() {} } };
   const ac1 = new AbortController();
   let gone1 = false;
   const p1 = attack(pvpBot, entity, {

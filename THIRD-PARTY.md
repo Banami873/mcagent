@@ -101,7 +101,9 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 | `mineflayer-pathfinder` | `2.4.5` | MIT | A* 寻路/停止 |
 | `mineflayer-tool` | 安装时锁定（Blockhead 参考 `1.2.0`） | MIT | 自动选工具/附魔/兜底 |
 | `mineflayer-collectblock` | 安装时锁定（参考 `1.6.0`） | MIT | 采集方块与掉落 |
-| `mineflayer-pvp` | 安装时锁定（参考 `1.3.2`） | MIT | 战斗 |
+| `@nxg-org/mineflayer-custom-pvp` | `1.7.16` | GPL-3.0 | 近战/弓战斗引擎（替代 `mineflayer-pvp`） |
+| `@nxg-org/mineflayer-tracker` / `-trajectories` / `-physics-util` / `-util-plugin` | 随 custom-pvp 锁定（`1.3.2` / `1.2.1` / `1.9.10` / `1.9.4`） | GPL-3.0 | custom-pvp 传递依赖（实体追踪/弹道/物理/util） |
+| `@nxg-org/mineflayer-smooth-look` | 随 custom-pvp 锁定（`1.2.4`） | MIT | custom-pvp 传递依赖（平滑转头；带 `three`、`@tweenjs/tween.js`） |
 | `mineflayer-auto-eat` | 安装时锁定（参考 `5.0.3`） | MIT | 自动进食 |
 | `mineflayer-armor-manager` | 安装时锁定（参考 `2.0.1`） | MIT | 自动穿甲 |
 | `mineflayer-crafting-util` | `0.5.0` | MIT | 多级合成链规划（`ensure.item`） |

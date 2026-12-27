@@ -445,7 +445,7 @@ class Session {
     };
     try { load('mineflayer-tool', require('mineflayer-tool').plugin); } catch (err) { this.log(`plugin tool require failed: ${err.message}`); }
     try { load('mineflayer-collectblock', require('mineflayer-collectblock').plugin); } catch (err) { this.log(`plugin collectblock require failed: ${err.message}`); }
-    try { load('mineflayer-pvp', require('mineflayer-pvp').plugin); } catch (err) { this.log(`plugin pvp require failed: ${err.message}`); }
+    try { require('./primitives/pvp').loadCustomPvp(bot, { log: (msg) => this.log(msg) }); } catch (err) { this.log(`plugin custom-pvp require failed: ${err.message}`); }
     this._enableArmorManager(bot, load);
     try { load('mineflayer-auto-eat', require('mineflayer-auto-eat').loader); } catch (err) { this.log(`plugin auto-eat require failed: ${err.message}`); }
     try {
