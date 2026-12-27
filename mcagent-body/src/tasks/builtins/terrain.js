@@ -157,6 +157,33 @@ function eyeOf(pos) {
   return pos ? { x: pos.x, y: pos.y + EYE_HEIGHT, z: pos.z } : null;
 }
 
+// 站在待挖方块上（它是脚底支撑）时不能原地挖，否则会掉进下面的水洞/坑里。
+function standingOn(selfPos, pos) {
+  return Boolean(selfPos)
+    && Math.floor(selfPos.x) === pos.x
+    && Math.floor(selfPos.z) === pos.z
+    && Math.floor(selfPos.y) - 1 === pos.y;
+}
+
+// 当前站位能否挖到目标格：脚底或眼睛到方块中心任一在挖掘距离内（树冠等高处举眼可挖）。
+function canDigFrom(selfPos, pos) {
+  if (!selfPos) return false;
+  return footDistance(selfPos, pos) <= DIG_REACH
+    || eyeDistance(eyeOf(selfPos), pos) <= DIG_EYE_REACH;
+}
+
+// 从按层序排好的待挖列表里挑当前站位就能挖的第一格（跳过脚下支撑）；都够不到时退回列表第一个。
+function chooseReachableCut(cells, selfPos) {
+  if (!Array.isArray(cells) || cells.length === 0) return null;
+  if (selfPos) {
+    for (const cell of cells) {
+      if (standingOn(selfPos, cell)) continue;
+      if (canDigFrom(selfPos, cell)) return cell;
+    }
+  }
+  return cells[0];
+}
+
 // 走到作业位的超时：按距离放宽（沼泽涉水很慢），下限 15 秒、上限 60 秒。
 function moveTimeoutFor(selfPos, target) {
   if (!selfPos) return 30000;
@@ -1478,26 +1505,18 @@ function registerTerrainFlatten(registry) {
             return undefined;
           }
           const selfPos = observedPosition(obs);
-          const eye = eyeOf(selfPos);
           const sorted = targets.slice().sort((a, b) => {
             const la = isLogName((grid.blockAt(a) || {}).name) ? 0 : 1;
             const lb = isLogName((grid.blockAt(b) || {}).name) ? 0 : 1;
             return (la - lb) || (a.y - b.y) || (a.x - b.x) || (a.z - b.z);
           });
           const usable = sorted.filter((c) => !occupies(selfPos, c));
-          const reachableNow = usable
-            .filter((c) => Boolean(eye) && eyeDistance(eye, c) <= DIG_EYE_REACH)
-            .sort((a, b) => {
-              const la = isLogName((grid.blockAt(a) || {}).name) ? 0 : 1;
-              const lb = isLogName((grid.blockAt(b) || {}).name) ? 0 : 1;
-              const da = Math.hypot(a.x + 0.5 - eye.x, a.y + 0.5 - eye.y, a.z + 0.5 - eye.z);
-              const db = Math.hypot(b.x + 0.5 - eye.x, b.y + 0.5 - eye.y, b.z + 0.5 - eye.z);
-              return (la - lb) || (da - db);
-            });
-          let chosen = reachableNow[0] || null;
-          if (!chosen) {
+          const candidates = usable.length > 0 ? usable : sorted;
+          const chosen = chooseReachableCut(candidates, selfPos);
+          const reachable = Boolean(chosen) && !standingOn(selfPos, chosen) && canDigFrom(selfPos, chosen);
+          if (!reachable) {
             // 当前站位够不到：找最近的可行站位（树旁地面/浅水/堤块顶），走过去再砍。
-            const needMove = usable.length > 0 ? usable : sorted;
+            const needMove = candidates;
             let moveTo = null;
             for (const cell of needMove) {
               const spot = treeStandSpot(cell, selfPos, W);
@@ -1679,7 +1698,8 @@ function registerTerrainFlatten(registry) {
             guard.checkpoint(`phase:drain:${state.cut}:${state.filled}:${state.drained}`);
             return undefined;
           }
-          const res = await digTarget(cut[0], obs, guard);
+          const chosen = chooseReachableCut(cut, observedPosition(obs));
+          const res = await digTarget(chosen, obs, guard);
           if (res.blocked) return res.blocked;
           if (res.done && !res.skipped && state.pendingDrops.length >= COLLECT_BATCH) {
             await collectBatch();
@@ -1738,7 +1758,8 @@ function registerTerrainFlatten(registry) {
           }
           const above = orderCutByLayer(cutOf(survey));
           if (above.length > 0) {
-            const res = await digTarget(above[0], obs, guard);
+            const chosen = chooseReachableCut(above, observedPosition(obs));
+            const res = await digTarget(chosen, obs, guard);
             if (res.blocked) return res.blocked;
             if (res.done && !res.skipped && state.pendingDrops.length >= COLLECT_BATCH) {
               await collectBatch();
@@ -1932,5 +1953,6 @@ module.exports = {
   findDigPose,
   findReachPose,
   findPlacePose,
+  chooseReachableCut,
   buildOptions,
 };

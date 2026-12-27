@@ -1578,3 +1578,10 @@
 - **文档**：`TASK-FRAMEWORK.md` 第 5 节与验收第 6 条、`MC-CHAT-ENTRY.md` 第 4 节补充坐标参数、授权策略与上下文位置行为。
 - **测试**：插件仓新增坐标区域/地点/anchor 解析与参数改写、白名单越界与非法格式拒绝、空区域白名单 fail-closed、黑名单重叠/名称/地点拒绝、任务目录模式文案、上下文调用方与角色位置、QQ 绑定玩家位置、玩家列表位置格式化、`regions_whitelist` 解析共 13 项测试；插件全量 `426 passed, 1 failed`，唯一失败为既有问题 `test_autonomy_wiring.py::test_queue_autonomy_turn_publishes_cron_event_with_marker`（已用 HEAD 独立 worktree 复现，AstrBot 4.30.5 下 `ctx.get_platform_inst` 缺失，与本轮改动无关）。
 - **未验证**：尚未热重载 AstrBot 插件与实机复验自然语言“把周围地平了”；未改配置（`regions_whitelist` 缺省即白名单，现有 `a`、`test_yard` 区域可覆盖角色附近坐标）。
+
+### 批量作业减少走位：mine.collect 与 terrain.flatten（2026-12-27）
+
+- **起因**：实机整平/挖 6 块泥土时“走走停停，挪几格愣好久”，不是 pathfinder 卡，而是每挖一格就按排序取最近/第一个目标重新走位，即使下一块就在身边。
+- **改动**：`mine.collect` 增加与 dig 能力一致的触及判定（脚距 ≤ 4.2 或眼距 ≤ 4.5），排序后优先在当前站位触及范围内选最近目标，范围内有目标时不再调用 move，只有范围内没有目标才走位到最近目标；`terrain.flatten` 新增 `chooseReachableCut`，按层序待挖列表里挑第一格当前站位能挖且不是脚下支撑的格子，都够不到时退回列表第一个，用于 dig 阶段的 cut、fill 阶段的 above 与 trees 阶段的 targets。`digTarget` 自身流程、水位/排水/填低/围堤/报价、`select_tool`/`dig` 能力均未改。
+- **测试**：新增 mine.collect 多目标只走位一次、terrain.flatten 同站位连续挖掘无额外走位两项定向测试；调整受行为变化影响的既有断言（触及范围内不再走位、站脚底方块前的离开时机、取消用例改用范围外目标）。`node --test test/tasks-mine-collect.test.js test/tasks-terrain.test.js test/tasks-builtins.test.js test/tasks-loop.test.js` 共 54 项通过（worktree 无 node_modules，临时用 `NODE_PATH` 指向主工作区依赖）。
+- **未验证**：未实机复验整平/采集的走位停顿改善；未验证高树冠等边缘场景下 trees 阶段新选择顺序的实机表现。
