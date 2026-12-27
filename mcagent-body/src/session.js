@@ -17,6 +17,9 @@ const STUCK_CHECK_MS = 250;
 const STUCK_WINDOW_MS = 5000;
 const STUCK_MIN_PROGRESS = 0.4;
 const MAX_REPLANS = 2;
+// 寻路避让方块：减速/伤害方块，不穿过（主寻路与采集寻路共用）。
+const AVOID_BLOCK_NAMES = ['sweet_berry_bush', 'powder_snow', 'cactus', 'magma_block'];
+const WATER_LIQUID_COST = 200;
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -31,10 +34,23 @@ function round(v, digits = 2) {
 // 抬高液体代价已足够让它优先绕开深水，必要时仍可蹚浅水。
 function applyWaterAvoidance(bot, movements) {
   const prevLiquidCost = movements.liquidCost;
-  movements.liquidCost = 200;
+  movements.liquidCost = WATER_LIQUID_COST;
   return () => {
     movements.liquidCost = prevLiquidCost;
   };
+}
+
+// Movements.blocksToAvoid 是方块 id 的 Set（库内用 registry.blocksByName.<name>.id 填充）。
+function addAvoidBlocks(movements, bot) {
+  const blocksByName = bot && bot.registry && bot.registry.blocksByName;
+  if (!blocksByName) return;
+  if (!movements.blocksToAvoid || typeof movements.blocksToAvoid.add !== 'function') {
+    movements.blocksToAvoid = new Set();
+  }
+  for (const name of AVOID_BLOCK_NAMES) {
+    const def = blocksByName[name];
+    if (def && Number.isInteger(def.id)) movements.blocksToAvoid.add(def.id);
+  }
 }
 
 function positionInWater(bot) {
@@ -315,6 +331,9 @@ class Session {
       mv.scafoldingBlocks = [];
       mv.scaffoldingBlocks = [];
       mv.allowFreeMotion = false;
+      // 避让甜浆果丛、细雪、仙人掌、岩浆块；水仍只抬高代价、不进 blocksToAvoid。
+      addAvoidBlocks(mv, bot);
+      mv.liquidCost = WATER_LIQUID_COST;
     };
     try {
       const movements = new Movements(bot);
@@ -330,7 +349,6 @@ class Session {
       const cbMv = bot.collectBlock && bot.collectBlock.movements;
       if (cbMv) {
         harden(cbMv);
-        cbMv.liquidCost = 200;
       }
       this.movementsApplied = true;
     } catch (err) {

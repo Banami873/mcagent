@@ -65,7 +65,7 @@ function fakeBotFactory(options = {}) {
   return bot;
 }
 
-function makeSession(botOptions) {
+function makeSession(botOptions, sessionOptions = {}) {
   const bots = [];
   const session = createSession({
     createBot: () => {
@@ -74,6 +74,7 @@ function makeSession(botOptions) {
       return bot;
     },
     autoReconnect: false,
+    ...sessionOptions,
   });
   return { session, bots };
 }
@@ -680,4 +681,42 @@ test('move avoid_water 临时提高液体代价并在收口后恢复；status �
     () => session.move({ x: 1, y: 64, z: 1, avoid_water: 'yes' }),
     (err) => err.code === 'invalid_option',
   );
+});
+
+test('寻路配置：主寻路与采集寻路避让四类方块、抬高水代价并保持安全收紧', () => {
+  const { Movements } = require('mineflayer-pathfinder');
+  const registry = require('prismarine-registry')('26.3');
+  const { session } = makeSession();
+  const setMovementsCalls = [];
+  const bot = {
+    registry,
+    pathfinder: {
+      movements: null,
+      setMovements(mv) {
+        this.movements = mv;
+        setMovementsCalls.push(mv);
+      },
+    },
+    collectBlock: {},
+  };
+  bot.collectBlock.movements = new Movements(bot);
+
+  session._applyMovements(bot);
+
+  const ids = ['sweet_berry_bush', 'powder_snow', 'cactus', 'magma_block']
+    .map((name) => registry.blocksByName[name].id);
+  for (const mv of [session.movements, bot.collectBlock.movements]) {
+    for (const id of ids) {
+      assert.equal(mv.blocksToAvoid.has(id), true, `应避让方块 id=${id}`);
+    }
+    assert.equal(mv.blocksToAvoid.has(registry.blocksByName.water.id), false, '水不进 blocksToAvoid');
+    assert.equal(mv.liquidCost, 200, '水代价统一抬高');
+    assert.equal(mv.canDig, false);
+    assert.equal(mv.allow1by1towers, false);
+    assert.deepEqual(mv.scafoldingBlocks, []);
+    assert.deepEqual(mv.scaffoldingBlocks, []);
+    assert.equal(mv.allowFreeMotion, false);
+  }
+  assert.equal(setMovementsCalls.length, 1);
+  assert.equal(setMovementsCalls[0], session.movements);
 });
