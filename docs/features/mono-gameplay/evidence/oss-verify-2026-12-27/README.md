@@ -43,4 +43,6 @@
 
 ## 收尾
 
+- 实机后收尾（2026-12-27，代码已改、未实机复测）：普通回合 `[SILENT]` 占位改为丢弃并审计 `mc_chat.silent_dropped`；自主专注回合保留只读观察工具 `mc_status`/`mc_observe`；专注块列出 `autonomy.allowed_tasks` 白名单并说明可用工具。见 dev-log 同节。
+
 已恢复插件配置备份并重载，删除测试产生的 `focus.json`（快照见证据目录 `focus-test-final.json`），角色 tp 回 `(-43.69,150,9.35)`，health 20，环境扫描 `clear`，`LIVE_VALID`；临时角色与测试玩家已离线，监督演练进程已停；测试放置的水、火、黑曜石墙均已清除；sidecar（8765）保留运行（供角色在线）。

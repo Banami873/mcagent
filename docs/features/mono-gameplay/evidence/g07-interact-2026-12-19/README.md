@@ -22,5 +22,5 @@ SHIELD {"shield":"shield","offhand":false,"blocking":true,"hold_ms":1401,"observ
 
 ## 说明
 
-- 本记录是能力探针，**不是正式验收**；G07 正式验收由验收助手在真实/约定练习区独立复核。
+- 本记录是能力探针，**不是正式验收**；G07 正式验收由服主在真实/约定练习区复核。
 - 运行配置 `player_client.interact_targets` 需填正式练习区的门/按钮/拉杆坐标后重载 AstrBot 才在正式会话生效（当前 AstrBot 运行配置未改、未重载）。

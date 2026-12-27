@@ -16,6 +16,6 @@ SWIM {"request_id":"probe-swim","result":"arrived","target":{"x":2.5,"y":111,"z"
 
 ## 说明
 
-- 本目录是能力探针记录，**不是正式验收**（G06 另含步行/跑步/跳台阶/转向/跟随/回家等项，最终由验收助手独立复核）。
+- 本目录是能力探针记录，**不是正式验收**（G06 另含步行/跑步/跳台阶/转向/跟随/回家等项，最终由服主复核）。
 - 潜行修复：潜行期间设置 `movements.allowSprinting=false` 并清 `sprint` 控制，结束后恢复。
 - 游泳实现：上游 `mineflayer-pathfinder` 在 1 格深水面实测会走出水池乱跑，改由 sidecar 确定性闭环脚本 `POST /swim`（朝目标水平方向 + 水中按 jump，每 100ms 核对距离，不涉 LLM 微操）。

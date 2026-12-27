@@ -1,6 +1,6 @@
 # DS 开发记录（A 版）
 
-> 本文件是开发/自测记录，不是验收结论。验收标准以 SPEC.md 为准，最终由独立验收助手复核，服主批准启用。
+> 本文件是开发/自测记录，不是验收结论。验收标准以 SPEC.md 为准，最终由服主复核后批准启用。
 
 ## 基线与环境（阶段 1）
 
@@ -55,7 +55,7 @@
 
 ## 阶段 2：MCC 实机实测（2026-12-19，隔离环境）
 
-> U06 首步（登录、真人可见发言、移动、停止、重连）实测记录，不是验收结论；验收由独立验收助手复核。实测时引入的临时依赖路径（`.workbuddy`、`E:/tmp`）按服主新规则后续再迁移，本轮未迁。
+> U06 首步（登录、真人可见发言、移动、停止、重连）实测记录，不是验收结论；验收由服主复核。实测时引入的临时依赖路径（`.workbuddy`、`E:/tmp`）按服主新规则后续再迁移，本轮未迁。
 
 ### 环境与版本
 
@@ -584,7 +584,7 @@
 - **控制层 `astrbot-plugin`**：`mcagent/player_client.py` 的 `McagentBodyClient` 新增 `quit()/login()`（`MccBridgeClient` 无此方法，技能层明确返回不支持）；`mcagent/skills.py` 新增 `go_offline(reason, requester)`（先查在线；已下线幂等返回；不在线/非在线状态不操作；`TaskManager.active_task()` 有 pending/running/paused/unknown_result 或 `status.motion` 存在即拒绝并写审计；调 `/quit` 后回查必须 `manual_exit` 才报成功，超时/失败/回查不符均如实报未知）、`come_online(requester)`（只对 `manual_exit` 调 `/login`，每 0.5s 只读回查最多 15s 确认 `connected`；已在线/连接中幂等；`disconnected` 不接管；失败返回原因与最后状态）、`probe_status(timeout=1.0)`（叫醒判定用短超时只读查询）；`SKILL_VERSIONS` 增 `character.offline@1`/`character.online@1`；`format_status` 在离线时显示最近退出时间。
 - **`main.py` / `context.py`**：`CharacterWakeFilter`（仅 `_LLM_ADAPTER_IDS` 且 `event.is_at_or_wake_command`，priority 90000 晚于 ops 过滤）与 `on_character_wake`（检测到 `manual_exit` 才调 `come_online`，不 `stop_event` 不拦消息；结果写 `event.set_extra("mcagent_wake", ...)`；普通群聊未 @ 不进 handler，在线消息只多一次 `/status` 只读查询，零额外模型调用）；`on_llm_request` 用 `build_wake_note` 注入一行上线/失败事实；新增单一工具 `mc_character_offline`（未新增 `mc_character_online`；`online` 由叫醒程序走，工具整合时再并入 `mc_character` action）；`context.py` embodiment 说明补一行。
 - **复跑命令与结果**：`cd mcagent-body && npm test` → **68 passed / 0 failed**（新增 4 项会话 tests + 2 项路由 tests：退出记录/登录重连幂等、旧 socket 迟到事件隔离、意外断线 `not_manual_exit` 与重连不受影响、旧退避定时器不重复建连、`POST /login` 透传/409/400）；`cd astrbot-plugin && E:/miniforge3/python.exe -m pytest tests` → **266 passed / 0 failed**（新增 `test_skills.py` 11 项、`test_wake_flow.py` 7 项覆盖 `CharacterWakeFilter` 条件、叫醒 handler 无动作分支、不拦消息、`set_extra` 到 `on_llm_request` 注入成功/失败事实，以及 `test_context.py`/`test_player_client.py` 断言）；`python -m py_compile main.py mcagent/*.py tests/test_wake_flow.py` 通过。
-- **未验证 / 阻塞**：实机探针未跑（需先启隔离测试服 + sidecar，按约定等服主批准）；`on_character_wake` 只在合成包加载 + 假事件下验证，未在运行中 AstrBot 重载验证真实 `is_at_or_wake_command`、优先级排序与 `set_extra` 跨 `on_llm_request` 链路；AstrBot 运行配置（`features.embodiment`、`base_url`、`link` 指向）未改未重载；未做真实 QQ/游戏端到端（含“下线 60 秒不重连后 QQ 呼叫上线”）。**不构成正式验收**，正式验收由验收助手独立复核。
+- **未验证 / 阻塞**：实机探针未跑（需先启隔离测试服 + sidecar，按约定等服主批准）；`on_character_wake` 只在合成包加载 + 假事件下验证，未在运行中 AstrBot 重载验证真实 `is_at_or_wake_command`、优先级排序与 `set_extra` 跨 `on_llm_request` 链路；AstrBot 运行配置（`features.embodiment`、`base_url`、`link` 指向）未改未重载；未做真实 QQ/游戏端到端（含“下线 60 秒不重连后 QQ 呼叫上线”）。**不构成正式验收**，正式验收由服主复核。
 - **回退**：根仓 `git checkout -- mcagent-body/src/session.js mcagent-body/src/server.js mcagent-body/test/session.test.js mcagent-body/test/server.test.js mcagent-body/README.md` 并移除本段 dev-log；插件仓 `git checkout -- main.py mcagent/context.py mcagent/player_client.py mcagent/skills.py tests/test_context.py tests/test_player_client.py tests/test_skills.py && rm tests/test_wake_flow.py`。
 - **耗时与模型用量**：约 15 分钟本机单测；模型用量未单独计量（交互式工程会话，不占 mono 自主预算）。
 
@@ -612,7 +612,7 @@
 - **新增测试 `tests/test_tools.py`（12 项）**：3 个核心工具注册与紧凑 schema（`mc_character` 仅 action/args、args=object）、旧工具名不在类/注册表、`mc_status` 各 what 与别名/离线/权限/未启用/非 LLM 适配器、`mc_character` 缺 action/未知 action/online 拒绝、各类参数校验（非法 JSON、非对象、未知键、缺必需、非数字、非有限、下限、布尔）且校验失败不调技能、17 个动作分发与 JSON 字符串 args、commission 审计、技能关闭、`mc_command_exec` 非管理员拒绝/空命令/去前导斜杠透传审批、`on_llm_request` 四种角色×能力×开关组合下的工具隐藏与上下文开关。
 - **复跑命令与结果**：`cd astrbot-plugin && E:/miniforge3/python.exe -m py_compile main.py mcagent/context.py` 通过；`E:/miniforge3/python.exe -m pytest tests -q -p no:warnings` → **278 passed / 0 failed**（266 + 12）；`cd mcagent-body && npm test` → **68 passed / 0 failed**（本轮未改执行层，回归通过）。
 - **参数形态说明**：选 `action` + `args(object)` 而非 17 个平铺参数，因 AstrBot `@filter.llm_tool` 按函数 docstring 固定生成一份 schema，无法按 action 动态换 schema；折中为一个工具 + 自校验分发，模型只在描述里读一次动作表，失败返回明确拒绝原因。未启用 AstrBot `tool_schema_mode=skills_like`（需改运行配置），未引入 MineAstr 的 WorldMind DSL。
-- **未验证 / 阻塞**：未在运行中 AstrBot 重载验证（`on_llm_request` 中 `req.func_tool.remove_tool` 在真实 ProviderRequest 上的对象类型与执行顺序仅按本机 AstrBot 源码 `builder.py` 确认，未实跑）；未做真实模型对话观察工具选择/参数格式（尤其 `args` object 与 JSON 字符串的模型输出差异）；实机探针仍待服主批准隔离环境；正式验收由验收助手独立复核。
+- **未验证 / 阻塞**：未在运行中 AstrBot 重载验证（`on_llm_request` 中 `req.func_tool.remove_tool` 在真实 ProviderRequest 上的对象类型与执行顺序仅按本机 AstrBot 源码 `builder.py` 确认，未实跑）；未做真实模型对话观察工具选择/参数格式（尤其 `args` object 与 JSON 字符串的模型输出差异）；实机探针仍待服主批准隔离环境；正式验收由服主复核。
 - **回退**：插件仓 `git checkout HEAD~1 -- main.py mcagent/context.py tests/test_context.py tests/test_wake_flow.py && rm tests/test_tools.py`；根仓 `git checkout HEAD~1 -- docs/features/mono-gameplay/dev-log.md`。
 
 ### 重载后真实对话冒烟（2026-12-20 10:16 重载，10:20 发消息，只查日志）
@@ -669,7 +669,7 @@
 - **覆盖门禁**：注册与参数校验（重复/非法定义、必填可选/未知/枚举/自定义校验、原始坐标拒绝、目录过滤）；单身体（第二根任务 `busy`、重复 `run_id` 拒绝、动作最大并发 1）；抢占重入（防御抢占原任务、安全→防御→原任务 LIFO、`restart-step`/`restart-task`、旧上下文被吊销后 `ctx.act` 返回 `preempted`）；停止传播（嵌套子任务取消、挂起根任务取消、`stopAll`、取消后不再发起动作）；无进展/振荡/连续失败/迭代上限/任务超时/单步超时；事件顺序与 `seq` 连续；子任务统一结果与 `maxDepth`；`escalate` 选项上限。
 - **复跑命令与结果**：`cd E:/mcagent/mcagent-body && npm test` → **99 passed / 0 failed**（68 原有 + 31 新增）；`node --test test/tasks-kernel.test.js test/tasks-loop.test.js test/tasks-registry.test.js` 连续 3 次均 **31 passed / 0 failed**，无未处理拒绝。
 - **耗时/模型用量**：本轮约 25 分钟；编码/单测属工程会话，不占 mono 自主 Token 预算；未调用游戏模型。
-- **未验证 / 阻塞**：T2 原语尚未落地（`act/observe` 目前为注入替身；损坏/放置/拾取/战斗/选工具、范围校验、写后核对与隔离服逐项冒烟未做）；T3 Python 薄桥接与 HTTP 路由未做（`server.js` 未改，任务目录/提交/查询/取消尚未暴露）；未实机验证；正式验收仍由验收助手独立复核。
+- **未验证 / 阻塞**：T2 原语尚未落地（`act/observe` 目前为注入替身；损坏/放置/拾取/战斗/选工具、范围校验、写后核对与隔离服逐项冒烟未做）；T3 Python 薄桥接与 HTTP 路由未做（`server.js` 未改，任务目录/提交/查询/取消尚未暴露）；未实机验证；正式验收仍由服主复核。
 - **回退**：`git -C E:/mcagent revert <本轮提交>`（或删除 `mcagent-body/src/tasks/`、`mcagent-body/test/tasks-*.test.js` 并还原 `TODO.md`/`dev-log.md` 对应段落）；无运行目录、sidecar 或 AstrBot 变更。
 
 ## 任务框架 T2/T3：原子能力层与 Python 薄桥接（2026-12-20 12:29–）
@@ -701,7 +701,7 @@
 - **未验证 / 阻塞**：
   - T2 隔离服逐项冒烟（dig/place/collect/attack/select_tool 与真实 26.3 行为、interact 写后状态）**未做**，需服主批准隔离测试服 + sidecar；通过前新原语保持默认关闭，不对任务目录暴露。
   - T3 未重载 AstrBot、未实机；当前 sidecar 默认注册表为空（无已注册任务），`task_catalog` 会返回暂无任务；`scope` 尚未由 Python 任务提交路径传入（T4 起为具体任务下发授权区域），无 scope 时写原语按设计拒绝；取消动作免审批口径仍待服主确认（当前未另加审批门禁）。
-  - 未连接真实服务器；正式验收仍由验收助手独立复核。
+  - 未连接真实服务器；正式验收仍由服主复核。
 - **回退**：根仓 `git -C E:/mcagent revert <本轮提交>`（删除 `src/capabilities/`、`src/tasks/runtime.js`、新增测试并还原改动文件）；插件仓 `git -C E:/mcagent/astrbot-plugin revert <本轮提交>`（还原 `main.py`/`mcagent/*` 与测试；注意 post-commit 已同步运行目录，需重载才生效，未重载前运行进程不加载新代码）；回退后旧状态库 v7 列保留不影响旧逻辑。
 
 ## 任务框架 T4：竖切一（move.to + woodcut.gather + 卸货子任务）（2026-12-20 12:46–）
@@ -729,7 +729,7 @@
 - **未验证 / 阻塞**：
   - T4 隔离服闭环与防御抢占恢复证据**未做**（需服主批准隔离测试服 + sidecar）；`scan/findBlocks`、真实 26.3 原木挖掘/掉落拾取、路径靠近树木可达性、背包槽位满判定与卸货阈值需实机校准。`scan/dig/collect/select_tool` 仍属默认关闭的新原语，`woodcut.gather` 在未显式配置 `MCAGENT_CAPABILITIES` 前不会出现在目录，也不能提交。
   - 未重载 AstrBot、未实机；运行目录由插件仓 post-commit 同步新代码但不生效直到重载。真实 `player_client.regions` 配置尚未补（`TODO.md` A 节）；未授权丢弃策略仍待服主逐项确认，当前只能安全阻塞。
-  - 正式验收仍由验收助手独立复核。
+  - 正式验收仍由服主复核。
 - **回退**：根仓 `git -C E:/mcagent revert <本轮提交>`（还原 `mcagent-body/src/capabilities/{index,scope}.js`、`src/tasks/{registry,runtime}.js`、测试与文档，删除 `src/tasks/builtins/`、`test/tasks-builtins.test.js`）；插件仓 `git -C E:/mcagent/astrbot-plugin revert <本轮提交>`（还原 `mcagent/config.py`、`skills.py`、`player_client.py` 与测试；post-commit 已同步运行目录，未重载前旧进程不加载）。
 
 ## ADR 0002、许可与地点管理（2026-12-20 14:20–15:05）
@@ -1708,3 +1708,15 @@
 - **未验证**：位置守护 NaN 注入、致命失同步、心跳超时重连（未冻结测试服 45 秒以上）；目标追加 replan；专注轮数/时长上限暂停、空转唤醒、`mc_tell_user`；工具隐藏离线/角色离线/非管理员路径；均见 `evidence/oss-verify-2026-12-27/README.md`。
 - **收尾**：恢复配置备份并重载、删除测试产生的 `focus.json`（快照在证据目录）、角色 tp 回原处且 health 20 / `clear` / `LIVE_VALID`、清掉测试水/火/墙；临时角色与测试玩家已离线，监督演练进程已停；sidecar 保留运行。
 - **提交**：文档与证据（本段所在提交）；未 push。
+
+### 实机后的三处收尾与文档更正（2026-12-27）
+
+- **起因**：隔离服实机验证（`evidence/oss-verify-2026-12-27/README.md`）记录的三处现象：普通回合模型输出 `[SILENT]` 被原样发到公屏；自主专注回合只留 `mc_tell_user`/`mc_focus_end`，模型称观察接口不可用并浪费失败次数；专注回合 `TASK` 受 `autonomy.allowed_tasks` 约束但模型看不到白名单。服主决定先修这三处再谈验收。
+- **改动（插件仓 `main`，未实机复测）**：
+  - `main.py`：新增 `_is_silent_placeholder`；`on_autonomy_result` 在所有普通回合（非自主、非专注事件）检查回复纯文本是否只是 `[SILENT]` 占位，是则清空结果并写审计 `mc_chat.silent_dropped`（带平台），不再发到 MC 公屏或 QQ。
+  - `main.py`：自主专注回合的工具裁剪从只留 `mc_tell_user`/`mc_focus_end` 改为再保留只读观察工具 `mc_status`、`mc_observe`（`_FOCUS_OBSERVE_TOOL_NAMES`）；普通回合与非专注路径不变。
+  - `mcagent/focus.py`：`build_focus_block` 增加 `allowed_tasks` 参数；事件回合的专注块说明可用工具只有只读观察与发言/退出、动作写成 `TASK`/`GO`/`SAY`/`SILENT` 决定行，并列出当前自主白名单任务（白名单外会被拒绝计入失败）；白名单为空时说明不要下 `TASK`。`main.py` 调用处传入 `cfg.autonomy.allowed_tasks`。
+- **文档更正**：按服主说明「现在没有验收助手了」，把 `docs/dev-conventions.md`、`dev-log.md` 说明行、`ARCHITECTURE.md`、`PLAN.md`、`TASK-FRAMEWORK.md`、`TODO.md` 和三份历史证据 README 中「验收助手独立复核」改为「服主复核」；`FOCUS-MODE.md`、`OSS-REPLACEMENT-2026-12-27.md`、`TODO.md` 同步本轮三处行为变化。
+- **测试**：`tests/test_focus_wiring.py`（专注事件回合断言保留 `mc_status`/`mc_observe`、专注块含白名单，新增普通回合丢弃 `[SILENT]` 与专注块白名单用例）、`tests/test_focus_turn.py`、`tests/test_focus.py`、`tests/test_autonomy.py`、`tests/test_autonomy_wiring.py`、`tests/test_tools.py` 共 102 项通过；未跑全量。
+- **未验证**：三处改动均未实机复测（普通回合 `[SILENT]` 丢弃、自主专注回合只读观察工具是否被模型正确使用、专注块白名单提示效果）；此前实机清单中的位置守护注入、致命失同步、心跳超时、专注上限/空转/mc_tell_user、目标追加 replan、工具隐藏离线路径仍未验证。
+- **提交与推送**：按服主指示修完 push（插件仓与本仓 `main` 一同推送）。

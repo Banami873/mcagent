@@ -167,6 +167,6 @@ flowchart LR
 | 4 | M01、M02、M03、G11、U05 | `test_rules.py`、`test_pipeline.py`、`test_approval.py`、`test_channels.py`、+`test_approval_recovery.py` | `guard/CommandGuardTest.java`、`guard/CommandPolicyTest.java`、+`mc/PlayerCommandGateTest.java`、+`mc/ScopedObservationTest.java`；实机：真人直输及两类并发各 10 轮，断线不重发 |
 | 5 | G03、G03a、G03b、G09、U03 | +`test_knowledge.py`、+`test_budget.py`、+`test_autonomy.py` | +`mc/RegistrySnapshotTest.java`；实机：配方变更和真实截图。`10000` 只作模拟预算，另验默认值与覆盖值 |
 | 6 | G04、G05、G06、G07、G08、G10、G12、U06 | +`test_tasks.py`、+`test_skills.py`、+`test_isolation.py`、+`test_player_mcp.py`、+`test_vision.py` | 实机：G04 独立 10 轮，G12 独立 5 轮，每轮 120 秒内完成；其余按 SPEC。保留每轮前后状态和耗时 |
-| 7 | 全部 A 版 | 逐项对照 SPEC 第 5 节复跑，标注版本与工作区差异 | 交脱敏证据给验收助手独立复核。U04 和 B、C 的其他部分不计为 A 版完成项 |
+| 7 | 全部 A 版 | 逐项对照 SPEC 第 5 节复跑，标注版本与工作区差异 | 交脱敏证据给服主复核。U04 和 B、C 的其他部分不计为 A 版完成项 |
 
 **第一批工作：** 先登记三仓差异与复用清单，复核协议和旧测试；检查 MCC 执行限制。仍受限时记为阻塞，不重试，先做阶段 3 的 `test_identity.py`、`identity.py`：用合成旧单角色记录验证新增第二角色、冲突、解绑、换号、全部离线和重启。不要一次性创建全部计划文件。每阶段按 PLAN 交付脱敏证据、改动路径、待验证项和恢复方法。
