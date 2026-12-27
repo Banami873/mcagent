@@ -1,6 +1,7 @@
 'use strict';
 
 // 常驻自保反射（G05 / G09 / TASK-FRAMEWORK §7 的 safety / self_preserve / defense 优先级带）。
+// 来源说明：自保读取 Embark environmentPerception 扫描结果作为补充数据源（提交 67734237187315b668204df94d98be9a1ff2f149，MIT，Copyright (c) 2026 Sarthak G）。
 // 与 autoEat、hazardGuard 并列为 L0/L1 后台：不调用模型、不依赖命令、不依赖任务内核是否在跑。
 // 每 checkMs 读真实 bot 状态；发现威胁时先抢占身体（暂停内核任务 + 停在途移动），再走确定性脚本撤离。
 // 自动反击骨架（默认关闭，需显式 counterAttack 且能力集含 attack）：复用 capabilities.attack 的
@@ -58,6 +59,7 @@ function nearestHostile(bot, radius) {
 }
 
 // 纯函数：读 bot 快照，按 safety > self_preserve > defense 返回最高威胁；安全返回 null。
+// environment 为环境扫描结果（补充数据源，缺失/无效时忽略，不改变原有判定）。
 function assessThreat(bot, options = {}) {
   const cfg = {
     lowHealth: options.lowHealth ?? DEFAULT_LOW_HEALTH,
@@ -70,12 +72,21 @@ function assessThreat(bot, options = {}) {
   const oxygen = num(options.oxygenLevel) ?? num(bot.oxygenLevel);
   const p = bot.entity && bot.entity.position;
   const hostile = nearestHostile(bot, cfg.hostileRadius);
+  const env = options.environment && options.environment.valid === true ? options.environment : null;
 
   if (oxygen !== null && oxygen < cfg.lowOxygen) {
     return { level: 'safety', priority: PRIORITY_BANDS.safety, reason: 'drowning', nearest: hostile };
   }
   if (health !== null && health <= cfg.criticalHealth) {
     return { level: 'safety', priority: PRIORITY_BANDS.safety, reason: 'critical_health', nearest: hostile };
+  }
+  if (env) {
+    const hazards = Array.isArray(env.hazards) ? env.hazards : [];
+    const fatalNear = env.lavaNearby === true
+      || hazards.some((h) => h && h.severity >= 3 && Number(h.dist) <= 2);
+    if (fatalNear) {
+      return { level: 'safety', priority: PRIORITY_BANDS.safety, reason: 'environment_hazard', nearest: hostile };
+    }
   }
   if (health !== null && health <= cfg.lowHealth) {
     return { level: 'self_preserve', priority: PRIORITY_BANDS.self_preserve, reason: 'low_health', nearest: hostile };
@@ -248,7 +259,12 @@ function escapeTarget(bot, threat, options = {}) {
   const nearest = threat.nearest && threat.nearest.position;
   let dx = 1;
   let dz = 0;
-  if (nearest) {
+  const env = options.environment && options.environment.valid === true ? options.environment : null;
+  const escapeVec = env && env.escapeVector;
+  if ((!nearest || threat.reason === 'environment_hazard') && escapeVec && (escapeVec.dx || escapeVec.dz)) {
+    dx = escapeVec.dx;
+    dz = escapeVec.dz;
+  } else if (nearest) {
     dx = p.x - nearest.x;
     dz = p.z - nearest.z;
     const len = Math.sqrt(dx * dx + dz * dz);
@@ -316,7 +332,7 @@ function estimateOxygen(submergedMs) {
 }
 
 // 常驻反射控制器：tick() 做一次评估；start()/stop() 管理定时器；status() 暴露最近动作。
-function createSelfDefense({ session, kernel = null, getKernel = null, getCapabilities = null, act = null, options = {} } = {}) {
+function createSelfDefense({ session, kernel = null, getKernel = null, getCapabilities = null, getEnvironment = null, act = null, options = {} } = {}) {
   if (!session) throw new Error('createSelfDefense requires session');
   const rawLeash = num(options.leashRadius);
   const rawAttackTimeout = num(options.attackTimeoutMs);
@@ -447,8 +463,17 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     }
   }
 
+  function currentEnvironment() {
+    if (typeof getEnvironment !== 'function') return null;
+    try {
+      return getEnvironment();
+    } catch (_) {
+      return null;
+    }
+  }
+
   function dispatchEscape(bot, threat) {
-    const target = escapeTarget(bot, threat, cfg);
+    const target = escapeTarget(bot, threat, { ...cfg, environment: currentEnvironment() });
     if (target.via === 'swim' && typeof session.swim === 'function') {
       session.swim(target).catch((err) => cfg.log(`self-defense swim failed: ${err && err.message}`));
     } else if (typeof session.move === 'function') {
@@ -531,7 +556,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) return;
     if (session.motion && session.motion.requestId === 'self_defense') return;
-    const cur = assessThreat(bot, { ...cfg });
+    const cur = assessThreat(bot, { ...cfg, environment: currentEnvironment() });
     if (!cur) return;
     const esc = dispatchEscape(bot, cur);
     if (last) last.escape = esc;
@@ -558,7 +583,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         submergedSince = null;
       }
     }
-    const assessed = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride });
+    const environment = currentEnvironment();
+    const assessed = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride, environment });
     const nowMs = cfg.now();
     const threat = assessed || currentPlayerThreat(bot, nowMs);
     // 在途反击的打断检查：威胁解除 / 优先级升级 / bot 被拖出牵引半径。

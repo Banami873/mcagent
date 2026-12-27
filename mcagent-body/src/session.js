@@ -6,7 +6,16 @@
 const { sanitizeContainer } = require('./primitives/item_compat');
 const { createSelfDefense } = require('./self_defense');
 const { HAZARD_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
-const { inspectEntity, repairEntity, describeAttacker, createRecoveryArbiter, RECOVERY_PRIORITIES } = require('./resilience');
+const { inspectEntity, repairEntity, RECOVERY_PRIORITIES } = require('./resilience');
+// 身体韧性接入 Embark-Ai（提交 67734237，MIT，Copyright (c) 2026 Sarthak G）改写模块，见各模块文件头。
+const { createEntityLivenessMonitor, isValidPosition } = require('./entity_liveness');
+const { createPositionGuard } = require('./position_guard');
+const { createRecoveryEngine } = require('./recovery_engine');
+const { createFatalDesyncRecovery } = require('./fatal_desync_recovery');
+const { createHealthIntegrityWatchdog } = require('./health_integrity_watchdog');
+const { createLocomotionRecovery } = require('./locomotion_recovery');
+const { createDamagePipeline } = require('./damage_pipeline');
+const { createEnvironmentPerception } = require('./environment_perception');
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
@@ -121,17 +130,48 @@ class Session {
       watchdogCheckMs: options.watchdogCheckMs ?? 1000,
       // 服务端 keepalive 约 15 秒一次，超时留 3 倍余量，避免正常空闲被误判卡死
       watchdogTimeoutMs: options.watchdogTimeoutMs ?? 45000,
+      livenessTransientMs: options.livenessTransientMs ?? 500,
+      livenessCacheMaxMs: options.livenessCacheMaxMs ?? 5000,
+      livenessFatalMs: options.livenessFatalMs ?? 8000,
+      livenessDesyncHardMs: options.livenessDesyncHardMs ?? 5000,
+      positionReconnectAfterTicks: options.positionReconnectAfterTicks ?? 100,
+      fatalDesyncIntervalMs: options.fatalDesyncIntervalMs ?? 1000,
+      healthWatchdogDropThreshold: options.healthWatchdogDropThreshold ?? 2,
+      healthWatchdogWindowMs: options.healthWatchdogWindowMs ?? 2000,
+      healthWatchdogCooldownMs: options.healthWatchdogCooldownMs ?? 8000,
+      perceptionIntervalMs: options.perceptionIntervalMs ?? 3000,
+      perceptionRadius: options.perceptionRadius ?? 6,
+      damageProcessIntervalMs: options.damageProcessIntervalMs ?? 500,
     };
     this.createBot = options.createBot; // 注入用：测试时传替身
     this.log = options.log || (() => {});
-    // 恢复仲裁：死亡、位置修复、看门狗重连、自保、任务抢占统一从这里进出，避免互相打架。
-    this.recovery = createRecoveryArbiter({ log: (msg) => this.log(msg) });
+    // 恢复仲裁（Embark recoveryEngine 改写）：症状映射升级级别、唯一决定退出/重连；
+    // 同时保留优先级租约供自保/死亡/位置修复让路。
+    this.recovery = createRecoveryEngine({
+      log: (msg) => this.log(msg),
+      onReconnect: (reason, ctx) => this._recoveryReconnect(reason, ctx),
+      onCancelMotion: (reason, ctx) => this._recoveryCancelMotion(reason, ctx),
+      onBlindSurvival: (ctx) => this._recoveryBlindSurvival(ctx),
+      onEscape: (ctx) => this._recoveryEscape(ctx),
+    });
     this._recoveryHandles = {};
     this._kernelUnsub = null;
-    // 身体韧性：最近合法位置、修复记录与存活看门狗状态。
+    // 身体韧性：最近合法位置、修复记录、实体存活、位置守护与存活看门狗状态。
     this.lastSafePosition = null;
     this.lastRepair = null;
     this.repairCount = 0;
+    this.liveness = null;
+    this.positionGuard = null;
+    this.fatalDesync = null;
+    this.healthWatchdog = null;
+    this.locomotion = null;
+    this.damagePipeline = null;
+    this.environmentPerception = null;
+    this.lastEnvScan = null;
+    this.environmentScanAt = null;
+    this.environmentError = null;
+    this.environmentTimer = null;
+    this.environmentScanEnabled = options.environmentScan !== false;
     this.watchdog = {
       enabled: options.watchdog !== false,
       state: 'idle', // idle | offline | dead | alive | invalid | stalled
@@ -141,13 +181,10 @@ class Session {
       restarts: 0,
     };
     this.watchdogTimer = null;
-    // 被玩家/实体攻击记录：默认只记录与写日志，playerAttackReaction='evade' 时交给自保反射避让。
+    this.healthTimer = null;
+    // 被玩家/实体攻击：伤害管线统一分类；默认只记录，playerAttackReaction='evade' 时交给自保反射避让。
     this.playerAttackReaction = options.playerAttackReaction === 'evade' ? 'evade' : 'record';
     this.playerAttackWindowMs = options.playerAttackWindowMs ?? 8000;
-    this.attackCount = 0;
-    this.playerAttackCount = 0;
-    this.lastAttack = null;
-    this.recentAttacks = [];
 
     this.bot = null;
     this.state = 'idle'; // idle | connecting | connected | disconnected | quit
@@ -184,6 +221,7 @@ class Session {
         session: this,
         getKernel: () => this.kernel,
         getCapabilities: () => this.capabilities,
+        getEnvironment: () => this.lastEnvScan,
         act: (name, params, meta) => {
           if (typeof this.capabilityAct !== 'function') {
             return Promise.reject(Object.assign(new Error('capability_unavailable'), { code: 'capability_unavailable' }));
@@ -278,6 +316,20 @@ class Session {
     }
 
     this.bot = bot;
+    if (this.positionGuard) {
+      try { this.positionGuard.stop(); } catch (_) { /* ignore */ }
+      this.positionGuard = null;
+    }
+    this.liveness = createEntityLivenessMonitor(bot, this.log, {
+      transientMs: this.tuning.livenessTransientMs,
+      cacheMaxMs: this.tuning.livenessCacheMaxMs,
+      fatalThresholdMs: this.tuning.livenessFatalMs,
+      desyncHardMs: this.tuning.livenessDesyncHardMs,
+    });
+    this.positionGuard = createPositionGuard(bot, this.liveness, this.log, this.recovery, {
+      reconnectAfterTicks: this.tuning.positionReconnectAfterTicks,
+      onRestore: (info) => this._onPositionGuardRestore(bot, info),
+    });
     const { pathfinder } = require('mineflayer-pathfinder');
     bot.loadPlugin(pathfinder);
     // L1 生态插件依赖 bot.version/registry（连接后才就绪），未就绪时等 inject_allowed。
@@ -293,12 +345,16 @@ class Session {
       this._loadEcosystemPlugins(bot);
       this._applyMovements(bot);
       this._enableAutoEat(bot);
+      this.recovery.resetAll();
       this.state = 'connected';
       this.connectedAt = Date.now();
       this.reconnectAttempt = 0;
+      if (this.liveness) this.liveness.tick();
       this._rememberSafePosition(bot);
+      this._startBodyComponents(bot);
       this._startWatchdog(bot);
       this._startHazardGuard(bot);
+      this._startPerception(bot);
       if (this.selfDefense) this.selfDefense.start();
       this.log(`spawn as ${this.config.username} on ${this.config.host}:${this.config.port}`);
     });
@@ -319,6 +375,8 @@ class Session {
         this.recovery.release(this._recoveryHandles.death);
         delete this._recoveryHandles.death;
       }
+      if (this.liveness) this.liveness.tick();
+      if (this.damagePipeline) this.damagePipeline.flushDamageState();
       this._rememberSafePosition(bot);
       this.log(`respawned at ${this.lastRespawn.x},${this.lastRespawn.y},${this.lastRespawn.z}`);
     });
@@ -363,11 +421,6 @@ class Session {
     bot.on('error', (err) => {
       if (this.bot !== bot) return;
       this.disconnectReason = `error:${err && err.message ? err.message : String(err)}`;
-    });
-
-    bot.on('entityHurt', (entity, source) => {
-      if (this.bot !== bot) return;
-      this._onEntityHurt(bot, entity, source);
     });
 
     bot.on('kicked', (reason) => {
@@ -468,9 +521,39 @@ class Session {
     return true;
   }
 
-  // 修复锚点优先级：最近安全位置 > 重生点 > 出生点 > 默认高处。
+  _onPositionGuardRestore(bot, info) {
+    if (this.bot !== bot) return;
+    const issues = [];
+    if (info.p_bad) issues.push('position_invalid');
+    if (info.v_bad) issues.push('velocity_invalid');
+    this.repairCount += 1;
+    this.lastRepair = {
+      ts: Date.now(),
+      issues,
+      from: info.from,
+      to: info.to,
+      source: 'position_guard',
+    };
+    this.watchdog.last_action = {
+      ts: this.lastRepair.ts,
+      action: 'position_repaired',
+      reason: issues.join(',') || 'position_guard',
+    };
+  }
+
+  // 修复锚点优先级：实体存活缓存（最近合法位置）> 最近安全位置 > 重生点 > 出生点 > 默认高处。
   _repairAnchor(bot) {
     const valid = (p) => p && [p.x, p.y, p.z].every((v) => typeof v === 'number' && Number.isFinite(v));
+    const cached = this.liveness && typeof this.liveness.getCachedPos === 'function'
+      ? this.liveness.getCachedPos() : null;
+    if (valid(cached)) {
+      const extra = valid(this.lastSafePosition) ? this.lastSafePosition : {};
+      return {
+        x: cached.x, y: cached.y, z: cached.z,
+        ...(Number.isFinite(extra.yaw) ? { yaw: extra.yaw } : {}),
+        ...(Number.isFinite(extra.pitch) ? { pitch: extra.pitch } : {}),
+      };
+    }
     if (valid(this.lastSafePosition)) {
       const { x, y, z, yaw, pitch } = this.lastSafePosition;
       return { x, y, z, ...(Number.isFinite(yaw) ? { yaw } : {}), ...(Number.isFinite(pitch) ? { pitch } : {}) };
@@ -593,32 +676,183 @@ class Session {
     }
   }
 
-  // 被攻击记录：只认自己受击（entity 是 bot.entity），攻击者按 source 实体提取；环境伤害记 null。
-  _onEntityHurt(bot, entity, source) {
-    const self = bot && bot.entity;
-    if (!self || !entity) return;
-    const same = entity === self
-      || (entity.id !== undefined && entity.id !== null && self.id !== undefined && entity.id === self.id);
-    if (!same) return;
-    this._noteHeartbeat();
-    const attacker = describeAttacker(bot, source);
-    const now = Date.now();
-    const entry = { ts: now, attacker, health: num(bot.health) };
-    this.attackCount += 1;
-    if (attacker && attacker.is_player) this.playerAttackCount += 1;
-    this.lastAttack = entry;
-    this.recentAttacks.push(entry);
-    if (this.recentAttacks.length > 20) this.recentAttacks.shift();
-    if (attacker && attacker.is_player) {
-      this.log(`attacked by player ${attacker.name}${attacker.id !== null ? `#${attacker.id}` : ''}`);
-      if (this.playerAttackReaction === 'evade' && this.selfDefense) {
-        this.selfDefense.notePlayerAttack(attacker);
-      }
-    } else if (attacker) {
-      this.log(`hurt by ${attacker.name}${attacker.id !== null ? `#${attacker.id}` : ''}`);
-    } else {
-      this.log('hurt by unknown source');
+  _startBodyComponents(bot) {
+    this.locomotion = createLocomotionRecovery(bot, this.log);
+    this.environmentPerception = this.environmentScanEnabled
+      ? createEnvironmentPerception(bot, this.log)
+      : null;
+    this.damagePipeline = createDamagePipeline({
+      bot,
+      log: this.log,
+      liveness: this.liveness,
+      envPerception: this.environmentPerception,
+      options: {
+        playerAttackReaction: this.playerAttackReaction,
+        processIntervalMs: this.tuning.damageProcessIntervalMs,
+      },
+      onPlayerEvade: (attacker) => {
+        if (this.selfDefense) this.selfDefense.notePlayerAttack(attacker);
+      },
+    });
+    this.healthWatchdog = createHealthIntegrityWatchdog(
+      bot,
+      this.log,
+      () => this._onSilentDamage(bot),
+      () => (this.damagePipeline ? this.damagePipeline.getLastReactionAt() : 0),
+      {
+        dropThreshold: this.tuning.healthWatchdogDropThreshold,
+        windowMs: this.tuning.healthWatchdogWindowMs,
+        triggerCooldownMs: this.tuning.healthWatchdogCooldownMs,
+      },
+    );
+    if (this.healthTimer) clearInterval(this.healthTimer);
+    this.healthTimer = setInterval(() => {
+      if (this.bot !== bot || this.state !== 'connected' || this.dead || !this.healthWatchdog) return;
+      this.healthWatchdog.tick();
+    }, this.tuning.watchdogCheckMs);
+    if (typeof this.healthTimer.unref === 'function') this.healthTimer.unref();
+    if (this.fatalDesync) {
+      try { this.fatalDesync.stop(); } catch (_) { /* ignore */ }
+      this.fatalDesync = null;
     }
+    this.fatalDesync = createFatalDesyncRecovery(
+      bot,
+      this.liveness,
+      this.log,
+      (ctx) => this.recovery.report('DESYNC', ctx),
+      { intervalMs: this.tuning.fatalDesyncIntervalMs },
+    );
+  }
+
+  _stopBodyComponents(bot) {
+    if (this.healthTimer) {
+      clearInterval(this.healthTimer);
+      this.healthTimer = null;
+    }
+    if (this.fatalDesync) {
+      try { this.fatalDesync.stop(); } catch (_) { /* ignore */ }
+      this.fatalDesync = null;
+    }
+    if (this.positionGuard) {
+      try { this.positionGuard.stop(); } catch (_) { /* ignore */ }
+      this.positionGuard = null;
+    }
+    if (this.damagePipeline) {
+      try { this.damagePipeline.stop(); } catch (_) { /* ignore */ }
+    }
+    this._stopPerception();
+    this._stopHazardGuard();
+    if (this.selfDefense) this.selfDefense.stop();
+    this.healthWatchdog = null;
+    this.locomotion = null;
+    if (bot) {
+      // 仅清理与 bot 绑定的引用，保留最后状态供 /status 查看
+    }
+  }
+
+  _startPerception(bot) {
+    this._stopPerception();
+    if (!this.environmentScanEnabled || !this.environmentPerception) return;
+    const run = () => {
+      if (this.bot !== bot || this.state !== 'connected') return;
+      this._runEnvironmentScan(bot);
+    };
+    run();
+    const intervalMs = this.tuning.perceptionIntervalMs;
+    if (Number.isFinite(intervalMs) && intervalMs > 0) {
+      this.environmentTimer = setInterval(run, intervalMs);
+      if (typeof this.environmentTimer.unref === 'function') this.environmentTimer.unref();
+    }
+  }
+
+  _stopPerception() {
+    if (this.environmentTimer) clearInterval(this.environmentTimer);
+    this.environmentTimer = null;
+  }
+
+  _runEnvironmentScan(bot) {
+    if (!this.environmentPerception) return null;
+    try {
+      const scan = this.environmentPerception.scan(this.tuning.perceptionRadius);
+      this.lastEnvScan = scan;
+      this.environmentScanAt = Date.now();
+      this.environmentError = null;
+      return scan;
+    } catch (err) {
+      this.environmentError = err && err.message ? err.message : String(err);
+      this.log(`environment scan failed: ${this.environmentError}`);
+      return null;
+    }
+  }
+
+  _onSilentDamage(bot) {
+    if (this.state !== 'connected' || this.dead || this.bot !== bot) return;
+    const pos = bot && bot.entity && bot.entity.position;
+    if (!isValidPosition(pos)) {
+      this.recovery.report('DESYNC', { source: 'silent_damage', hp: num(bot.health) });
+    } else {
+      this.recovery.report('CRITICAL_HP', { source: 'silent_damage', hp: num(bot.health) });
+    }
+  }
+
+  // 恢复仲裁回调：唯一执行断开/重连的出口（watchdog/desync/position guard 等都只上报症状）。
+  _recoveryReconnect(reason, ctx) {
+    const bot = this.bot;
+    if (!bot) return false;
+    if (this.state !== 'connected' && this.state !== 'connecting') return false;
+    const source = ctx && ctx.source ? ctx.source : reason;
+    this.watchdog.restarts += 1;
+    this.watchdog.last_action = { ts: Date.now(), action: 'reconnect', reason: source };
+    this.log(`recovery reconnect: ${source}`);
+    this.recovery.releaseAll(`recovery_reconnect:${source}`);
+    this._stopWatchdog();
+    this.watchdog.state = 'offline';
+    this._stopBodyComponents(bot);
+    this._cancelMotion('disconnected');
+    this._clearFollow();
+    this.bot = null;
+    try {
+      if (typeof bot.quit === 'function') bot.quit();
+    } catch (err) {
+      this.log(`recovery quit failed: ${err.message}`);
+    }
+    this.state = 'disconnected';
+    this.disconnectReason = `recovery:${source}`;
+    this.lastExitAt = Date.now();
+    this.lastExitReason = this.disconnectReason;
+    this._scheduleReconnect();
+    return true;
+  }
+
+  _recoveryCancelMotion(reason, ctx) {
+    if (this.motion) this._cancelMotion('stop');
+    const bot = this.bot;
+    if (bot && bot.pathfinder) {
+      try {
+        bot.pathfinder.stop();
+        bot.pathfinder.setGoal(null);
+      } catch (err) {
+        this.log(`recovery stop failed: ${err.message}`);
+      }
+    }
+    if (reason) this.log(`recovery cancel motion: ${reason}${ctx && ctx.source ? ` source=${ctx.source}` : ''}`);
+  }
+
+  _recoveryBlindSurvival(ctx) {
+    if (this.state !== 'connected' || this.dead || !this.bot || !this.locomotion) return;
+    this._recoveryCancelMotion('recovery_blind_survival', ctx);
+    const scan = this.lastEnvScan;
+    const stuckClass = scan && scan.valid ? scan.stuckClass : 'movement_blocked';
+    const label = ctx && ctx.stuck ? 'blind_survival_stuck' : 'blind_survival';
+    Promise.resolve(this.locomotion.runHazardEscape(stuckClass, scan, label))
+      .catch((err) => this.log(`recovery blind survival failed: ${err && err.message ? err.message : String(err)}`));
+  }
+
+  _recoveryEscape(ctx) {
+    if (this.state !== 'connected' || this.dead || !this.bot || !this.locomotion) return;
+    this._recoveryCancelMotion('recovery_escape', ctx);
+    Promise.resolve(this.locomotion.runEscapeSequence('recovery_escape', this.lastEnvScan))
+      .catch((err) => this.log(`recovery escape failed: ${err && err.message ? err.message : String(err)}`));
   }
 
   _startWatchdog(bot) {
@@ -639,44 +873,6 @@ class Session {
     this.watchdog.state = 'idle';
   }
 
-  // 连接还在但角色实体/连接已失效：主动断开并复用既有重连退避，避免假在线。
-  _forceReconnect(reason) {
-    const bot = this.bot;
-    if (!bot) return false;
-    this.watchdog.restarts += 1;
-    this.watchdog.last_action = { ts: Date.now(), action: 'reconnect', reason };
-    this.log(`watchdog reconnect: ${reason}`);
-    this.recovery.releaseAll(`watchdog_reconnect:${reason}`);
-    this._stopWatchdog();
-    this.watchdog.state = 'offline';
-    this._stopHazardGuard();
-    if (this.selfDefense) this.selfDefense.stop();
-    this._cancelMotion('disconnected');
-    this._clearFollow();
-    this.bot = null;
-    try {
-      if (typeof bot.quit === 'function') bot.quit();
-    } catch (err) {
-      this.log(`watchdog quit failed: ${err.message}`);
-    }
-    this.state = 'disconnected';
-    this.disconnectReason = `watchdog:${reason}`;
-    this.lastExitAt = Date.now();
-    this.lastExitReason = this.disconnectReason;
-    this._scheduleReconnect();
-    return true;
-  }
-
-  _watchdogReconnect(reason) {
-    const decision = this.recovery.acquire('watchdog_reconnect', {
-      priority: RECOVERY_PRIORITIES.watchdog_reconnect,
-      reason,
-      key: 'watchdog_reconnect',
-    });
-    if (!decision || decision.accepted !== true) return false;
-    return this._forceReconnect(reason);
-  }
-
   _checkBody(bot) {
     if (this.bot !== bot) return;
     const now = Date.now();
@@ -685,18 +881,19 @@ class Session {
       this.watchdog.state = 'offline';
       return;
     }
+    if (this.liveness) this.liveness.tick();
     if (this.dead) {
       this.watchdog.state = 'dead';
       return;
     }
-    const check = inspectEntity(bot);
-    if (check.ok) {
+    const livenessState = this.liveness ? this.liveness.getState() : 'LIVE_VALID';
+    if (livenessState === 'LIVE_VALID') {
       this._rememberSafePosition(bot);
       if (this._heartbeat) {
         const last = this.watchdog.last_heartbeat_at;
         if (last !== null && now - last > this.tuning.watchdogTimeoutMs) {
           this.watchdog.state = 'stalled';
-          this._watchdogReconnect('no_heartbeat');
+          this.recovery.report('DESYNC', { source: 'no_heartbeat', timeout_ms: this.tuning.watchdogTimeoutMs });
           return;
         }
       } else {
@@ -705,16 +902,13 @@ class Session {
       this.watchdog.state = 'alive';
       return;
     }
-    if (check.issues.includes('entity_missing')) {
-      this.watchdog.state = 'invalid';
-      this._watchdogReconnect('entity_missing');
-      return;
-    }
     this.watchdog.state = 'invalid';
-    const res = this._repairPositionGuarded(bot, check.issues, 'watchdog');
-    if (res.repaired) {
-      this.watchdog.state = 'alive';
-      this.watchdog.last_action = { ts: now, action: 'position_repaired', issues: res.issues };
+    if (this._heartbeat) {
+      const last = this.watchdog.last_heartbeat_at;
+      if (last !== null && now - last > this.tuning.watchdogTimeoutMs) {
+        this.watchdog.state = 'stalled';
+        this.recovery.report('DESYNC', { source: 'no_heartbeat', timeout_ms: this.tuning.watchdogTimeoutMs });
+      }
     }
   }
 
@@ -728,6 +922,18 @@ class Session {
       last_heartbeat_at: this.watchdog.last_heartbeat_at,
       last_action: this.watchdog.last_action,
       restarts: this.watchdog.restarts,
+      liveness_state: this.liveness ? this.liveness.getState() : null,
+      liveness_invalid_ms: this.liveness ? this.liveness.getInvalidMs() : null,
+    };
+  }
+
+  _livenessView() {
+    if (!this.liveness) return null;
+    return {
+      state: this.liveness.getState(),
+      invalid_ms: this.liveness.getInvalidMs(),
+      cached_pos: this.liveness.getCachedPos(),
+      cached_age_ms: this.liveness.getCachedAge(),
     };
   }
 
@@ -786,11 +992,11 @@ class Session {
   }
 
   _onEnd(reason) {
+    const bot = this.bot;
     this._stopWatchdog();
     this.watchdog.state = 'offline';
-    this._stopHazardGuard();
+    this._stopBodyComponents(bot);
     this.recovery.releaseAll('disconnect');
-    if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('disconnected');
     this._clearFollow();
     this.bot = null;
@@ -834,6 +1040,19 @@ class Session {
     const control = (name) => (bot && typeof bot.getControlState === 'function'
       ? Boolean(bot.getControlState(name)) : null);
     const deg = (rad) => round((Number(rad) || 0) * 180 / Math.PI);
+    const damage = this.damagePipeline && typeof this.damagePipeline.status === 'function'
+      ? this.damagePipeline.status()
+      : {
+        player_attack_reaction: this.playerAttackReaction,
+        attack_count: 0,
+        player_attack_count: 0,
+        last_attack: null,
+        recent_attacks: [],
+        damage_state: 'safe',
+        damage_window_size: 0,
+        last_reaction_at: 0,
+        hazard_zones: 0,
+      };
     const self = bot && bot.entity ? {
       x: round(bot.entity.position.x),
       y: round(bot.entity.position.y),
@@ -880,11 +1099,21 @@ class Session {
       last_repair: this.lastRepair,
       repair_count: this.repairCount,
       watchdog: this._watchdogView(),
+      liveness: this._livenessView(),
       recovery: this.recovery.status(),
-      attack_count: this.attackCount,
-      player_attack_count: this.playerAttackCount,
-      last_attack: this.lastAttack,
-      recent_attacks: this.recentAttacks.slice(-10),
+      attack_count: damage.attack_count,
+      player_attack_count: damage.player_attack_count,
+      last_attack: damage.last_attack,
+      recent_attacks: damage.recent_attacks.slice(-10),
+      damage: damage,
+      environment: {
+        enabled: this.environmentScanEnabled,
+        interval_ms: this.tuning.perceptionIntervalMs,
+        radius: this.tuning.perceptionRadius,
+        scanned_at: this.environmentScanAt,
+        error: this.environmentError,
+        last_scan: this.lastEnvScan,
+      },
       last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
       self_defense_paused: this.selfDefense ? this.selfDefense.status().paused : null,
       last_self_defense_resume: this.selfDefense ? this.selfDefense.status().last_resume : null,
@@ -1922,14 +2151,13 @@ class Session {
   quit() {
     this.manualExit = true;
     clearTimeout(this.reconnectTimer);
+    const bot = this.bot;
     this._stopWatchdog();
     this.watchdog.state = 'offline';
-    this._stopHazardGuard();
+    this._stopBodyComponents(bot);
     this.recovery.releaseAll('quit');
-    if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('quit');
     this._clearFollow();
-    const bot = this.bot;
     if (bot) {
       try {
         bot.quit();

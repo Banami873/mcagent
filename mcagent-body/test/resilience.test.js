@@ -141,14 +141,14 @@ test('看门狗定时检测位置 NaN 并修复回最近安全位置，状态与
   assert.equal(session.lastSafePosition.x, 12.5);
 
   bot.entity.position = { x: NaN, y: 70, z: NaN };
-  session._checkBody(bot);
+  bot.emit('physicsTick');
   const st = session.status();
   assert.equal(st.repair_count, 1);
   assert.ok(st.last_repair.issues.includes('position_invalid'));
   assert.deepEqual(bot.entity.position, { x: 12.5, y: 70, z: -3.5 });
   assert.equal(st.watchdog.state, 'alive');
   assert.equal(st.watchdog.last_action.action, 'position_repaired');
-  assert.ok(logs.some((line) => line.includes('position repaired')));
+  assert.ok(logs.some((line) => line.includes('position_guard_restored')));
   session.quit();
 });
 
@@ -178,14 +178,15 @@ test('看门狗：连接在线但心跳超时判定 stalled 并主动断开重�
   await new Promise((resolve) => setTimeout(resolve, 50));
   const st = session.status();
   assert.equal(st.state, 'disconnected');
-  assert.equal(st.disconnect_reason, 'watchdog:no_heartbeat');
-  assert.equal(st.last_exit_reason, 'watchdog:no_heartbeat');
+  assert.equal(st.disconnect_reason, 'recovery:no_heartbeat');
+  assert.equal(st.last_exit_reason, 'recovery:no_heartbeat');
   assert.equal(st.watchdog.restarts, 1);
   assert.equal(st.watchdog.state, 'offline');
   assert.equal(st.watchdog.last_action.action, 'reconnect');
   assert.equal(st.watchdog.last_action.reason, 'no_heartbeat');
   assert.equal(st.reconnect_attempt, 1);
-  assert.ok(logs.some((line) => line.includes('watchdog reconnect: no_heartbeat')));
+  assert.ok(logs.some((line) => line.includes('recovery reconnect: no_heartbeat')));
+  assert.ok(logs.some((line) => line.includes('recovery_reconnect class=DESYNC') && line.includes('reason=entity_desync')));
   assert.equal(client.listenerCount('packet'), 0, '断开后应摘掉心跳监听');
   session.quit();
 });
@@ -209,19 +210,31 @@ test('看门狗：持续收到下行包时保持在线，不误判卡死', async
   session.quit();
 });
 
-test('看门狗：在线但 bot 实体缺失判定 invalid 并主动断开重连', () => {
-  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000, autoReconnect: true });
+test('看门狗：在线但 bot 实体缺失判定 invalid，致命失同步轮询上报仲裁后断开重连', async () => {
+  const { session, bots, logs } = makeSession({}, {
+    watchdogCheckMs: 1000,
+    autoReconnect: true,
+    livenessTransientMs: 0,
+    livenessCacheMaxMs: 0,
+    livenessFatalMs: 0,
+    livenessDesyncHardMs: 0,
+  });
   session.start();
   const bot = bots[0];
   bot.emit('spawn');
   delete bot.entity;
   session._checkBody(bot);
+  assert.equal(session.status().watchdog.state, 'invalid');
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  session.fatalDesync.check();
   const st = session.status();
   assert.equal(st.state, 'disconnected');
-  assert.equal(st.disconnect_reason, 'watchdog:entity_missing');
+  assert.equal(st.disconnect_reason, 'recovery:fatal_desync');
   assert.equal(st.watchdog.restarts, 1);
   assert.equal(st.watchdog.state, 'offline');
   assert.equal(st.reconnect_attempt, 1);
+  assert.ok(logs.some((line) => line.includes('fatal_desync_quit')));
+  assert.ok(logs.some((line) => line.includes('recovery reconnect: fatal_desync')));
   session.quit();
 });
 
@@ -362,7 +375,7 @@ test('恢复仲裁：位置修复走仲裁并可抢占自保，修复后释放',
   });
   assert.equal(hold.accepted, true);
   bot.entity.position = { x: NaN, y: 64, z: 0 };
-  session._checkBody(bot);
+  bot.emit('physicsTick');
   assert.equal(preempted, true, '位置修复应抢占低优先级自保');
   assert.equal(session.repairCount, 1);
   assert.equal(session.status().recovery.active, null, '修复完成后释放仲裁');
@@ -370,16 +383,26 @@ test('恢复仲裁：位置修复走仲裁并可抢占自保，修复后释放',
   session.quit();
 });
 
-test('恢复仲裁：看门狗重连经仲裁记录，任务抢占/恢复事件记入同一流水', () => {
-  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000, autoReconnect: true });
+test('恢复仲裁：看门狗重连经仲裁记录，任务抢占/恢复事件记入同一流水', async () => {
+  const { session, bots, logs } = makeSession({}, {
+    watchdogCheckMs: 1000,
+    autoReconnect: true,
+    livenessTransientMs: 0,
+    livenessCacheMaxMs: 0,
+    livenessFatalMs: 0,
+    livenessDesyncHardMs: 0,
+  });
   session.start();
   const bot = bots[0];
   bot.emit('spawn');
   delete bot.entity;
   session._checkBody(bot);
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  session.fatalDesync.check();
   let st = session.status();
   assert.equal(st.state, 'disconnected');
-  assert.ok(st.recovery.history.some((ev) => ev.action === 'watchdog_reconnect' && ev.kind === 'acquired'));
+  assert.equal(st.recovery.quit_pending, true);
+  assert.ok(logs.some((line) => line.includes('recovery_reconnect class=DESYNC') && line.includes('reason=entity_desync')));
   session.quit();
 
   const listeners = [];
