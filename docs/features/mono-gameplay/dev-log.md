@@ -1685,3 +1685,16 @@
 - **测试**：合并后插件相关定向测试（`test_combo/test_goals/test_goal_wiring/test_task_notifications/test_skills/test_tools/test_snapshot/test_focus*/test_autonomy/test_config`）232 项通过；执行层相关测试（`place-station/planks/tasks-builtins/tasks-craft/tasks-ensure-item`）37 项通过；未跑全量测试。
 - **提交**：插件仓 WP5 `b182d49`/`77e5a9b`/`90012f2`/`f0b6497`，合并 `c846c21`；WP6 `df99c11`/`c5839f9`/`f2444d9`/`5c1daca`，合并 `57b60d1`；根仓执行层 `b5dc30b`/`d39be15`，合并 `fd3d40d`；均未 push。插件文件已由 post-commit 钩子同步到 AstrBot 目录，未重载。
 - **未验证**：均未实机验证（模板端到端与自动补做、`place.station` 与泛化木板实机效果、专注模式回合、失败暂停与上限提醒）；WP5 前置任务的插件端到端提交与负例、基准 A/B 端到端未做。
+
+### 开源替换落地：专注模式、唤醒落库、工具隐藏与环境扫描、身体韧性（2026-12-27）
+
+- **起因**：`OSS-REPLACEMENT-2026-12-27.md`（提交 `422ac56`）：WP1/WP6/WP8 插件侧改用 Cogito 语义，WP7 与 WP8 环境扫描改用 Embark 模块；上一个会话因额度不足中止，三个 worktree 留下未提交改动。
+- **接手处理**：审查三个 worktree 的未提交改动并跑定向测试。插件两处全部通过；执行层 5 项失败，根因是时间戳 0 被当作「已处理」（存活监控缓存年龄与恢复仲裁首次冷却误判），以及位置守护测试只制造一次损坏却期望连续坏 tick 累加（改为每个 tick 重新制造损坏以符合 Embark 语义；脱困朝向日志补上方向字母）。修复后执行层 145 项全部通过。
+- **改动（插件仓）**：
+  - 分支 `work/oss-focus`：`ade9fcd` 专注状态机改用 Cogito 字段（`objective`/`paused`/`fails`/`note`/`nudged`/`run_turns`/`run_since`）、旧 `focus.json` 迁移与专项块生成；`8c14f71` 专注回合接线：事件回合临时专注块、回复只作笔记且静默侧消息、连续失败与上限暂停后唤醒模型、空转一轮唤醒两轮暂停、`mc_tell_user` 与 `mc_focus_end` 工具；合并 `2bfe719`。
+  - 分支 `work/oss-wake`：`d016e9c` 待发唤醒写入状态库 `wake` 表（会话、来源、文本、回退任务、重试状态）、按会话合并投递、30 秒固定间隔重试、一天过期丢弃并审计；状态库不可用退回内存队列；工具按角色控制、链路连接与角色在线裁剪；追加要求默认 `replan` 重新展开等待中的计划并提交；合并 `b4a0c56`（与专注分支在工具裁剪处手工合并，保留两者语义）。
+- **改动（根仓）**：分支 `work/oss-resilience`：`c6e970a` 新增 `environment_perception.js`（约每 3 秒扫描 6 格，识别岩浆/水/悬崖/封闭空间/可通行性与撤离方向，位置异常返回无效）；`16fd236` 新增 `entity_liveness.js`、`position_guard.js`、`recovery_engine.js`、`fatal_desync_recovery.js`、`health_integrity_watchdog.js`、`locomotion_recovery.js`、`damage_pipeline.js`，改写 `resilience.js`、`self_defense.js`、`session.js`、`supervisor.js`（五态存活监控、物理 tick 位置守护、症状映射升级与唯一重连仲裁、致命失同步轮询、生命完整性看门狗、原始控制脱困、受击分类与可选避让、按退出原因分类的指数退避与重启风暴熔断、环境扫描接入状态与自保）；合并 `88b034e`。
+- **文档**：`THIRD-PARTY.md` 登记 Cogito `12c227c2` 与 Embark `67734237`（均 MIT）及纳入文件；更新 `FOCUS-MODE.md`、`WORLD-EVENTS.md`、`GOALS-AND-PLANS.md`、`BODY-RESILIENCE.md`、`TODO.md`、`EXECUTION-PLAN-2026-12-27.md`、`OSS-REPLACEMENT-2026-12-27.md` 状态。
+- **测试**：插件合并后定向 `test_focus*/test_world_events/test_wake_flow/test_goals/test_goal_wiring/test_state/test_tools/test_context/test_autonomy` 共 122 项通过；执行层 `resilience/supervisor/self-defense/session/server/body-resilience/environment-perception` 共 145 项通过；未跑全量测试。
+- **提交**：插件仓 `ade9fcd`/`8c14f71`/`2bfe719`、`d016e9c`/`b4a0c56`；根仓 `c6e970a`/`16fd236`/`88b034e`；均未 push。插件提交与合并经 post-commit 同步到沙箱 `E:/tmp/mcagent-sync-sandbox/plugins`（未同步正式 AstrBot 目录）；正式目录需服主批准后再同步或重载。
+- **未验证**：全部实机行为未验证（专注回合与主动发言、唤醒落库后重启继续投递与重试丢弃、工具按状态隐藏、环境扫描与自保联动、Embark 韧性模块在真实 mineflayer 下的效果）；蓝图/截图按评估不接入。

@@ -119,6 +119,34 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 - 已纳入文件：`mcagent-body/src/skills/l2/perception.js`（`src/skills/perception.js`，ESM → CommonJS，逻辑未改）；测试 `mcagent-body/test/l2-perception.test.js` 为自行编写。
 - 不纳入：其 agent 循环、LLM 技能、世界快照与记忆模块。
 
+### 2.8 astrbot_plugin_cogito（MIT，复制/改写）
+
+- 仓库：https://github.com/Kitsunegami-HI/astrbot_plugin_cogito
+- 锁定提交：`12c227c24270b98f2918f9151843e3ac57bf75d0`
+- 作者/版权：Copyright (c) 2026 MagicFoxDemon
+- 许可：MIT License
+- 用途：插件侧专注模式状态机与回合处理、唤醒队列落库与重试、工具按场景隐藏、目标追加说明。
+- 已纳入文件（插件仓 `astrbot-plugin/`，文件头保留来源、提交、版权与 MIT 声明，并注明改动）：
+  - `main.py`（专注回合临时块、静默侧消息、事件回合回复只作笔记、空转唤醒、主动发言 `mc_tell_user` 与 `mc_focus_end`；待发唤醒 SQLite 落库、合并投递、固定间隔重试与一天过期丢弃；工具按角色与链路状态裁剪、目标追加 `replan`）
+  - `mcagent/focus.py`（专注状态机的 `objective`/`paused`/`fails`/`note`/`nudged` 字段与专注块语义，沿用我方 `focus.json` 落盘与旧字段迁移）
+  - `mcagent/autonomy.py`（专注上下文读取新字段）
+  - `mcagent/wakes.py`（wake 表读写与重试状态）
+  - `mcagent/state.py`（wake 表迁移）
+  - `mcagent/goals.py`（追加要求后重新展开计划）
+- 不纳入：Cogito 的客户端模组、Link 协议、游戏实例绑定、SQLite 唤醒表原实现、美元花费上限；我方测试文件为自行编写。
+
+### 2.9 Embark-Ai（MIT，复制/改写）
+
+- 仓库：https://github.com/Syrthax/Embark-Ai
+- 锁定提交：`67734237187315b668204df94d98be9a1ff2f149`
+- 作者/版权：Copyright (c) 2026 Sarthak G
+- 许可：LICENSE 为 MIT License（上游 package.json 写 ISC，以 LICENSE 为准）
+- 用途：执行层身体韧性模块（位置守护、实体存活监控、恢复仲裁、致命失同步、生命完整性看门狗、卡住脱困、伤害管线、进程监督）与周期性环境扫描。
+- 已纳入文件（根仓 `mcagent-body/src/`，文件头保留来源、提交、版权与 MIT 声明，并注明改动）：
+  - `entity_liveness.js`、`position_guard.js`、`recovery_engine.js`、`fatal_desync_recovery.js`、`health_integrity_watchdog.js`、`locomotion_recovery.js`、`damage_pipeline.js`、`environment_perception.js`
+  - `resilience.js`、`self_defense.js`、`session.js`、`supervisor.js`（原有实现改写为 Embark 语义并接入会话/自保）
+- 不纳入：Embark 的 LLM 调用、TUI、动作表与任务系统；我方测试文件为自行编写。
+
 ## 3. 署名与改动标注规则
 
 1. 每个复制/改写的上游文件顶部加 SPDX 头与来源注释（见第 4 节），保留原版权行。
@@ -136,7 +164,7 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 // Adapted for MC Agent (2026-12-xx): <changed points>
 ```
 
-## 5. MIT License 全文（适用于 Blockhead、MC Claw、Mindcraft、Odyssey）
+## 5. MIT License 全文（适用于 Blockhead、MC Claw、Mindcraft、Odyssey、Cogito、Embark-Ai）
 
 ```text
 MIT License
