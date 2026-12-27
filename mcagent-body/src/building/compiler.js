@@ -3,6 +3,9 @@
 // Commit: 6b5cb37e396e14aa85cf92f7f3da2e34bb11f664
 // Copyright (c) 2026 Corey — licensed under MIT
 // Adapted for MC Agent (2026-12-20): TypeScript → CommonJS; types stripped; logic unchanged.
+// Adapted for MC Agent (2026-12-27): added ORIENTATION_ROTATION and compileOrientedDesign for region-anchored
+// builds with a facing direction; reuses upstream rotate() and createBlueprintPhases(), normalizes the
+// anchored corner to local 0,0,0 and re-hashes the oriented blueprint. Upstream compiler logic is unchanged.
 
 const { createHash } = require("node:crypto");
 const { BUILDING_SCHEMA_VERSION, BuildingDesignSchema } = require("./schema");
@@ -78,4 +81,65 @@ function createBlueprintPhases(operations, chunkSize = DEFAULT_BLUEPRINT_CHUNK_S
   return result;
 }
 
-module.exports = { BUILDING_COMPILER_VERSION, DEFAULT_BLUEPRINT_CHUNK_SIZE, compileBuildingDesign, createBlueprintPhases };
+/** Compass facing → rotation degrees understood by rotate() (north 0, east 90, south 180, west 270). */
+const ORIENTATION_ROTATION = Object.freeze({ north: 0, east: 90, south: 180, west: 270 });
+
+/**
+ * Compile a design for an anchor corner and orientation. The blueprint is first compiled in local space
+ * with the upstream compiler, rotated around the Y axis, then normalized so the operations occupy
+ * [0..width-1] x [0..height-1] x [0..length-1] relative to `origin` (the anchor's minimum corner).
+ */
+function compileOrientedDesign(design, origin, orientation = "north", limits = DEFAULT_BUILDING_LIMITS) {
+  const rotation = ORIENTATION_ROTATION[orientation];
+  if (rotation === undefined) throw new Error(`unknown orientation '${orientation}'`);
+  const local = { x: 0, y: 0, z: 0, dimension: origin.dimension };
+  const compiled = compileBuildingDesign(design, local, limits);
+  if (compiled.operations.length === 0) throw new Error("compiled design produced no operations");
+  const rotated = compiled.operations.map((op) => {
+    if (rotation === 0) return op;
+    const [x, z] = rotate(op.x, op.z, rotation, false);
+    return { ...op, x, y: op.y, z };
+  });
+  let minX = Infinity; let minY = Infinity; let minZ = Infinity;
+  let maxX = -Infinity; let maxY = -Infinity; let maxZ = -Infinity;
+  for (const op of rotated) {
+    minX = Math.min(minX, op.x); maxX = Math.max(maxX, op.x);
+    minY = Math.min(minY, op.y); maxY = Math.max(maxY, op.y);
+    minZ = Math.min(minZ, op.z); maxZ = Math.max(maxZ, op.z);
+  }
+  const operations = rotated.map((op, index) => {
+    const x = op.x - minX; const y = op.y - minY; const z = op.z - minZ;
+    return {
+      ...op,
+      id: `op-${String(index).padStart(5, "0")}`,
+      x,
+      y,
+      z,
+      absolute: { x: origin.x + x, y: origin.y + y, z: origin.z + z, dimension: origin.dimension },
+    };
+  });
+  const materials = {};
+  for (const op of operations) materials[op.material] = (materials[op.material] ?? 0) + 1;
+  const phases = createBlueprintPhases(operations);
+  const withoutHash = {
+    origin,
+    orientation,
+    operations,
+    phases,
+    estimates: { blocks: operations.length, materials },
+    footprint: { width: maxX - minX + 1, depth: maxZ - minZ + 1, height: maxY - minY + 1 },
+    compilerVersion: compiled.compilerVersion,
+    schemaVersion: compiled.schemaVersion,
+  };
+  const hash = createHash("sha256").update(JSON.stringify(withoutHash)).digest("hex");
+  return { ...withoutHash, hash };
+}
+
+module.exports = {
+  BUILDING_COMPILER_VERSION,
+  DEFAULT_BLUEPRINT_CHUNK_SIZE,
+  ORIENTATION_ROTATION,
+  compileBuildingDesign,
+  compileOrientedDesign,
+  createBlueprintPhases,
+};

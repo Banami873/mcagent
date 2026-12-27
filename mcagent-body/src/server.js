@@ -6,6 +6,7 @@
 const http = require('node:http');
 const { createSession } = require('./session');
 const { createTaskRuntime, parseCapabilities } = require('./tasks/runtime');
+const { listBlueprints } = require('./building/catalog');
 const { createFileLogger } = require('./log');
 
 const VERSION = '0.1.0';
@@ -206,7 +207,10 @@ function createHandler(session, options = {}) {
   }
 
   if (kernel) {
-    routes['GET /tasks/catalog'] = async () => ({ tasks: kernel.catalog() });
+    routes['GET /tasks/catalog'] = async () => ({
+      tasks: kernel.catalog(),
+      blueprints: await listBlueprints({ plansDir: options.buildPlansDir }),
+    });
     routes['GET /tasks/status'] = async () => {
       const status = kernel.status();
       return needs ? { ...status, needs: needs.list() } : status;
@@ -381,9 +385,11 @@ function main() {
     log,
   });
 
+  const buildPlansDir = process.env.MCAGENT_BUILD_PLANS_DIR || undefined;
   const taskRuntime = createTaskRuntime({
     session,
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
+    buildPlansDir,
   });
   // 常驻自保反射通过 getKernel 读取任务内核，威胁时在动作前抢占身体（停内核任务）。
   if (typeof session.bindKernel === 'function') session.bindKernel(taskRuntime.kernel);
@@ -391,7 +397,7 @@ function main() {
   // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
   session.capabilities = taskRuntime.capabilities;
   session.capabilityAct = taskRuntime.executor.act;
-  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, log });
+  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, log, buildPlansDir });
   server.listen(port, host, () => {
     log(`listening on http://${host}:${port} (version ${VERSION})`);
   });

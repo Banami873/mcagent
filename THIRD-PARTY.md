@@ -29,14 +29,17 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
   - `src/building/{schema,validation,compiler,templates,saved-plan,village}.ts`
   - `src/skills/{skill-library,terrain-project,reasons,utility,collect-resource,ensure-item,field-craft,gather-food,sleep,farm,light-home,night-shelter,organize-storage,delivery,defense,armor,death-recovery,branch-mine,develop-land,ensure-torches,expedition,tidy-home,bootstrap-survival}.ts`
   - `src/policy/{safety,action-boundary,combat,destructive-authorization,item-policy,protection}.ts`（仅作对照，权限判定仍以本项目 scope/审批/审计为准）
-- 不纳入：`src/agent`、`src/llm`、`src/memory`、`src/tools`、`src/dashboard`、`src/status`、`src/tui`、`src/observer`、`src/scorecard`、`src/triage`、`src/trace`、`src/index.ts`、`docs/`、`eval/`、`scripts/`。
+- 不纳入：`src/agent`、`src/llm`、`src/memory`、`src/tools`、`src/dashboard`、`src/status`、`src/tui`、`src/observer`、`src/scorecard`、`src/triage`、`src/trace`、`src/index.ts`、`docs/`、`eval/`、`scripts/`。（例外：`src/skills/base.ts` 的 `runDesignSlice`/`verifyDesignOperations` 等与 `src/minecraft/{world,inventory,movement}.ts` 的相关小函数已移植到 `src/building/slice.js`；未移植 BuildProjectManager/SQLite 项目持久层、创造模式与搭架寻路。）
 - 已纳入文件：
   - `mcagent-body/src/terrain/classification.js`（`src/terrain/classification.ts`）、`mcagent-body/test/terrain-classification.test.js`
   - `mcagent-body/src/terrain/geometry.js`（`src/terrain/geometry.ts`，删 owner/owner_front 锚点辅助）、`mcagent-body/test/terrain-geometry.test.js`
   - `mcagent-body/src/terrain/schema.js`（`src/terrain/schema.ts`）、`mcagent-body/test/terrain-schema.test.js`
   - `mcagent-body/src/terrain/verification.js`（`src/terrain/verification.ts`）、`mcagent-body/test/terrain-verification.test.js`
   - `mcagent-body/src/building/schema.js`（`src/building/schema.ts`）、`mcagent-body/src/building/validation.js`（`src/building/validation.ts`）、`mcagent-body/test/building-schema.test.js`
-  - `mcagent-body/src/building/compiler.js`（`src/building/compiler.ts`）、`mcagent-body/test/building-compiler.test.js`
+  - `mcagent-body/src/building/compiler.js`（`src/building/compiler.ts`）、`mcagent-body/test/building-compiler.test.js`；2026-12-27 追加 `ORIENTATION_ROTATION`/`compileOrientedDesign`（复用上游 `rotate`/`createBlueprintPhases`，归一化到锚点最小角并重算哈希，上游编译逻辑未改）
+  - `mcagent-body/src/building/templates.js`（`src/building/templates.ts`，导出模板枚举）、`village.js`（`src/building/village.ts`，未知种类抛错）、`saved-plan.js`（`src/building/saved-plan.ts`，拆出只读 `readSavedPlan` 供先取勘测 home）、`mcagent-body/src/minecraft/natural-blocks.js`（`src/minecraft/natural-blocks.ts`）
+  - `mcagent-body/src/building/slice.js`（`src/skills/base.ts` 的 `runDesignSlice`/`verifyDesignOperations` 等与 `src/minecraft/{world,inventory,movement}.ts` 相关小函数）：`bot` 改为 `ctx.act` + `inspect` 视图、原因码改为 MC Agent 命名、游标放 `ctx.shared`；省略创造模式/搭架寻路/清自己填充块
+  - `mcagent-body/src/building/catalog.js`、`mcagent-body/src/tasks/builtins/build-design.js` 为自写蓝图目录/任务外壳，`mcagent-body/test/{building-design,tasks-build-design}.test.js` 为自写测试
   - `mcagent-body/src/building/simple.js`（`src/tools/base.ts` 的 `simpleStructureDesign`/`preferredPlank`；金字塔层由空心环改为实心层，适配能力的实心依托规则）
   - `mcagent-body/src/terrain/flatten.js`（`src/skills/terrain-project.ts` 的整平预检与规划；支撑搜索只到授权区域下界）
   - 其余 M1/M2 的 `mcagent-body/src/primitives/*.js`、`src/skills/l2/index.js` 与 C3 的 `src/tasks/builtins/{terrain,build,craft}.js` 为依据生态包 API 与 Blockhead 模块划分**自行编写**的薄包装/任务外壳，未逐行复制 Blockhead 源码。

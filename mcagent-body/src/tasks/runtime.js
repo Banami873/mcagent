@@ -25,12 +25,12 @@ function parseCapabilities(raw) {
 }
 
 // 默认任务运行时：注册内置任务（move.to / inventory.unload / woodcut.gather /
-// terrain.flatten / build.structure / craft.item），原语按启用集合交给内核。
+// terrain.flatten / build.structure / build.design / craft.item），原语按启用集合交给内核。
 function createTaskRuntime(options = {}) {
   const session = options.session;
   if (!session) throw new Error('createTaskRuntime requires session');
   const registry = options.registry || createRegistry();
-  if (options.builtins !== false) registerBuiltinTasks(registry);
+  if (options.builtins !== false) registerBuiltinTasks(registry, { buildPlansDir: options.buildPlansDir });
   const capabilities = options.capabilities instanceof Set
     ? new Set(options.capabilities)
     : parseCapabilities(options.capabilities);

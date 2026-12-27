@@ -1720,3 +1720,12 @@
 - **测试**：`tests/test_focus_wiring.py`（专注事件回合断言保留 `mc_status`/`mc_observe`、专注块含白名单，新增普通回合丢弃 `[SILENT]` 与专注块白名单用例）、`tests/test_focus_turn.py`、`tests/test_focus.py`、`tests/test_autonomy.py`、`tests/test_autonomy_wiring.py`、`tests/test_tools.py` 共 102 项通过；未跑全量。
 - **未验证**：三处改动均未实机复测（普通回合 `[SILENT]` 丢弃、自主专注回合只读观察工具是否被模型正确使用、专注块白名单提示效果）；此前实机清单中的位置守护注入、致命失同步、心跳超时、专注上限/空转/mc_tell_user、目标追加 replan、工具隐藏离线路径仍未验证。
 - **提交与推送**：按服主指示修完 push（插件仓与本仓 `main` 一同推送）。
+
+### T8 蓝图地基：移植 Blockhead 蓝图模块与 `build.design`（2026-12-27）
+
+- **取舍**：服主否定手写蓝图/放置地基，要求导入完整功能；回滚全部手写改动后改为按锁定提交 `6b5cb37e` 移植 Blockhead 蓝图链路，保留许可声明。
+- **本仓改动**：新增 `src/building/{templates,village,saved-plan,slice,catalog}.js`、`src/minecraft/natural-blocks.js` 与任务 `src/tasks/builtins/build-design.js`；`compiler.js` 追加 `compileOrientedDesign`/`ORIENTATION_ROTATION`；`builtins/index.js`、`tasks/runtime.js` 注册任务；`server.js` 的 `/tasks/catalog` 附蓝图清单，`MCAGENT_BUILD_PLANS_DIR` 可覆盖勘测计划目录。
+- **行为**：语义参数只收 `region`、`kind:template|village|plan`、`template/village/plan`、可选 `scale/orientation/anchor`；模板/村庄按区域与朝向编译，基准 y 取占地中心地表（优先非树叶自然方块）；勘测计划固定在计划 `home` 建造并核对前置格；逐操作执行、逐块核对，缺料/场地被占/世界变化/未观察到/无依托等分别阻塞。`slice.js` 额外支持新提交越过“旧墙格已被后续 satisfied 替换门/窗”的格，否则重复提交会误报 `site_not_clear`。默认 64 格上限下 `cathedral`/`bridge` 模板与原版一样编译失败（`blueprint_too_large`）。
+- **插件改动**：`skills.py` 目录展示蓝图清单、`_resolve_task_scope` 对 `build.design` 解析地点型 `anchor`；`labels.py`/`notifications.py` 补标签与原因；`main.py` `mc_do` 说明；`tests/test_skills.py` 新增用例。
+- **测试**：`mcagent-body npm test` 468 passed / 0 failed（新增 `building-design`、`tasks-build-design` 等 14 项）；插件 pytest 全量通过（退出码 0）。
+- **未验证**：全部未实机（门/支撑列/清自然方块/取消与抢占续建/大蓝图耗时与 6 小时任务上限/真实地形基准均待隔离服实测）。

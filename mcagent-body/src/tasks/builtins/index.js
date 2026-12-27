@@ -5,6 +5,7 @@ const { registerInventoryUnload } = require('./inventory');
 const { registerWoodcutGather } = require('./woodcut');
 const { registerTerrainFlatten } = require('./terrain');
 const { registerBuildStructure } = require('./build');
+const { registerBuildDesign } = require('./build-design');
 const { registerCraftItem } = require('./craft');
 const { registerSmeltItem } = require('./smelt');
 const { registerMineCollect } = require('./mine');
@@ -15,12 +16,13 @@ const { registerEnsureItem } = require('./ensure');
 const { registerItemGive } = require('./give');
 const { registerPlaceStation } = require('./station');
 
-function registerBuiltinTasks(registry) {
+function registerBuiltinTasks(registry, options = {}) {
   registerMoveTo(registry);
   registerInventoryUnload(registry);
   registerWoodcutGather(registry);
   registerTerrainFlatten(registry);
   registerBuildStructure(registry);
+  registerBuildDesign(registry, options);
   registerCraftItem(registry);
   registerSmeltItem(registry);
   registerMineCollect(registry);
