@@ -119,7 +119,8 @@ class Session {
       pullbackMinDistance: options.pullbackMinDistance ?? PULLBACK_MIN_DISTANCE,
       pullbackJumpDistance: options.pullbackJumpDistance ?? PULLBACK_JUMP_DISTANCE,
       watchdogCheckMs: options.watchdogCheckMs ?? 1000,
-      watchdogTimeoutMs: options.watchdogTimeoutMs ?? 15000,
+      // 服务端 keepalive 约 15 秒一次，超时留 3 倍余量，避免正常空闲被误判卡死
+      watchdogTimeoutMs: options.watchdogTimeoutMs ?? 45000,
     };
     this.createBot = options.createBot; // 注入用：测试时传替身
     this.log = options.log || (() => {});
