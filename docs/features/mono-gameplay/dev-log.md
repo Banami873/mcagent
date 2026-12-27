@@ -1729,3 +1729,32 @@
 - **插件改动**：`skills.py` 目录展示蓝图清单、`_resolve_task_scope` 对 `build.design` 解析地点型 `anchor`；`labels.py`/`notifications.py` 补标签与原因；`main.py` `mc_do` 说明；`tests/test_skills.py` 新增用例。
 - **测试**：`mcagent-body npm test` 468 passed / 0 failed（新增 `building-design`、`tasks-build-design` 等 14 项）；插件 pytest 全量通过（退出码 0）。
 - **未验证**：全部未实机（门/支撑列/清自然方块/取消与抢占续建/大蓝图耗时与 6 小时任务上限/真实地形基准均待隔离服实测）。
+
+### 代码健康与一致性审查（2026-12-27）
+
+- **起因**：服主指出 `main.py` 4500 行、模组端描述过时，要求调研各类不统一、缺口、疏漏与矛盾并给方案。
+- **改动**：新增 `docs/features/mono-gameplay/CODE-AUDIT-2026-12-27.md`，只读代码核对，无业务代码改动。
+- **主要结论**：写入口闸门只有单向（单步写执行中提交任务或第二个单步写能并发通过）；`collect` 的 `confirmed` 只有 farm/livestock 消费，woodcut/mine 仍未读；三条通道路由三种回执形状；`mc_character` 26 动作与新工具重叠；中文任务名缺 `place.station`、原因文案缺 12 个枚举；`metadata.yaml` 与 `fabric.mod.json` 描述过时，`fabric-mod/README.md` 的 JDK 路径、单测数过期；`features.knowledge` 与 `limits.event_queue_max`/`max_inflight_requests` 是无消费者的预留项；根 README 任务数 15 对实际 17，TODO 与报告口径多处过期。
+- **方案**：第 0 步写占用登记，第 1 步让任务消费 `confirmed`，第 2 步元数据/配置/口径清理，第 3 步中文名称与原因映射单一来源，第 4 步按职责拆 `main.py`，第 5 步回执与 `mc_character` 入口统一。
+- **未验证**：无实机；未跑全量测试；`fabric-mod/README.md` 是否已在真实服务端运行过待服主确认。
+
+### 需求基线定稿与需求访谈（2026-12-27）
+
+- **起因**：服主确认差距审查的处置（`mc_character` 可删、`features.knowledge` 与两个 `limits` 预留参数要接入、`data/` 待定），并要求做一轮需求访谈、把整个项目的需求写入文档防漂移。
+- **改动**：新增 `docs/features/mono-gameplay/REQUIREMENTS-BASELINE.md`（项目需求基线，最高依据）；根 `README.md` 快速入口与 `AGENT.md` 文档节加入基线链接与冲突处理规则；`CODE-AUDIT-2026-12-27.md` 更新服主已定事项与 `mc_character` 退役改法。
+- **本轮确定的要点**：优先级为稳定可控 > 陪伴在场 > 能力覆盖 > 成本；长期目标 mono 可自设、服主可叫停；保留 `mc_do` 全部 11 个基本动作直达；用户新指令立即打断在途单步写；`mc_character` 旧动作按语义并入现有工具、不另开工具；知识库先接现成的游戏知识（配方/缺料/经验/按需联网），暂不纳入服主文档；只做单服单角色；完成需单测 + 隔离服实机证据 + 服主确认；治理采用单一基线 + 变更留痕；普通玩家可指挥基本动作与任务但限授权区域。
+- **未验证**：纯文档与流程约定，无代码改动、无测试可跑；正式生效需各文档后续按基线同步。
+
+### 施工工单文档（2026-12-27）
+
+- **起因**：服主决定先修与“智能高效”无关的审查问题，并要求给低价 AI 一份准确可照做的施工文档。
+- **改动**：新增 `docs/features/mono-gameplay/CONSTRUCTION-ORDERS-2026-12-27.md`。分两档：可直接派给低价 AI 的 C1（写入口双向占用，含 kernel/server 逐处改法与 2 个新测试）、C2（中文任务名与 11 个失败原因补全）、C3（元数据/配置描述/README/TODO 纯文字清理）；以及不派给低价 AI 的 M1（woodcut 消费 confirmed）、M2（L1 路由回执统一）、M3（knowledge 与 limits 接入）、M4（删除 mc_character 并迁移旧动作）、M5（拆 main.py/skills.py）。含派工提示词、验收命令、禁止事项。
+- **未验证**：工单内代码片段已对照当前源码锚点核对，但未实际执行施工与测试；`fabric-mod/README.md` 的“尚未在真实 26.3 服务端启动验证”待服主确认后另改。
+
+### 审查问题一次施工：写占用、拾取确认、回执统一、文档清理、知识库与限流接入、mc_character 退役、拆分辅助模块（2026-12-27 晚）
+
+- **起因**：服主决定不再外包给低价 AI，一次性完成 CODE-AUDIT 中与智能高效无关的修复（C1–C3、M1–M5）。
+- **mcagent-body**：内核加 `beginWrite/endWrite` 写占用，`admit` 对任务与写双向检查；`server.js` 12 个写路由与 `/l2/run` 写动作占位并在 finally 释放，成功回执统一 `{ok, reason, state}`；`woodcut.gather` 读 `collect.state.confirmed`，未确认重试一次仍失败则 `blocked collect_unconfirmed`；`l1-routes` 测试同步新回执。`npm test` 472 passed。
+- **插件**：`labels.py`/`notifications.py` 补 `place.station` 与 11 个失败原因中文、`collect_unconfirmed`；`metadata.yaml`、`_conf_schema.json`、`fabric.mod.json`、`fabric-mod/README.md`、根 README、TODO 过时文字更新；`player_client.py` 增加 `write_in_progress` 提示、`_unwrap_write` 与 `max_inflight_requests` 信号量；`main.py` 新增 `mc_knowledge`（features.knowledge，读数据目录 knowledge.json 快照，提供 recipe/missing/experience/remember）、自主事件入队受 `event_queue_max` 限制、`mc_do` 承接旧角色动作、`mc_focus_end` 扩展为长期目标入口（set/status/pause/resume/stop）、`mc_character` 不再注册为模型工具（方法保留为旧动作内部分发）；`skills.py` 顶层纯函数搬到 `skills_format.py`；`main.py` 顶层辅助搬到 `wake_queue.py`（479 行）、`mc_chat_flow.py`、`tool_args.py`、`tool_output.py`。`main.py` 4600+ → 约 4020 行，`skills.py` 3256 → 2850 行。
+- **验证**：新增/修改用例：`test_knowledge_wiring.py`、`test_player_client.py`、`test_tools.py`、`test_focus_wiring.py`、`test_autonomy_wiring.py`、`test_labels.py`、`test_task_notifications.py` 等定向 pytest 通过（详见回报）。未跑全量 pytest，未实机。
+- **未验证/遗留**：`fabric-mod/README.md` “尚未在真实 26.3 服务端启动验证”待服主确认；`knowledge.json` 数据未提供（工具按 fail-closed 返回无法确认）；`skills.py` 的 `CharacterSkills` 类内方法未进一步拆；`mc_character` 内部方法仍留在 `main.py` 作旧动作分发；实机与正式验收全部待服主。
