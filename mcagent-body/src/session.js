@@ -17,6 +17,11 @@ const STUCK_CHECK_MS = 250;
 const STUCK_WINDOW_MS = 5000;
 const STUCK_MIN_PROGRESS = 0.4;
 const MAX_REPLANS = 2;
+// 服务端拉回快速失败：2.5 秒内出现 3 次位置回退/跳变即判异常，不等 5 秒卡住窗口。
+const PULLBACK_WINDOW_MS = 2500;
+const PULLBACK_THRESHOLD = 3;
+const PULLBACK_MIN_DISTANCE = 1.0;
+const PULLBACK_JUMP_DISTANCE = 3.0;
 // 寻路避让方块：减速/伤害方块，不穿过（主寻路与采集寻路共用）。
 const AVOID_BLOCK_NAMES = ['sweet_berry_bush', 'powder_snow', 'cactus', 'magma_block'];
 const WATER_LIQUID_COST = 200;
@@ -108,6 +113,10 @@ class Session {
       stuckWindowMs: options.stuckWindowMs ?? STUCK_WINDOW_MS,
       stuckMinProgress: options.stuckMinProgress ?? STUCK_MIN_PROGRESS,
       maxReplans: options.maxReplans ?? MAX_REPLANS,
+      pullbackWindowMs: options.pullbackWindowMs ?? PULLBACK_WINDOW_MS,
+      pullbackThreshold: options.pullbackThreshold ?? PULLBACK_THRESHOLD,
+      pullbackMinDistance: options.pullbackMinDistance ?? PULLBACK_MIN_DISTANCE,
+      pullbackJumpDistance: options.pullbackJumpDistance ?? PULLBACK_JUMP_DISTANCE,
     };
     this.createBot = options.createBot; // 注入用：测试时传替身
     this.log = options.log || (() => {});
@@ -906,6 +915,8 @@ class Session {
       let unstuckCount = 0;
       let pathTimeouts = 0;
       const stuck = { anchor: null, since: 0 };
+      // 服务端拉回监测：记录最近一次采样位置与水平移动方向，统计窗口内的回退/跳变次数。
+      const pullback = { lastPos: null, lastDir: null, times: [] };
 
       const clearTimers = () => {
         clearTimeout(timer);
@@ -914,6 +925,7 @@ class Session {
         if (typeof bot.removeListener === 'function') {
           bot.removeListener('goal_reached', onGoalReached);
           bot.removeListener('path_update', onPathUpdate);
+          bot.removeListener('physicsTick', onPhysicsTick);
         }
       };
       const restoreSprint = () => {
@@ -948,6 +960,54 @@ class Session {
         const p = bot.entity && bot.entity.position;
         stuck.anchor = p ? { x: p.x, y: p.y, z: p.z } : null;
         stuck.since = Date.now();
+        pullback.lastPos = p ? { x: p.x, y: p.y, z: p.z } : null;
+        pullback.lastDir = null;
+      };
+
+      const onPhysicsTick = () => {
+        if (settled) return;
+        const p = bot.entity && bot.entity.position;
+        if (!p) return;
+        if (!pullback.lastPos) {
+          pullback.lastPos = { x: p.x, y: p.y, z: p.z };
+          return;
+        }
+        const dx = p.x - pullback.lastPos.x;
+        const dy = p.y - pullback.lastPos.y;
+        const dz = p.z - pullback.lastPos.z;
+        pullback.lastPos = { x: p.x, y: p.y, z: p.z };
+        const hd = Math.hypot(dx, dz);
+        const dist = Math.hypot(dx, dy, dz);
+        let pulled = false;
+        // 相对上一拍前进方向明显回退（单帧横向位移 ≥ pullbackMinDistance）。
+        if (hd >= tuning.pullbackMinDistance && pullback.lastDir) {
+          const dot = dx * pullback.lastDir.x + dz * pullback.lastDir.z;
+          if (dot <= -0.5 * hd) pulled = true;
+        }
+        // 单帧大跳变（传送/校正）；排除纯自由落体（横向很小且向下）。
+        if (!pulled && dist >= tuning.pullbackJumpDistance
+          && (hd >= tuning.pullbackMinDistance || dy > 0)) {
+          pulled = true;
+        }
+        if (pulled) {
+          const now = Date.now();
+          pullback.times = pullback.times.filter((t) => now - t <= tuning.pullbackWindowMs);
+          pullback.times.push(now);
+          pullback.lastDir = null;
+          if (pullback.times.length >= tuning.pullbackThreshold) {
+            const distance = trueDistance();
+            this.log(`move aborted: server pullback x${pullback.times.length} within ${tuning.pullbackWindowMs}ms`);
+            finish('stuck', {
+              distance: distance === null ? null : round(distance),
+              replans,
+              reason: 'server_pullback',
+              pullbacks: pullback.times.length,
+            });
+            this.stop();
+          }
+          return;
+        }
+        if (hd > 0.05) pullback.lastDir = { x: dx / hd, z: dz / hd };
       };
 
       // pathfinder.setGoal 会 resetPath → clearControlStates，因此每次设目标后都要重设潜行。
@@ -1052,6 +1112,7 @@ class Session {
       try {
         bot.on('goal_reached', onGoalReached);
         if (typeof bot.on === 'function') bot.on('path_update', onPathUpdate);
+        if (typeof bot.on === 'function') bot.on('physicsTick', onPhysicsTick);
         timer = setTimeout(() => {
           const distance = trueDistance();
           finish('timeout', { distance: distance === null ? null : round(distance), replans });

@@ -720,3 +720,74 @@ test('寻路配置：主寻路与采集寻路避让四类方块、抬高水代�
   assert.equal(setMovementsCalls.length, 1);
   assert.equal(setMovementsCalls[0], session.movements);
 });
+
+test('服务端拉回快速失败：窗口内 3 次回退即返回 stuck/server_pullback 并停止寻路', async () => {
+  const { session, bots } = makeSession({}, {
+    pullbackWindowMs: 2500,
+    pullbackThreshold: 3,
+    pullbackMinDistance: 1,
+  });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.entity.position = { x: 0, y: 64, z: 0 };
+  const p = session.move({ x: 100, y: 64, z: 0, range: 1, timeout_ms: 5000, request_id: 'pb' });
+  const tick = (x) => {
+    bot.entity.position = { x, y: 64, z: 0 };
+    bot.emit('physicsTick');
+  };
+  tick(0.5); // 建立前进方向 +x
+  tick(-0.8); // 回退 1.3 格 → 第 1 次
+  tick(-0.3);
+  tick(-1.8); // 回退 1.5 格 → 第 2 次
+  tick(-1.3);
+  tick(-2.8); // 回退 1.5 格 → 第 3 次，触发快速失败
+  const res = await p;
+  assert.equal(res.result, 'stuck');
+  assert.equal(res.reason, 'server_pullback');
+  assert.equal(res.pullbacks, 3);
+  assert.ok(res.elapsed_ms < 1000, `应快速失败，实际 ${res.elapsed_ms}ms`);
+  assert.equal(session.motion, null);
+  assert.equal(bot.pathfinder.stopCalls, 1);
+  assert.equal(bot.pathfinder.setGoalCalls.at(-1), null);
+  assert.equal(bot.listenerCount('physicsTick'), 0);
+  assert.equal(bot.listenerCount('goal_reached'), 0);
+  assert.equal(bot.listenerCount('path_update'), 0);
+});
+
+test('拉回监测不误判正常移动：前进、转向、下落不触发失败', async () => {
+  const { session, bots } = makeSession({}, {
+    pullbackWindowMs: 2500,
+    pullbackThreshold: 3,
+  });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  let settled = null;
+  const p = session.move({ x: 100, y: 64, z: 0, range: 1, timeout_ms: 5000, request_id: 'ok' });
+  p.then((r) => { settled = r; });
+  let x = 0;
+  let y = 64;
+  for (let i = 0; i < 10; i += 1) {
+    x += 0.25;
+    bot.entity.position = { x, y, z: 0 };
+    bot.emit('physicsTick');
+  }
+  y -= 2; // 自由落体一帧，不算拉回
+  bot.entity.position = { x, y, z: 0 };
+  bot.emit('physicsTick');
+  for (let i = 0; i < 10; i += 1) {
+    x += 0.25;
+    bot.entity.position = { x, y, z: 0 };
+    bot.emit('physicsTick');
+  }
+  x -= 0.3; // 正常小幅折返
+  bot.entity.position = { x, y, z: 0 };
+  bot.emit('physicsTick');
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(settled, null, '正常移动不得被判拉回失败');
+  session.stop();
+  const res = await p;
+  assert.equal(res.result, 'stopped');
+  assert.equal(bot.listenerCount('physicsTick'), 0);
+});
