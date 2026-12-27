@@ -6,7 +6,7 @@
 const { sanitizeContainer } = require('./primitives/item_compat');
 const { createSelfDefense } = require('./self_defense');
 const { HAZARD_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
-const { inspectEntity, repairEntity, createRecoveryArbiter, RECOVERY_PRIORITIES } = require('./resilience');
+const { inspectEntity, repairEntity, describeAttacker, createRecoveryArbiter, RECOVERY_PRIORITIES } = require('./resilience');
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
@@ -140,6 +140,13 @@ class Session {
       restarts: 0,
     };
     this.watchdogTimer = null;
+    // 被玩家/实体攻击记录：默认只记录与写日志，playerAttackReaction='evade' 时交给自保反射避让。
+    this.playerAttackReaction = options.playerAttackReaction === 'evade' ? 'evade' : 'record';
+    this.playerAttackWindowMs = options.playerAttackWindowMs ?? 8000;
+    this.attackCount = 0;
+    this.playerAttackCount = 0;
+    this.lastAttack = null;
+    this.recentAttacks = [];
 
     this.bot = null;
     this.state = 'idle'; // idle | connecting | connected | disconnected | quit
@@ -191,6 +198,7 @@ class Session {
           criticalHealth: options.selfDefenseCriticalHealth,
           lowOxygen: options.selfDefenseLowOxygen,
           resumeDelayMs: options.selfDefenseResumeDelayMs,
+          playerAttackWindowMs: options.playerAttackWindowMs,
           counterAttack: options.selfDefenseCounterAttack,
           attackTimeoutMs: options.selfDefenseAttackTimeoutMs,
           leashRadius: options.selfDefenseLeashRadius,
@@ -354,6 +362,11 @@ class Session {
     bot.on('error', (err) => {
       if (this.bot !== bot) return;
       this.disconnectReason = `error:${err && err.message ? err.message : String(err)}`;
+    });
+
+    bot.on('entityHurt', (entity, source) => {
+      if (this.bot !== bot) return;
+      this._onEntityHurt(bot, entity, source);
     });
 
     bot.on('kicked', (reason) => {
@@ -576,6 +589,34 @@ class Session {
       }
     } catch (_) {
       // ignore
+    }
+  }
+
+  // 被攻击记录：只认自己受击（entity 是 bot.entity），攻击者按 source 实体提取；环境伤害记 null。
+  _onEntityHurt(bot, entity, source) {
+    const self = bot && bot.entity;
+    if (!self || !entity) return;
+    const same = entity === self
+      || (entity.id !== undefined && entity.id !== null && self.id !== undefined && entity.id === self.id);
+    if (!same) return;
+    this._noteHeartbeat();
+    const attacker = describeAttacker(bot, source);
+    const now = Date.now();
+    const entry = { ts: now, attacker, health: num(bot.health) };
+    this.attackCount += 1;
+    if (attacker && attacker.is_player) this.playerAttackCount += 1;
+    this.lastAttack = entry;
+    this.recentAttacks.push(entry);
+    if (this.recentAttacks.length > 20) this.recentAttacks.shift();
+    if (attacker && attacker.is_player) {
+      this.log(`attacked by player ${attacker.name}${attacker.id !== null ? `#${attacker.id}` : ''}`);
+      if (this.playerAttackReaction === 'evade' && this.selfDefense) {
+        this.selfDefense.notePlayerAttack(attacker);
+      }
+    } else if (attacker) {
+      this.log(`hurt by ${attacker.name}${attacker.id !== null ? `#${attacker.id}` : ''}`);
+    } else {
+      this.log('hurt by unknown source');
     }
   }
 
@@ -839,6 +880,10 @@ class Session {
       repair_count: this.repairCount,
       watchdog: this._watchdogView(),
       recovery: this.recovery.status(),
+      attack_count: this.attackCount,
+      player_attack_count: this.playerAttackCount,
+      last_attack: this.lastAttack,
+      recent_attacks: this.recentAttacks.slice(-10),
       last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
       self_defense_paused: this.selfDefense ? this.selfDefense.status().paused : null,
       last_self_defense_resume: this.selfDefense ? this.selfDefense.status().last_resume : null,

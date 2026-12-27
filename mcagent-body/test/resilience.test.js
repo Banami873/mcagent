@@ -5,6 +5,7 @@ const assert = require('node:assert');
 const {
   inspectEntity,
   repairEntity,
+  describeAttacker,
   createRecoveryArbiter,
   RECOVERY_PRIORITIES,
 } = require('../src/resilience');
@@ -15,7 +16,7 @@ function fakeClient() {
   return {
     on(event, fn) { listeners.set(event, [...(listeners.get(event) || []), fn]); },
     removeListener(event, fn) { listeners.set(event, (listeners.get(event) || []).filter((f) => f !== fn)); },
-    emit(event, arg) { for (const fn of [...(listeners.get(event) || [])]) fn(arg); },
+    emit(event, ...args) { for (const fn of [...(listeners.get(event) || [])]) fn(...args); },
     listenerCount(event) { return (listeners.get(event) || []).length; },
   };
 }
@@ -55,7 +56,7 @@ function fakeBot(extra = {}) {
     once(event, fn) { add(event, fn, true); },
     on(event, fn) { add(event, fn, false); },
     removeListener(event, fn) { remove(event, fn); },
-    emit(event, arg) { for (const fn of [...(listeners.get(event) || [])]) fn(arg); },
+    emit(event, ...args) { for (const fn of [...(listeners.get(event) || [])]) fn(...args); },
     listenerCount(event) { return (listeners.get(event) || []).length; },
     ...extra,
   };
@@ -235,6 +236,97 @@ test('看门狗：死亡状态记 dead，不触发位置修复或重连', () => 
   assert.equal(session.status().state, 'connected');
   assert.equal(session.repairCount, 0);
   session.quit();
+});
+
+test('describeAttacker 识别玩家来源（username 或 players 映射），敌对生物与环境伤害区分', () => {
+  const bot = {
+    players: {
+      Tester: { username: 'Tester', entity: { id: 9, name: 'Tester', type: 'player', position: { x: 1, y: 64, z: 2 } } },
+    },
+  };
+  const direct = describeAttacker(bot, { id: 9, username: 'Tester', type: 'player', position: { x: 1, y: 64, z: 2 } });
+  assert.equal(direct.is_player, true);
+  assert.equal(direct.name, 'Tester');
+  assert.deepEqual(direct.position, { x: 1, y: 64, z: 2 });
+
+  const mapped = describeAttacker(bot, bot.players.Tester.entity);
+  assert.equal(mapped.is_player, true);
+  assert.equal(mapped.name, 'Tester');
+
+  const zombie = describeAttacker(bot, { id: 5, name: 'zombie', type: 'mob', position: { x: 3, y: 64, z: 0 } });
+  assert.equal(zombie.is_player, false);
+  assert.equal(zombie.name, 'zombie');
+
+  assert.equal(describeAttacker(bot, null), null);
+  assert.equal(describeAttacker(bot, undefined), null);
+});
+
+test('被玩家攻击记录攻击者与时间到状态和日志，不改变默认行为', () => {
+  const { session, bots, logs } = makeSession({}, { watchdogCheckMs: 1000 });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  const attacker = { id: 9, username: 'Tester', type: 'player', position: { x: 3, y: 64, z: 0 } };
+  bot.health = 16;
+  bot.emit('entityHurt', bot.entity, attacker);
+  let st = session.status();
+  assert.equal(st.attack_count, 1);
+  assert.equal(st.player_attack_count, 1);
+  assert.equal(st.last_attack.attacker.name, 'Tester');
+  assert.equal(st.last_attack.attacker.is_player, true);
+  assert.equal(st.last_attack.health, 16);
+  assert.equal(typeof st.last_attack.ts, 'number');
+  assert.equal(st.recent_attacks.length, 1);
+  assert.ok(logs.some((line) => line.includes('attacked by player Tester#9')));
+
+  // 非自己受击（其他实体被打）不记录
+  bot.emit('entityHurt', { id: 99 }, attacker);
+  assert.equal(session.status().attack_count, 1);
+
+  // 生物攻击记录但不计入玩家攻击
+  bot.emit('entityHurt', bot.entity, { id: 5, name: 'zombie', type: 'mob', position: { x: 2, y: 64, z: 0 } });
+  st = session.status();
+  assert.equal(st.attack_count, 2);
+  assert.equal(st.player_attack_count, 1);
+  assert.equal(st.last_attack.attacker.is_player, false);
+  assert.ok(logs.some((line) => line.includes('hurt by zombie#5')));
+
+  // 环境伤害（无 source）只记时间与血量
+  bot.emit('entityHurt', bot.entity, undefined);
+  st = session.status();
+  assert.equal(st.attack_count, 3);
+  assert.equal(st.last_attack.attacker, null);
+  assert.ok(logs.some((line) => line.includes('hurt by unknown source')));
+  session.quit();
+});
+
+test('被玩家攻击可选避让：默认只记录，evade 时交给自保反射远离攻击者', async () => {
+  const record = makeSession({}, { watchdogCheckMs: 1000 });
+  record.session.start();
+  record.bots[0].emit('spawn');
+  const attacker = { id: 9, username: 'Tester', type: 'player', position: { x: 5, y: 64, z: 0 } };
+  record.bots[0].emit('entityHurt', record.bots[0].entity, attacker);
+  assert.equal(await record.session.selfDefense.tick(), null, '默认记录模式不触发避让');
+  record.session.quit();
+
+  const evade = makeSession({}, {
+    watchdogCheckMs: 1000,
+    playerAttackReaction: 'evade',
+    selfDefenseCheckMs: 60000,
+  });
+  evade.session.start();
+  const bot = evade.bots[0];
+  bot.emit('spawn');
+  bot.emit('entityHurt', bot.entity, attacker);
+  const res = await evade.session.selfDefense.tick();
+  assert.ok(res, 'evade 模式应触发避让');
+  assert.equal(res.reason, 'attacked_by_player');
+  assert.equal(res.level, 'defense');
+  assert.equal(res.nearest.name, 'Tester');
+  assert.ok(res.target.x < 0, '应向远离攻击者（+x）的方向撤离');
+  assert.equal(evade.session.status().last_attack.attacker.name, 'Tester');
+  evade.session.stop();
+  evade.session.quit();
 });
 
 test('恢复仲裁：死亡持有最高优先级，重生后释放', () => {

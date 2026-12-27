@@ -374,6 +374,9 @@ function main() {
     selfDefenseLeashRadius: envNumber('MCAGENT_SELF_DEFENSE_LEASH_RADIUS'),
     selfDefenseAttackRetryMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS'),
     selfDefenseWeapon: process.env.MCAGENT_SELF_DEFENSE_WEAPON || undefined,
+    // 被玩家攻击默认只记录；设为 evade 时交给自保反射避让（不反击、不绕过权限）。
+    playerAttackReaction: process.env.MCAGENT_PLAYER_ATTACK_REACTION || undefined,
+    playerAttackWindowMs: envNumber('MCAGENT_PLAYER_ATTACK_WINDOW_MS'),
     createBot,
     log,
   });

@@ -278,6 +278,42 @@ function createRecoveryArbiter(options = {}) {
   return { acquire, release, releaseAll, record, status };
 }
 
+function roundCoord(v) {
+  return Number(v.toFixed(2));
+}
+
+// 从受击事件的 source 实体提取攻击者信息；玩家按 username / players 映射识别，环境伤害返回 null。
+function describeAttacker(bot, source) {
+  if (!source || typeof source !== 'object') return null;
+  const players = bot && bot.players && typeof bot.players === 'object' ? bot.players : {};
+  let playerName = null;
+  if (typeof source.username === 'string' && source.username) playerName = source.username;
+  if (!playerName) {
+    for (const [name, pl] of Object.entries(players)) {
+      if (!pl) continue;
+      if (pl.entity === source || (source.id !== undefined && source.id !== null
+        && pl.entity && pl.entity.id !== undefined && pl.entity.id === source.id)) {
+        playerName = name;
+        break;
+      }
+    }
+  }
+  const isPlayer = Boolean(playerName || source.type === 'player');
+  if (!playerName && isPlayer) playerName = source.name || source.displayName || 'unknown';
+  const name = playerName || source.name || source.displayName || 'unknown';
+  const pos = source.position;
+  const position = pos && [pos.x, pos.y, pos.z].every(isFiniteNumber)
+    ? { x: roundCoord(pos.x), y: roundCoord(pos.y), z: roundCoord(pos.z) }
+    : null;
+  return {
+    id: source.id ?? null,
+    name: String(name),
+    type: source.type || null,
+    is_player: isPlayer,
+    position,
+  };
+}
+
 module.exports = {
   RECOVERY_PRIORITIES,
   DEFAULT_WORLD_LIMIT,
@@ -285,5 +321,6 @@ module.exports = {
   DEFAULT_MAX_Y,
   inspectEntity,
   repairEntity,
+  describeAttacker,
   createRecoveryArbiter,
 };
