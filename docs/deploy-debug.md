@@ -71,7 +71,7 @@ node testkit/cli.js server-stop
 MCAGENT_CAPABILITIES="move,follow,flee,swim,walk_through_door,turn,shield,interact,inventory,sort,equip,toss,eat,scan,dig,place,collect,attack,select_tool,look_at,inspect,craft,smelt,container_open,container_take,container_put,container_close,crop_state,till,plant,entities,feed_animal,shear,craft_plan,give_item" node src/server.js
 ```
 
-默认连 `127.0.0.1:25575`、角色 `Mono_official`、版本 `26.3`、HTTP `127.0.0.1:8765`；可用 `MC_HOST`、`MC_PORT`、`MC_USERNAME`、`BODY_PORT` 等覆盖。启动后先核对：
+默认连 `127.0.0.1:25575`、角色 `Mono_official`、版本 `26.3`、HTTP `127.0.0.1:8765`；可用 `MC_HOST`、`MC_PORT`、`MC_USERNAME`、`BODY_PORT` 等覆盖。需要进程监督时改用 `npm run start:supervised`（`node src/supervisor.js`），异常退出按退避重启，可用 `MCAGENT_SUPERVISOR_DELAYS_MS`、`MCAGENT_SUPERVISOR_STABLE_MS`、`MCAGENT_SUPERVISOR_MAX_RESTARTS` 调整；被玩家攻击默认只记录，设 `MCAGENT_PLAYER_ATTACK_REACTION=evade` 交给自保避让（见 `docs/features/mono-gameplay/BODY-RESILIENCE.md`）。启动后先核对：
 
 ```bash
 curl -s http://127.0.0.1:8765/health

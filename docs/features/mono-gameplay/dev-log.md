@@ -1649,3 +1649,12 @@
 - **未验证**：跨容器多趟与缺料/满箱负例（上一批导入冒烟已覆盖）；经插件对话端到端提交这三个任务。
 - **证据**：`evidence/wp5-prereq-smoke-2026-12-27/README.md` 与 `results.json`；更新 `UNIFIED-DESIGN-2026-12-27.md` 第 4 节表、5.1 与第 7 节，`EXECUTION-PLAN-2026-12-27.md` WP5 状态。
 - **收尾**：测试平台、箱子、熔炉、铁矿已 `fill ... air` 清除，掉落物清理，角色背包清空并 tp 回 `(-44.5,72,10.5)`。
+
+### 身体韧性（2026-12-27）
+
+- **起因**：`UNIFIED-DESIGN-2026-12-27.md` 第 7 节第 7 条与 `REFERENCE-STUDY-2026-12-27.md`：连接还在但位置 NaN、实体失效或长时间无服务端消息时角色会假在线；死亡、位置修复、看门狗、自保与任务抢占缺少统一恢复出口；sidecar 进程意外退出没有监督重启；被玩家攻击没有记录。
+- **改动**（根仓 `mcagent-body`，分支 `work/wp7-resilience`）：新增 `src/resilience.js`（实体状态检查与位置/朝向/速度修复、恢复仲裁优先级与历史）与 `src/supervisor.js`（子进程监督，退避 1/2/4/8/16/30 秒、稳定 60 秒重置、可配最大重启次数）；`src/session.js` 接入最近合法位置/重生点修复锚点、移动/跟随/走位入口位置守卫（失败返回 `invalid_position` 409）、每秒存活看门狗（idle/offline/dead/alive/invalid/stalled，包监听心跳超时 45 秒后按既有退避重连）、`entityHurt` 受击记录（最近 20 条，默认只记录，`MCAGENT_PLAYER_ATTACK_REACTION=evade` 交给自保防御级避让）；`src/self_defense.js` 接入恢复仲裁与玩家避让窗口；`src/server.js` 透传环境变量并映射 409；`package.json` 新增 `start:supervised`。
+- **文档**：新增 `BODY-RESILIENCE.md`；更新 `UNIFIED-DESIGN-2026-12-27.md` 状态/第 7 节/相关文档、`EXECUTION-PLAN-2026-12-27.md` WP7、`deploy-debug.md` 3.2。
+- **测试**：`resilience/supervisor/session/self-defense/server/l1-motion/l2-actions/capabilities/primitives/tasks-kernel/tasks-routes` 共 214 项通过（未跑全量）。
+- **提交**：根仓 `b72bc76`/`7359878`/`4782aba`/`c79e7c9`/`c3029c7`/`78a95a4`，合并 `15fb3d1`；未 push。
+- **未验证**：实机复测（真实 mineflayer 的受击事件、包监听心跳与位置重置效果、看门狗阈值）；进程监督未实机演练；WP5 及之后尚未开工。
