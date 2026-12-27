@@ -42,3 +42,14 @@
 - 写占用双向闸门在公屏自然语言路径下只观察到“不打断”，没有构造出“第二个写被 409 拒绝”的对话场景；接口级 `TURN while moving -> 409 write_in_progress` 已单独验证过（`/move` 在途时 `POST /turn` 返回 409）。
 - 箱柜 open/take、砍树任务、`offline/online` 未测（区域未覆盖且破坏性）。
 - 模型 429 限额与 AstrBot 会话冲突是外部/上层问题，未见本轮插件代码改动引起；需服主决定换 Key/提额度或清会话。
+
+## 补充：黑名单复测（18:10–18:16）
+
+服主把 `player_client.regions` 置空、`regions_whitelist=false` 并重载后，继续用自然语言测试。
+
+- **mc_do 未知动作提示补全**（插件 `f0bba0d`）：提示里“可用动作”后追加“可用角色动作：status、inventory、sort_inventory、say、go、turn、swim、shield、commission、toss、interact、follow、flee、stop、offline、online”；角色动作常量收归 `mcagent/skills.py`，`main.py` 改为导入。`test_skills.py`、`test_tools.py` 通过；插件已热重载。
+- **黑名单模式单步写/交互原先未生效**（实测）：配置为黑名单后，`mc_do(dig_block)` 仍返回“不在已登记授权区域内（已登记区域：无）”。原因：`_region_scope_for_point` 只做白名单判定，忽略 `regions_whitelist=False`。
+  - 修复（插件 `4d1cc93`、`f12cde0`）：黑名单模式下目标落在已登记禁区则拒绝（“位于禁区 X 内（黑名单模式）”），否则放行；因执行层 `assertWritable` 仍要求非空 scope.regions，对放行点下发只含目标格的最小区域 `blacklist_point`（min=max=目标格）。新增测试 `test_blacklist_mode_l2_point_allows_outside_and_rejects_forbidden`；`test_skills.py` 通过并已重载。
+- **挖方块复测通过**：18:12:13 Tester“请你把脚边那块草方块挖掉，挖完告诉我”→ 18:12:22 `mc_do(dig_block, -292,63,350)` → 返回“已挖掉方块 -292,63,350 {block:{after:"air",before:"grass_block"}}”→ 18:12:27 公屏回复“挖掉了 / 脚边那块草方块没了 / 现在脚下是个坑”。
+- **开箱测试失败（卡在找不到箱子坐标）**：18:13:07 Tester“找一下附近最近的箱子，打开看看里面有什么，看完关上”。18:13:27 起模型反复猜坐标 `mc_do(open, …)`：(-288,64,349) air、(-288,63,349) grass_block、(-288,64,350) air、(-293,64,347) grass_block、(-294,65,344) air、(-290,64,352) air…全部返回“方块 X 不是可打开的容器或站点”；期间 `go_to(-288,64,349)`、`observe(block=chest, radius=16)`。`mc_observe` 只给“可见方块（半径 16 格，只看 chest，共 1 种）：chest ×7（最近 2.2 格）”，**不给方块坐标**。直到 18:16 仍无最终回复（已超过 2 分 50 秒，Tester 已退出）。另每次 `observe` 后等下一轮模型调用出现 50 秒级间隔，日志显示 18:13:57 又从 deepseek-flash 回退到 glm-5.3。
+- **结论**：黑名单模式下挖方块已打通；打开容器/取物的自然语言路径被“观察结果没有方块坐标、open 必须精确坐标”卡死，属能力缺口而非配置问题。可选改法：在 `mc_observe(block=...)` 结果里给出最近若干方块的坐标，或暴露确定性的“找最近方块”动作供模型调用。

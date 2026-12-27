@@ -1779,3 +1779,9 @@
 - **问题**：1）模型请求频发 429 TPM 限额并回退 glm-5.3，单轮 16–50 秒；2）AstrBot 会话历史残留 41 条 `mc_character` 导致模型持续调用已删工具，`mc_do` 未知动作提示未列角色动作；3）新指令不打断在途单步写（需求基线已定、本轮未实现）；4）两次 AstrBot 内部错误原文发到 MC 公屏（Conversation changed / Assistant response was not acknowledged）；5）镜像世界授权区域配置过期。
 - **证据**：`docs/features/mono-gameplay/evidence/mirror-verify-2026-12-27/README.md`。
 - **未验证**：`mc_knowledge`（features.knowledge=false 且无快照）、箱柜与砍树任务、offline/online、公屏自然语言下的“第二个写被 409 拒”场景；token 限额与会话冲突属上层/外部问题，未改代码。
+
+### 黑名单复测与两处修复（2026-12-27 18:10–18:16）
+
+- **改动**：`f0bba0d` 给 `mc_do` 未知动作提示追加角色动作清单（`ROLE_ACTION_NAMES` 常量收归 skills 模块）；`4d1cc93`/`f12cde0` 修复黑名单模式单步写/交互：`_region_scope_for_point` 原先忽略 `regions_whitelist=False`，现按禁区拒绝、禁区外放行并下发只含目标格的 `blacklist_point` 最小区域以满足侧车 fail-closed。`test_skills.py`、`test_tools.py` 通过，插件已两次热重载。
+- **实机**：黑名单下自然语言挖方块成功（18:12:22 已挖掉 -292,63,350 grass_block→air，14 秒回应）。
+- **新发现**：自然语言“找最近箱子打开看看”失败——`mc_observe(block=chest)` 只报“chest ×7（最近 2.2 格）”不给坐标，模型只能猜坐标反复 open 报“方块 air/grass_block 不是可打开的容器”，持续近 3 分钟无结论；且每轮 observe 后出现 50 秒级等待（模型 429 限额频繁回退 glm-5.3）。属能力/输出缺口，待服主决定是否在观察结果里给出方块坐标或暴露找方块动作。
