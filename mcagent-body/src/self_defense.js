@@ -593,12 +593,15 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const controller = new AbortController();
     const weaponName = cfg.weapon || (engagement && engagement.weapon) || null;
     const weapon = weaponName ? { name: weaponName, power: weaponPowerOf(weaponName) } : null;
+    // 能打赢且在警戒圈内：目标超出牵引半径也要上前打，按当前距离放开攻击/牵引范围（上限 8）。
+    const attackRange = Math.min(8, Math.max(cfg.leashRadius, Math.ceil(target.distance) + 1));
     const handle = {
       controller,
       anchor: { x: p.x, y: p.y, z: p.z },
       target: { id: target.id, name: target.name },
       startedAt: nowMs,
       weapon,
+      leashRadius: attackRange,
     };
     attacking = handle;
     const run = async () => {
@@ -613,7 +616,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       // meta.scope 传原始 scope：能力执行器 act 内部会 normalizeScope 成 attackRange 等字段。
       return act('attack', { entity_id: target.id, timeout_ms: cfg.attackTimeoutMs }, {
         signal: controller.signal,
-        scope: { attack_range: cfg.leashRadius },
+        scope: { attack_range: handle.leashRadius },
       });
     };
     Promise.resolve()
@@ -708,7 +711,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         abortCounterAttack('escalation');
       } else if (engagementNow && !engagementNow.engage) {
         abortCounterAttack('outmatched');
-      } else if (bot.entity && bot.entity.position && distance3(bot.entity.position, attacking.anchor) > cfg.leashRadius) {
+      } else if (bot.entity && bot.entity.position && distance3(bot.entity.position, attacking.anchor) > attacking.leashRadius) {
         abortCounterAttack('leash');
       }
     }
@@ -787,7 +790,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       && threat.reason === 'hostile_nearby'
       && threat.nearest
       && threat.nearest.id !== undefined && threat.nearest.id !== null
-      && threat.nearest.distance <= cfg.leashRadius
+      && threat.nearest.distance <= cfg.hostileRadius
       && nowMs >= attackCooldownUntil
       && engagement
       && engagement.engage === true;

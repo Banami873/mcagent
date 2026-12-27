@@ -889,7 +889,7 @@ test('自动反击：攻击超时（目标仍存活）回退撤离并记录 outc
   assert.equal(session.calls.move.length, 1, '超时后回退撤离');
 });
 
-test('自动反击：目标超出牵引半径时不攻击直接撤离', async () => {
+test('自动反击：评估能赢时目标在警戒圈内就上前打，并按距离放开攻击范围', async () => {
   const bot = botView({ entities: hostileWithId(7, 'zombie', 6, 64, 0) });
   const session = fakeSession(bot);
   const acts = [];
@@ -897,14 +897,17 @@ test('自动反击：目标超出牵引半径时不攻击直接撤离', async ()
     session,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params) => { acts.push({ name, params }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
+    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, reason: null, state: { killed: true, swings: 2 } }); },
     options: { counterAttack: true, cooldownMs: 60000, leashRadius: 4 },
   });
   const act = await defense.tick();
   assert.equal(act.reason, 'hostile_nearby');
-  assert.equal(act.target.via, 'move');
-  assert.equal(acts.length, 0, '超出牵引半径不追');
-  assert.equal(session.calls.move.length, 1);
+  assert.ok(act.attack, '应上前反击而不是撤离');
+  await flush();
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].name, 'attack');
+  assert.equal(acts[0].meta.scope.attack_range, 7, '攻击范围按目标距离放开到 7');
+  assert.equal(session.calls.move.length, 0);
 });
 
 test('自动反击：目标实体缺少 id 时回退撤离', async () => {
