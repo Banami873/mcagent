@@ -750,7 +750,7 @@ test('服务端拉回快速失败：窗口内 3 次回退即返回 stuck/server_
   assert.equal(session.motion, null);
   assert.equal(bot.pathfinder.stopCalls, 1);
   assert.equal(bot.pathfinder.setGoalCalls.at(-1), null);
-  assert.equal(bot.listenerCount('physicsTick'), 0);
+  assert.equal(bot.listenerCount('physicsTick'), 1, '拉回监听已摘除，仅剩位置守护');
   assert.equal(bot.listenerCount('goal_reached'), 0);
   assert.equal(bot.listenerCount('path_update'), 0);
 });
@@ -789,5 +789,5 @@ test('拉回监测不误判正常移动：前进、转向、下落不触发失�
   session.stop();
   const res = await p;
   assert.equal(res.result, 'stopped');
-  assert.equal(bot.listenerCount('physicsTick'), 0);
+  assert.equal(bot.listenerCount('physicsTick'), 1, '拉回监听已摘除，仅剩位置守护');
 });
