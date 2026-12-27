@@ -1631,3 +1631,12 @@
 - **测试**：新增 `tests/test_snapshot.py`；`test_snapshot/test_context/test_world_events/test_mc_chat_entry/test_autonomy/test_autonomy_wiring/test_skills/test_labels/test_conversation/test_wake_flow/test_places` 共 232 项通过（未跑全量）。
 - **提交**：插件仓 `0ab6e38`/`70f533b`/`ac4818b`（分支 `work/grounding-snapshot` 合并 main）；未 push；插件文件已同步 AstrBot 目录，未重载。
 - **未验证**：实机复测（快照在真实公屏/QQ/自主回合的注入效果与耗时）；计划层接入后目标/计划/步骤、更细的失败尝试历史仍待 WP4 补全。
+
+### 世界事件、唤醒排队与统一快照的隔离服实机复测（2026-12-27）
+
+- **环境**：隔离测试服 25575/25576（模组 WS 18765）、sidecar 临时端口 8766（完整 35 项能力，角色 `Mono_official`）、AstrBot 4.30.5 于 11:49:30 管理页重载加载插件 `ac4818b`；测试期配置 `autonomy.enabled=false`、`player_client.base_url=http://127.0.0.1:8766`（备份 `E:/tmp/mcagent-testkit/astrbot_plugin_mcagent_config.backup-20261227-before-realtest.json`）。
+- **通过**：未点名公屏发言丢弃并记最近动态；连续对话窗口 open/renew/close(leave/switch)；角色自己死亡唤醒（11:51:15 `death_wake published=true`，模型公屏说出死亡位置与复活坐标）；忙时两次死亡排队合并（`queued:true reason=busy` ×2 → `merged:true` ×2，模型说“死了两回”）；任务 `woodcut.gather` 先 failed 后 completed 忙时排队合并（`event_wake queued/merged`，模型如实解释“先前卡在树叶上，挪了位置才砍成”）；统一快照注入（模型说出复活点坐标、周围丛林树与藤蔓、空背包）；最近动态注入（模型照原样念出带时间戳的 `玩家 Tester3/VisitorX 进入了服务器` 等行）；WP2 寻路避让、水代价与拉回快速失败。
+- **未验证**：断线缺口提示、唤醒不可用时的回退固定文案、自主回合快照、QQ 回合快照。
+- **现象**：直接询问新玩家是否来过时模型两次口头否认（Tester3/VisitorX/VisitorY），要求复述快照时又能念出这些行，判定为模型采纳问题而非注入链路问题；`woodcut.gather` 仍会因树顶卡住先失败再重试成功。
+- **证据**：`evidence/real-device-loop-2026-12-27/README.md`；文档状态同步更新 `WORLD-EVENTS.md`、`UNIFIED-DESIGN-2026-12-27.md`、`EXECUTION-PLAN-2026-12-27.md`。
+- **收尾**：恢复插件配置备份，停止临时 sidecar（8766）与隔离测试服及测试脚本。
