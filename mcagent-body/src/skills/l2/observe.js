@@ -11,6 +11,7 @@ const AIR_NAMES = new Set(['air', 'cave_air', 'void_air']);
 const MAX_VISIBLE_KINDS = 16;
 const MAX_VISIBLE_SCAN = 512;
 const MAX_VISIBLE_ENTITIES = 32;
+const MAX_FILTER_POSITIONS = 5;
 const LANDMARK_RADIUS = 32;
 const LANDMARK_SCAN = 64;
 
@@ -92,17 +93,21 @@ function visibleBlockSummary(bot, radius, filterName) {
   const matcher = filterName
     ? (block) => Boolean(block && block.name === filterName)
     : (block) => Boolean(block && block.name && !AIR_NAMES.has(block.name));
-  const positions = findPositions(bot, matcher, radius, MAX_VISIBLE_SCAN + 1);
-  const capped = positions.length > MAX_VISIBLE_SCAN;
-  const scanned = capped ? positions.slice(0, MAX_VISIBLE_SCAN) : positions;
+  const foundPositions = findPositions(bot, matcher, radius, MAX_VISIBLE_SCAN + 1);
+  const capped = foundPositions.length > MAX_VISIBLE_SCAN;
+  const scanned = capped ? foundPositions.slice(0, MAX_VISIBLE_SCAN) : foundPositions;
   const origin = bot.entity.position;
   const kinds = new Map();
+  const spots = [];
   for (const pos of scanned) {
     const block = bot.blockAt(pos);
     if (!block || !block.name || AIR_NAMES.has(block.name)) continue;
     if (filterName && block.name !== filterName) continue;
     if (!isVisible(bot, block, radius)) continue;
     const d = distanceBetween(origin, { x: pos.x + 0.5, y: pos.y + 0.5, z: pos.z + 0.5 });
+    if (filterName) {
+      spots.push({ x: pos.x, y: pos.y, z: pos.z, distance: Number(d.toFixed(1)) });
+    }
     const entry = kinds.get(block.name);
     if (entry) {
       entry.count += 1;
@@ -114,11 +119,18 @@ function visibleBlockSummary(bot, radius, filterName) {
   const all = [...kinds.values()].sort(
     (a, b) => (a.nearest - b.nearest) || (b.count - a.count) || a.name.localeCompare(b.name),
   );
-  const blocks = all.slice(0, MAX_VISIBLE_KINDS).map((item) => ({
+  let blocks = all.slice(0, MAX_VISIBLE_KINDS).map((item) => ({
     name: item.name,
     count: item.count,
     nearest: Number(item.nearest.toFixed(1)),
   }));
+  if (filterName && blocks.length > 0) {
+    // 过滤查询给出最近几处坐标，供 open/dig_block/place_block 精确寻址。
+    spots.sort((a, b) => a.distance - b.distance);
+    blocks = blocks.map((item, index) => (
+      index === 0 ? { ...item, positions: spots.slice(0, MAX_FILTER_POSITIONS) } : item
+    ));
+  }
   return {
     blocks,
     kinds: all.length,

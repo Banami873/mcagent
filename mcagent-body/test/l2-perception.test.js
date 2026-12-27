@@ -102,6 +102,7 @@ test('observe：脚边方块、可见方块摘要与实体过滤，墙后的矿�
   const oak = data.visible_blocks.find((b) => b.name === 'oak_log');
   assert.equal(oak.count, 2);
   assert.equal(oak.nearest, 2.6);
+  assert.equal(oak.positions, undefined, '未按方块过滤时不附带坐标列表');
   assert.equal(data.visible_kinds, data.visible_blocks.length);
   assert.equal(data.truncated, false);
 
@@ -111,6 +112,15 @@ test('observe：脚边方块、可见方块摘要与实体过滤，墙后的矿�
   assert.ok(data.landmarks.includes('tree'));
   assert.ok(!data.landmarks.includes('iron_ore'));
   assert.ok(!data.landmarks.includes('chest'));
+
+  const onlyOak = await makeL2(bot).run('observe', { radius: 6, block: 'oak_log' });
+  assert.equal(onlyOak.ok, true);
+  assert.equal(onlyOak.data.visible_blocks.length, 1);
+  const oakPositions = onlyOak.data.visible_blocks[0].positions;
+  assert.equal(oakPositions.length, 2);
+  assert.deepEqual(oakPositions.map((p) => [p.x, p.y, p.z]).sort(), [[-3, 64, 0], [3, 64, 0]]);
+  assert.ok(oakPositions.every((p) => typeof p.distance === 'number' && p.distance > 0));
+  assert.ok(oakPositions[0].distance <= oakPositions[1].distance);
 });
 
 test('observe：visible_blocks 最多 16 种并置 truncated；block 参数只保留指定方块', async () => {
