@@ -64,6 +64,32 @@ function missingFor(recipe, session, count, bot) {
   return missing;
 }
 
+// 多配方都缺料时的并列取舍：优先常见原料（例如熔炉优先按圆石报价，而不是深板岩/黑石），
+// 避免给补做流程报出区域里根本挖不到的材料。只在缺料总量相同时生效。
+const COMMON_INGREDIENTS = new Map([
+  ['cobblestone', 0],
+  ['cobbled_deepslate', 1],
+  ['blackstone', 2],
+]);
+
+function missingTotal(missing) {
+  return missing.reduce((sum, entry) => sum + (Number(entry.need) || 0), 0);
+}
+
+function missingPenalty(missing) {
+  return missing.reduce((sum, entry) => {
+    const name = String(entry.item || '').replace(/^minecraft:/, '');
+    return sum + (COMMON_INGREDIENTS.has(name) ? COMMON_INGREDIENTS.get(name) : 10);
+  }, 0);
+}
+
+function isBetterMissing(missing, bestMissing) {
+  const total = missingTotal(missing);
+  const bestTotal = missingTotal(bestMissing);
+  if (total !== bestTotal) return total < bestTotal;
+  return missingPenalty(missing) < missingPenalty(bestMissing);
+}
+
 function findNearbyTable(bot, radius) {
   if (!bot || typeof bot.findBlock !== 'function') return null;
   try {
@@ -293,7 +319,7 @@ async function craftItem(bot, session, params = {}) {
     let best = null;
     for (const r of candidates) {
       const missing = missingFor(r, session, count, bot);
-      if (!best || missing.reduce((s, m) => s + m.need, 0) < best.missing.reduce((s, m) => s + m.need, 0)) {
+      if (!best || isBetterMissing(missing, best.missing)) {
         best = { recipe: r, missing };
       }
     }
@@ -307,7 +333,7 @@ async function craftItem(bot, session, params = {}) {
   for (const r of recipes) {
     const missing = missingFor(r, session, count, bot);
     if (missing.length === 0) { chosen = { recipe: r, missing }; break; }
-    if (!chosen || missing.reduce((s, m) => s + m.need, 0) < chosen.missing.reduce((s, m) => s + m.need, 0)) {
+    if (!chosen || isBetterMissing(missing, chosen.missing)) {
       chosen = { recipe: r, missing };
     }
   }

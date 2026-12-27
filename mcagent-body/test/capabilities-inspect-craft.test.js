@@ -239,3 +239,34 @@ test('craft 能力把配方查询结果转成明确失败原因', async () => {
     (err) => err.code === 'capability_unavailable',
   );
 });
+
+test('craft 多配方并列缺料时优先常见原料（熔炉按圆石而不是深板岩报价）', async () => {
+  const { exec, recipes } = makeCraftHarness();
+  const station = { x: 0, y: 64, z: 0 };
+  recipes.for = () => [];
+  recipes.all = () => [
+    { requiresTable: true, delta: [{ name: 'cobbled_deepslate', count: -8 }], result: { id: 4, count: 1 } },
+    { requiresTable: true, delta: [{ name: 'blackstone', count: -8 }], result: { id: 4, count: 1 } },
+    { requiresTable: true, delta: [{ name: 'cobblestone', count: -8 }], result: { id: 4, count: 1 } },
+  ];
+  await assert.rejects(
+    () => exec.act('craft', { item: 'oak_planks', station }, meta()),
+    (err) => err.code === 'missing_materials'
+      && err.detail.missing.length === 1
+      && err.detail.missing[0].item === 'cobblestone'
+      && err.detail.missing[0].need === 8,
+  );
+
+  // 缺料总量不同时仍以总量少的为先
+  recipes.all = () => [
+    { requiresTable: true, delta: [{ name: 'cobbled_deepslate', count: -4 }], result: { id: 4, count: 1 } },
+    { requiresTable: true, delta: [{ name: 'cobblestone', count: -8 }], result: { id: 4, count: 1 } },
+  ];
+  await assert.rejects(
+    () => exec.act('craft', { item: 'oak_planks', station }, meta()),
+    (err) => err.code === 'missing_materials'
+      && err.detail.missing.length === 1
+      && err.detail.missing[0].item === 'cobbled_deepslate'
+      && err.detail.missing[0].need === 4,
+  );
+});
