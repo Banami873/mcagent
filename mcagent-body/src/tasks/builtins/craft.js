@@ -14,6 +14,7 @@ const {
   approachTarget,
   isAbortCode,
   bareName,
+  resolveGenericItem,
 } = require('./common');
 
 const MAX_ITEM_COUNT = 64;
@@ -163,7 +164,9 @@ function registerCraftItem(registry) {
         if (obs && obs.status && obs.status.dead === true) {
           return { status: 'failed', reason: 'dead', data: { item, count } };
         }
-        const beforeCount = inventoryCount(obs.inventory, item);
+        const targetItem = resolveGenericItem(item, obs.inventory);
+        const resolved = targetItem !== item ? { resolved_item: targetItem } : {};
+        const beforeCount = inventoryCount(obs.inventory, targetItem);
 
         if (region && !state.stationResolved) {
           let scanned;
@@ -205,7 +208,7 @@ function registerCraftItem(registry) {
         const station = region ? state.station : null;
         let res;
         try {
-          const craftParams = { item, count };
+          const craftParams = { item: targetItem, count };
           if (station) craftParams.station = station;
           res = await ctx.act('craft', craftParams);
         } catch (err) {
@@ -222,6 +225,7 @@ function registerCraftItem(registry) {
                 data: {
                   item,
                   count,
+                  ...resolved,
                   missing,
                   supplements: state.supplements,
                   material_request: createMaterialRequest({ task: 'craft.item', missing }),
@@ -240,6 +244,7 @@ function registerCraftItem(registry) {
                   data: {
                     item,
                     count,
+                    ...resolved,
                     missing,
                     supplements: state.supplements,
                     supplement_error: supErr.code,
@@ -261,6 +266,7 @@ function registerCraftItem(registry) {
               data: {
                 item,
                 count,
+                ...resolved,
                 missing,
                 supplements: state.supplements,
                 supplement: supplemented.reason || null,
@@ -272,43 +278,44 @@ function registerCraftItem(registry) {
             return {
               status: 'blocked',
               reason: 'station_required',
-              data: { item, count, region: region ? region.id : null },
+              data: { item, count, ...resolved, region: region ? region.id : null },
             };
           }
           if (code === 'station_not_found' || code === 'not_interactable') {
-            return { status: 'blocked', reason: code, data: { item, count, station } };
+            return { status: 'blocked', reason: code, data: { item, count, ...resolved, station } };
           }
           if (code === 'inventory_full') {
-            return { status: 'blocked', reason: 'inventory_full', data: { item, count } };
+            return { status: 'blocked', reason: 'inventory_full', data: { item, count, ...resolved } };
           }
           if (code === 'item_not_found') {
-            return { status: 'failed', reason: 'item_not_found', data: { item } };
+            return { status: 'failed', reason: 'item_not_found', data: { item: targetItem } };
           }
           if (code === 'verification_failed') {
-            return { status: 'failed', reason: 'verification_failed', data: { item, count, detail: err.detail || null } };
+            return { status: 'failed', reason: 'verification_failed', data: { item, count, ...resolved, detail: err.detail || null } };
           }
           if (['capability_unavailable', 'out_of_scope', 'invalid_params'].includes(code)) {
-            return { status: 'blocked', reason: code, data: { item, count } };
+            return { status: 'blocked', reason: code, data: { item, count, ...resolved } };
           }
           throw err;
         }
 
         const afterObs = await ctx.observe();
-        const afterCount = inventoryCount(afterObs.inventory, item);
+        const afterCount = inventoryCount(afterObs.inventory, targetItem);
         const produced = Number(res && res.state && res.state.produced) || 0;
         if (produced <= 0 || afterCount - beforeCount < produced) {
           return {
             status: 'blocked',
             reason: 'verification_failed',
-            data: { item, count, before: beforeCount, after: afterCount, produced },
+            data: { item, count, ...resolved, before: beforeCount, after: afterCount, produced },
           };
         }
-        ctx.progress({ step: 'crafted', item, count, produced, before: beforeCount, after: afterCount });
+        ctx.progress({ step: 'crafted', item: targetItem, count, produced, before: beforeCount, after: afterCount });
         return {
           status: 'succeeded',
           data: {
             item,
             count,
+            ...resolved,
             crafted: res.state.crafted,
             produced,
             station: (res.state && res.state.station) || station || null,

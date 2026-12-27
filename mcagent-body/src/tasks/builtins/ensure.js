@@ -14,6 +14,7 @@ const {
   approachTarget,
   isAbortCode,
   bareName,
+  resolveGenericItem,
 } = require('./common');
 
 const MAX_ITEM_COUNT = 64;
@@ -154,22 +155,24 @@ function registerEnsureItem(registry) {
       if (obs && obs.status && obs.status.dead === true) {
         return { status: 'failed', reason: 'dead', data: { item, count } };
       }
-      const have = inventoryCount(obs.inventory, item);
+      const targetItem = resolveGenericItem(item, obs.inventory);
+      const resolved = targetItem !== item ? { resolved_item: targetItem } : {};
+      const have = inventoryCount(obs.inventory, targetItem);
       if (have >= count) {
         return {
           status: 'succeeded',
-          data: { item, count, have, before: have, crafted: [], already_satisfied: true, verified: true },
+          data: { item, count, ...resolved, have, before: have, crafted: [], already_satisfied: true, verified: true },
         };
       }
 
       let planRes;
       try {
-        planRes = await ctx.act('craft_plan', { item, count: count - have });
+        planRes = await ctx.act('craft_plan', { item: targetItem, count: count - have });
       } catch (err) {
         if (!err || !err.code) throw err;
         if (isAbortCode(err.code)) throw err;
         if (['item_not_found', 'capability_unavailable', 'out_of_scope', 'invalid_params'].includes(err.code)) {
-          return { status: 'blocked', reason: err.code, data: blockedData(item, count, have, {}) };
+          return { status: 'blocked', reason: err.code, data: blockedData(item, count, have, { ...resolved }) };
         }
         throw err;
       }
@@ -181,6 +184,7 @@ function registerEnsureItem(registry) {
           reason: 'missing_materials',
           data: blockedData(item, count, have, {
             missing: count - have,
+            ...resolved,
             missing_base_items: plan.items_required_base || [],
             steps: plan.steps || [],
             ...(region ? { region: region.id } : {}),
@@ -239,17 +243,18 @@ function registerEnsureItem(registry) {
       }
 
       const afterObs = await ctx.observe();
-      const afterCount = inventoryCount(afterObs.inventory, item);
+      const afterCount = inventoryCount(afterObs.inventory, targetItem);
       if (afterCount < count) {
         return {
           status: 'failed',
           reason: 'verification_failed',
-          data: blockedData(item, count, have, { after: afterCount, crafted, station }),
+          data: blockedData(item, count, have, { ...resolved, after: afterCount, crafted, station }),
         };
       }
       return {
         status: 'succeeded',
         data: blockedData(item, count, afterCount, {
+          ...resolved,
           before: have,
           after: afterCount,
           crafted,

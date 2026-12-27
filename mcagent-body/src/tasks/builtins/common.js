@@ -4,6 +4,7 @@
 // 只读方块视图与可取消等待，不封装动作；所有身体动作仍通过 ctx.act 调用原子能力。
 
 const { TaskError } = require('../errors');
+const { preferredPlank } = require('../../building/simple');
 
 const INVENTORY_SLOTS = 36;
 
@@ -85,6 +86,14 @@ async function finishMove(ctx, { target, range, data = {} }, moveResult) {
 
 function bareName(name) {
   return String(name || '').replace(/^minecraft:/, '');
+}
+
+// 泛化木板名 planks 按背包现有木板/原木自动选具体木种；其他物品名原样返回。
+function resolveGenericItem(itemName, inv) {
+  const name = bareName(itemName);
+  if (name !== 'planks') return name;
+  const items = inv && Array.isArray(inv.items) ? inv.items : [];
+  return preferredPlank({ inventory: { items: () => items } });
 }
 
 function blockKey(pos) {
@@ -262,6 +271,7 @@ module.exports = {
   verifyArrived,
   finishMove,
   bareName,
+  resolveGenericItem,
   blockKey,
   inventoryCount,
   buildBlockView,
