@@ -97,3 +97,34 @@ test('equipArmor 一键穿甲前清理背包物品的 legacy nbt', async () => {
   assert.equal(res.via, 'armor-manager');
   assert.equal(seenNbt, null);
 });
+
+test('_enableArmorManager 摘掉插件的无兜底自动穿甲：先清 legacy nbt，异常只记日志不崩进程', async () => {
+  const { EventEmitter } = require('node:events');
+  const bot = new EventEmitter();
+  bot.username = 'mono';
+  bot.supportFeature = () => false;
+  const slots = new Array(46).fill(null);
+  slots[10] = { name: 'diamond_helmet', type: 999, count: 1, metadata: 0, slot: 10, nbt: { type: 'compound', value: { Damage: { value: 0 } } }, components: [] };
+  bot.inventory = { slots, items: () => slots.filter(Boolean) };
+  let seenEquipNbt = 'unset';
+  bot.equip = async (item) => {
+    seenEquipNbt = item.nbt;
+    throw new Error('Cannot hash legacy item NBT as a modern component patch');
+  };
+  bot.loadPlugin = (plugin) => plugin(bot);
+  const logged = [];
+  const session = createSession({ createBot: () => bot, autoReconnect: false, log: (m) => logged.push(m) });
+  session.state = 'connected';
+  session.bot = bot;
+
+  session._enableArmorManager(bot, (label, plugin) => bot.loadPlugin(plugin));
+
+  assert.equal(bot.listenerCount('playerCollect'), 1, '插件自带监听必须被替换成带兜底的版本');
+  bot.emit('playerCollect', bot, { getDroppedItem: () => slots[10] });
+  await new Promise((resolve) => setTimeout(resolve, 180));
+  assert.equal(seenEquipNbt, null, '自动穿甲点击前应清掉 legacy nbt');
+  assert.ok(logged.some((m) => m.includes('armor auto-equip failed')), '异常应被捕获并记日志');
+
+  await assert.rejects(() => bot.armorManager.equipAll(), /legacy item NBT/);
+  assert.equal(seenEquipNbt, null, 'equipAll 也必须先清理 legacy nbt');
+});

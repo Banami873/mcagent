@@ -445,7 +445,7 @@ class Session {
     try { load('mineflayer-tool', require('mineflayer-tool').plugin); } catch (err) { this.log(`plugin tool require failed: ${err.message}`); }
     try { load('mineflayer-collectblock', require('mineflayer-collectblock').plugin); } catch (err) { this.log(`plugin collectblock require failed: ${err.message}`); }
     try { load('mineflayer-pvp', require('mineflayer-pvp').plugin); } catch (err) { this.log(`plugin pvp require failed: ${err.message}`); }
-    try { load('mineflayer-armor-manager', require('mineflayer-armor-manager')); } catch (err) { this.log(`plugin armor-manager require failed: ${err.message}`); }
+    this._enableArmorManager(bot, load);
     try { load('mineflayer-auto-eat', require('mineflayer-auto-eat').loader); } catch (err) { this.log(`plugin auto-eat require failed: ${err.message}`); }
     try {
       const craftingUtil = require('mineflayer-crafting-util');
@@ -455,6 +455,44 @@ class Session {
   }
 
   // 自动进食反射属于 L0/L1 后台；可用 autoEat:false 关闭。
+  // armor-manager 自带的 playerCollect 自动穿甲既不清 legacy nbt 也不接 catch；
+  // 重生后捡到带旧 nbt 的护甲会抛未处理的 rejection，整个 sidecar 进程退出。
+  _enableArmorManager(bot, load) {
+    let plugin = null;
+    try { plugin = require('mineflayer-armor-manager'); } catch (err) { this.log(`plugin armor-manager require failed: ${err.message}`); return; }
+    let autoListener = null;
+    const origOn = bot.on;
+    bot.on = function patchedOn(event, listener, ...rest) {
+      if (event === 'playerCollect' && autoListener === null) autoListener = listener;
+      return origOn.call(this, event, listener, ...rest);
+    };
+    try {
+      load('mineflayer-armor-manager', plugin);
+    } finally {
+      bot.on = origOn;
+    }
+    if (autoListener) bot.removeListener('playerCollect', autoListener);
+    const am = bot.armorManager;
+    if (am && typeof am.equipAll === 'function') {
+      const originalEquipAll = am.equipAll.bind(am);
+      am.equipAll = async () => {
+        sanitizeContainer(bot.inventory);
+        await originalEquipAll();
+      };
+    }
+    bot.on('playerCollect', (collector) => {
+      if (!collector || collector.username !== bot.username) return;
+      setTimeout(() => {
+        if (bot !== this.bot) return;
+        const manager = bot.armorManager;
+        if (!manager || typeof manager.equipAll !== 'function') return;
+        manager.equipAll().catch((err) => {
+          this.log(`armor auto-equip failed: ${err && err.message ? err.message : String(err)}`);
+        });
+      }, 100);
+    });
+  }
+
   _enableAutoEat(bot) {
     if (this.config.autoEat === false) return;
     const ae = bot && bot.autoEat;
