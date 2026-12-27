@@ -26,6 +26,7 @@ const DEFAULT_SHORE_MAX_DROP = 6; // 溺水找岸：岸格最多可比水面低�
 const DEFAULT_ATTACK_TIMEOUT_MS = 3000; // 单次反击最长持续时间（能力层上限 60000）
 const DEFAULT_LEASH_RADIUS = 4; // 牵引半径：目标超出不反击，bot 被拖出该半径中止反击（≤8，与 scope.attack_range 一致）
 const DEFAULT_ATTACK_RETRY_MS = 10000; // 反击失败后的冷却，期间只撤离不重复反击
+const DEFAULT_PLAYER_ATTACK_WINDOW_MS = 8000; // 被玩家攻击后的避让观察窗口（仅 reaction=evade 时生效）
 
 function num(v) {
   return typeof v === 'number' && Number.isFinite(v) ? v : null;
@@ -320,6 +321,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   const rawLeash = num(options.leashRadius);
   const rawAttackTimeout = num(options.attackTimeoutMs);
   const rawAttackRetry = num(options.attackRetryMs);
+  const rawPlayerWindow = num(options.playerAttackWindowMs);
   const cfg = {
     checkMs: options.checkMs ?? DEFAULT_CHECK_MS,
     cooldownMs: options.cooldownMs ?? DEFAULT_COOLDOWN_MS,
@@ -335,6 +337,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       : DEFAULT_ATTACK_TIMEOUT_MS,
     leashRadius: rawLeash !== null && rawLeash > 0 && rawLeash <= 8 ? rawLeash : DEFAULT_LEASH_RADIUS,
     attackRetryMs: rawAttackRetry !== null && rawAttackRetry >= 0 ? rawAttackRetry : DEFAULT_ATTACK_RETRY_MS,
+    playerAttackWindowMs: rawPlayerWindow !== null && rawPlayerWindow > 0
+      ? rawPlayerWindow : DEFAULT_PLAYER_ATTACK_WINDOW_MS,
     weapon: options.weapon ? String(options.weapon).trim() || null : null,
     now: typeof options.now === 'function' ? options.now : () => Date.now(),
     log: typeof options.log === 'function' ? options.log : () => {},
@@ -348,6 +352,75 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   let attacking = null; // 在途反击 { controller, anchor, target, startedAt }
   let attackResult = null; // 最近一次反击结果（status().attack 与 last.attack 暴露）
   let attackCooldownUntil = 0; // 反击失败后的冷却截止时间（ms）
+  let recoveryToken = null; // 恢复仲裁句柄（Session 提供 requestRecovery/releaseRecovery 时使用）
+  let playerThreat = null; // 被玩家攻击触发的临时避让威胁 { nearest, until }（仅 evade 模式写入）
+
+  function notePlayerAttack(attacker) {
+    if (!attacker || !attacker.position) return false;
+    const pos = attacker.position;
+    if (![pos.x, pos.y, pos.z].every((v) => typeof v === 'number' && Number.isFinite(v))) return false;
+    const nowMs = cfg.now();
+    playerThreat = {
+      nearest: {
+        id: attacker.id ?? null,
+        name: attacker.name || 'player',
+        position: { x: pos.x, y: pos.y, z: pos.z },
+        is_player: true,
+      },
+      until: nowMs + cfg.playerAttackWindowMs,
+    };
+    return true;
+  }
+
+  function currentPlayerThreat(bot, nowMs) {
+    if (!playerThreat) return null;
+    if (nowMs > playerThreat.until) {
+      playerThreat = null;
+      return null;
+    }
+    const p = bot && bot.entity && bot.entity.position;
+    const nearest = { ...playerThreat.nearest };
+    if (p) {
+      const d = distance3(p, nearest.position);
+      if (d !== null) nearest.distance = d;
+    }
+    // 只用 defense 级避让；不进入反击分支（反击只针对 hostile_nearby 的敌对生物）。
+    return { level: 'defense', priority: PRIORITY_BANDS.defense, reason: 'attacked_by_player', nearest };
+  }
+
+  function releaseRecovery() {
+    const token = recoveryToken;
+    recoveryToken = null;
+    if (token && typeof session.releaseRecovery === 'function') {
+      try {
+        session.releaseRecovery(token);
+      } catch (_) {
+        // 忽略释放异常
+      }
+    }
+  }
+
+  function acquireRecovery(threat, onPreempt) {
+    if (typeof session.requestRecovery !== 'function') return { accepted: true, token: null };
+    const decision = session.requestRecovery('self_defense', {
+      priority: threat.priority,
+      reason: threat.reason,
+      key: 'self_defense',
+      onPreempt: () => {
+        if (typeof onPreempt === 'function') onPreempt();
+        if (attacking) abortCounterAttack('preempted');
+        if (session.motion && session.motion.requestId === 'self_defense' && typeof session.stop === 'function') {
+          try { session.stop(); } catch (_) { /* ignore */ }
+        }
+        recoveryToken = null;
+      },
+    });
+    if (decision && decision.accepted === true) {
+      recoveryToken = decision.token || null;
+      return decision;
+    }
+    return decision || { accepted: false };
+  }
 
   function hasCapability(name) {
     if (typeof getCapabilities !== 'function') return false;
@@ -454,7 +527,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     attackCooldownUntil = nowMs + cfg.attackRetryMs;
     cfg.log(`self-defense counter-attack failed ${handle.target.name}#${handle.target.id}: ${report.outcome}`);
     // 威胁解除 / 升级由 tick 处理（升级时 tick 会立刻撤离），这里不重复发起。
-    if (report.outcome === 'aborted_clear' || report.outcome === 'aborted_escalation') return;
+    if (report.outcome === 'aborted_clear' || report.outcome === 'aborted_escalation' || report.outcome === 'aborted_preempted') return;
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) return;
     if (session.motion && session.motion.requestId === 'self_defense') return;
@@ -469,6 +542,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) {
       if (attacking) abortCounterAttack('clear');
+      releaseRecovery();
+      playerThreat = null;
       submergedSince = null;
       clearSince = null;
       return null;
@@ -483,8 +558,9 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         submergedSince = null;
       }
     }
-    const threat = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride });
+    const assessed = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride });
     const nowMs = cfg.now();
+    const threat = assessed || currentPlayerThreat(bot, nowMs);
     // 在途反击的打断检查：威胁解除 / 优先级升级 / bot 被拖出牵引半径。
     if (attacking) {
       if (!threat) {
@@ -496,6 +572,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       }
     }
     if (!threat) {
+      releaseRecovery();
       // 威胁解除：连续无威胁满 resumeDelayMs 且自保撤离已收口后，归还原任务（内核重新观察后继续）。
       if (clearSince === null) clearSince = nowMs;
       if (paused) {
@@ -523,6 +600,11 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     // 在途反击未结束时不重复发起；升级时已中止并在下方转撤离。
     if (attacking && !escalation) return null;
 
+    // 恢复仲裁：死亡/位置修复/看门狗等更高优先级恢复动作占用身体时让路，不抢任务内核。
+    let preemptedByRecovery = false;
+    const decision = acquireRecovery(threat, () => { preemptedByRecovery = true; });
+    if (!decision || decision.accepted !== true) return null;
+
     // 抢占身体（TASK-FRAMEWORK §7）：优先暂停内核任务（不取消，威胁解除后恢复并重新观察），
     // 内核不支持 pause 时回退旧的 stopAll 取消语义。
     let preempted = 0;
@@ -540,6 +622,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       const res = await activeKernel.stopAll('self_defense');
       preempted = res && typeof res.count === 'number' ? res.count : 0;
     }
+    if (preemptedByRecovery) return null;
     if (typeof session.stop === 'function') session.stop();
 
     // 自动反击骨架（默认关闭）：仅在显式开启、能力集含 attack、防御级威胁、目标在牵引半径内、
@@ -596,6 +679,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   function stop() {
     if (timer) clearInterval(timer);
     timer = null;
+    releaseRecovery();
     if (attacking) {
       const handle = attacking;
       abortCounterAttack('stop');
@@ -614,6 +698,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     paused = null;
     clearSince = null;
     submergedSince = null;
+    playerThreat = null;
   }
 
   function status() {
@@ -626,7 +711,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     };
   }
 
-  return { start, stop, tick, status };
+  return { start, stop, tick, status, notePlayerAttack };
 }
 
 module.exports = {

@@ -327,7 +327,7 @@ function createHandler(session, options = {}) {
         'item_not_found', 'no_food', 'block_missing', 'player_not_found', 'no_shield',
         'shield_unsupported', 'entity_not_found', 'not_found',
       ]);
-      const status = err && (err.code === 'not_connected' || err.code === 'dead' || err.code === 'not_manual_exit') ? 409
+      const status = err && (err.code === 'not_connected' || err.code === 'dead' || err.code === 'not_manual_exit' || err.code === 'invalid_position') ? 409
         : err && CONFLICT.has(err.code) ? 409
           : err && NOT_FOUND.has(err.code) ? 404
             : err && BAD_REQUEST.has(err.code) ? 400
@@ -374,6 +374,9 @@ function main() {
     selfDefenseLeashRadius: envNumber('MCAGENT_SELF_DEFENSE_LEASH_RADIUS'),
     selfDefenseAttackRetryMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS'),
     selfDefenseWeapon: process.env.MCAGENT_SELF_DEFENSE_WEAPON || undefined,
+    // 被玩家攻击默认只记录；设为 evade 时交给自保反射避让（不反击、不绕过权限）。
+    playerAttackReaction: process.env.MCAGENT_PLAYER_ATTACK_REACTION || undefined,
+    playerAttackWindowMs: envNumber('MCAGENT_PLAYER_ATTACK_WINDOW_MS'),
     createBot,
     log,
   });
@@ -383,7 +386,8 @@ function main() {
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
   });
   // 常驻自保反射通过 getKernel 读取任务内核，威胁时在动作前抢占身体（停内核任务）。
-  session.kernel = taskRuntime.kernel;
+  if (typeof session.bindKernel === 'function') session.bindKernel(taskRuntime.kernel);
+  else session.kernel = taskRuntime.kernel;
   // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
   session.capabilities = taskRuntime.capabilities;
   session.capabilityAct = taskRuntime.executor.act;
@@ -405,6 +409,15 @@ function main() {
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);
+  // 进程级未捕获错误先落日志再退出，交给监督进程按退避重启，避免无记录消失。
+  process.on('uncaughtException', (err) => {
+    log(`uncaught exception: ${err && err.stack ? err.stack : err}`);
+    process.exit(1);
+  });
+  process.on('unhandledRejection', (err) => {
+    log(`unhandled rejection: ${err && err.stack ? err.stack : err}`);
+    process.exit(1);
+  });
 }
 
 if (require.main === module) {
