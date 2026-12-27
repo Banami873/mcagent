@@ -1698,3 +1698,13 @@
 - **测试**：插件合并后定向 `test_focus*/test_world_events/test_wake_flow/test_goals/test_goal_wiring/test_state/test_tools/test_context/test_autonomy` 共 122 项通过；执行层 `resilience/supervisor/self-defense/session/server/body-resilience/environment-perception` 共 145 项通过；未跑全量测试。
 - **提交**：插件仓 `ade9fcd`/`8c14f71`/`2bfe719`、`d016e9c`/`b4a0c56`；根仓 `c6e970a`/`16fd236`/`88b034e`；均未 push。插件提交与合并经 post-commit 同步到沙箱 `E:/tmp/mcagent-sync-sandbox/plugins`（未同步正式 AstrBot 目录）；正式目录需服主批准后再同步或重载。
 - **未验证**：全部实机行为未验证（专注回合与主动发言、唤醒落库后重启继续投递与重试丢弃、工具按状态隐藏、环境扫描与自保联动、Embark 韧性模块在真实 mineflayer 下的效果）；蓝图/截图按评估不接入。
+
+### 开源替换后实机验证（专注模式、唤醒落库、环境扫描、身体韧性与监督，2026-12-27）
+
+- **环境与版本**：隔离测试服 25575/25576（模组 WS 18765）；sidecar 8765 重启后加载根仓 `88b034e`（完整 35 项能力，角色 `Mono_official`）；AstrBot 4.30.5 先同步插件仓 `b4a0c56` 再热重载（14:15:02，补入 `mc_tell_user`/`mc_focus_end`）。测试期临时开 `autonomy.enabled=true`、`allowed_tasks` 加 `move.to`；结束时恢复备份（`autonomy.enabled=false`、`allowed_tasks=["woodcut.gather"]`）并重载。
+- **执行层通过**：环境扫描基线（enabled、3 秒、6 格、clear）与水/封闭墙/悬崖/火的识别与恢复；火距 1 格时扫描 fatal、risk 8、terrain_deadlock，自保 `environment_hazard`（priority 1000）约 1.2 秒内 move 撤离且 health 20，清火后恢复；`/damage 2 generic` 记入伤害管线（attack_count 1、damage_state reacting→safe）；`/attribute minecraft:max_health base set 8` 触发静默伤害看门狗 → CRITICAL_HP level 1 → `blind_survival` 脱困序列（escape_attempt 各动作 + escape_oriented direction=N + escape_success），自保 low_health 接管撤离，恢复后 health 20；`kick` 后 0.3 秒重连、watchdog alive；`supervisor.js` 另起 8799 与临时角色 `Mono_probe_sup`，杀子进程后日志 `reason=unknown_dirty ... restart #1 in 30000ms`，30 秒后重新监听并连接。
+- **插件层通过**：`focus_set` → 审计 `focus.created`、`focus.json` 新字段（objective/paused/fails/note/nudged/run_turns/run_since）齐备；自主回合触发（idle）带专注上下文，模型输出 `NOTE`+`TASK move.to` 被解析并记 `focus.note`；`TASK` 因白名单只有 `woodcut.gather` 被 `abandon` 并计 `focus.failure` ×2 → `focus.paused`（trigger failure_limit）+ 公屏提醒 + `focus.wake` 排队 → `mc_chat.event_wake` 发布 → 模型公屏解释；`focus_resume` → `focus.resumed` 并清零轮数/失败；自主回合模型主动 `focus.stopped`/`focus.ended`。唤醒落库：重载前向 `wake` 表插入过期/到期/未到期三条，重载后过期记 `mc_chat.wake_dropped`（reason `undeliverable_for_a_day`）删除，到期记 `event_wake published=true` 并触发模型公屏回复「收到 / 这是落库唤醒测试」，未到期保留、改到期后 14:27:30 自动投递并清空。
+- **发现**：专注回合模型提交的 `TASK` 受 `autonomy.allowed_tasks` 白名单约束，窄白名单下移动类目标会连续失败暂停（设计确认项）；一次非自主唤醒回合模型输出 `[SILENT]` 被原样发上公屏（非自主回合未解析占位）；自主专注回合工具被裁到只剩 `mc_tell_user`/`mc_focus_end` 时模型倾向报「观察接口不可用」，可能浪费失败次数。
+- **未验证**：位置守护 NaN 注入、致命失同步、心跳超时重连（未冻结测试服 45 秒以上）；目标追加 replan；专注轮数/时长上限暂停、空转唤醒、`mc_tell_user`；工具隐藏离线/角色离线/非管理员路径；均见 `evidence/oss-verify-2026-12-27/README.md`。
+- **收尾**：恢复配置备份并重载、删除测试产生的 `focus.json`（快照在证据目录）、角色 tp 回原处且 health 20 / `clear` / `LIVE_VALID`、清掉测试水/火/墙；临时角色与测试玩家已离线，监督演练进程已停；sidecar 保留运行。
+- **提交**：文档与证据（本段所在提交）；未 push。

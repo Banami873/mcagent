@@ -1,0 +1,11 @@
+[body] log file: E:\mcagent\mcagent-body\logs\body.log
+[body] listening on http://127.0.0.1:8799 (version 0.1.0)
+Mineflayer detected that you are using a deprecated event (physicTick)! Please use this event (physicsTick) instead.
+[body] environment_scan hazardCount=0 closest=none locomotionRisk=5 isEnclosed=false cliffNearby=true escapeDir=N stuckClass=movement_blocked
+[body] spawn as Mono_probe_sup on 127.0.0.1:25575
+[supervisor] child exited reason=unknown_dirty code=4294967295 signal=none ran=21031ms; restart #1 in 30000ms
+[body] log file: E:\mcagent\mcagent-body\logs\body.log
+[body] listening on http://127.0.0.1:8799 (version 0.1.0)
+Mineflayer detected that you are using a deprecated event (physicTick)! Please use this event (physicsTick) instead.
+[body] environment_scan hazardCount=0 closest=none locomotionRisk=5 isEnclosed=false cliffNearby=true escapeDir=N stuckClass=movement_blocked
+[body] spawn as Mono_probe_sup on 127.0.0.1:25575
