@@ -24,6 +24,18 @@ function sameCell(a, b) {
   return a.x === b.x && a.y === b.y && a.z === b.z;
 }
 
+function standSpots(view, target) {
+  const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+  const out = [];
+  for (const [dx, dz] of dirs) {
+    const cell = { x: target.x + dx, y: target.y, z: target.z + dz };
+    if (!isReplaceableBlock(view.blockAt(cell))) continue;
+    if (!isSolidBlock(view.blockAt({ x: cell.x, y: cell.y - 1, z: cell.z }))) continue;
+    out.push(cell);
+  }
+  return out;
+}
+
 function findStationSpot(view, bounds, selfPos) {
   const selfFeet = selfPos
     ? { x: Math.floor(selfPos.x), y: Math.floor(selfPos.y), z: Math.floor(selfPos.z) }
@@ -35,10 +47,12 @@ function findStationSpot(view, bounds, selfPos) {
       for (let x = bounds.min.x; x <= bounds.max.x; x += 1) {
         const cell = { x, y, z };
         if (selfFeet && (sameCell(cell, selfFeet) || sameCell(cell, selfHead))) continue;
+        if (selfFeet && Math.abs(y - selfFeet.y) > 1) continue;
         const block = view.blockAt(cell);
         if (!isReplaceableBlock(block)) continue;
         const below = view.blockAt({ x, y: y - 1, z });
         if (!isSolidBlock(below)) continue;
+        if (selfFeet && standSpots(view, cell).length === 0) continue;
         const dist = selfPos ? distance(selfPos, { x: x + 0.5, y: y + 0.5, z: z + 0.5 }) : 0;
         candidates.push({ cell, dist });
       }
@@ -118,8 +132,20 @@ function registerPlaceStation(registry) {
       if (selfPos) {
         const dist = distance(selfPos, { x: target.x + 0.5, y: target.y + 0.5, z: target.z + 0.5 });
         if (dist > 4.0) {
-          const moved = await approachTarget(ctx, target, {
-            range: 2, timeoutMs: 15000, reachDistance: 5, extra: { region: region.id, station, at: target },
+          const stands = standSpots(view, target).sort((a, b) => (
+            distance(selfPos, { x: a.x + 0.5, y: a.y + 0.5, z: a.z + 0.5 })
+            - distance(selfPos, { x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 })
+          ));
+          const stand = stands[0];
+          if (!stand) {
+            return {
+              status: 'blocked',
+              reason: 'no_suitable_position',
+              data: { region: region.id, station, at: target },
+            };
+          }
+          const moved = await approachTarget(ctx, stand, {
+            range: 0, timeoutMs: 15000, reachDistance: 2, extra: { region: region.id, station, at: target },
           });
           if (moved) return moved;
         }
@@ -198,4 +224,4 @@ function registerPlaceStation(registry) {
   });
 }
 
-module.exports = { registerPlaceStation, findStationSpot, STATIONS };
+module.exports = { registerPlaceStation, findStationSpot, standSpots, STATIONS };

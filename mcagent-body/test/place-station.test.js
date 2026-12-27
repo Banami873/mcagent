@@ -227,3 +227,24 @@ test('place.station 支持放置熔炉；没有合适位置时停下说明原因
   assert.deepEqual(blocked.data, { region: 'pad', station: 'crafting_table' });
   assert.equal(empty.calls.filter((c) => c[0] === 'place').length, 0);
 });
+
+test('findStationSpot 不选高处树叶顶上的位置', () => {
+  const { findStationSpot } = require('../src/tasks/builtins/station');
+  const blocks = new Map();
+  const set = (x, y, z, name) => blocks.set(`${x},${y},${z}`, { name, boundingBox: name === 'air' ? 'empty' : 'block' });
+  for (let x = 0; x <= 1; x += 1) {
+    for (let z = 0; z <= 1; z += 1) {
+      set(x, 63, z, 'stone');
+      set(x, 64, z, 'stone');
+      set(x, 65, z, 'oak_leaves');
+      set(x, 66, z, 'air');
+    }
+  }
+  set(0, 64, 0, 'air');
+  const view = { blockAt: (p) => blocks.get(`${p.x},${p.y},${p.z}`) || { name: 'air', boundingBox: 'empty' } };
+  const bounds = { min: { x: 0, y: 64, z: 0 }, max: { x: 1, y: 66, z: 1 } };
+  assert.equal(findStationSpot(view, bounds, { x: 0.5, y: 64, z: 0.5 }), null);
+  set(1, 64, 0, 'air');
+  const spot = findStationSpot(view, bounds, { x: 0.5, y: 64, z: 0.5 });
+  assert.deepEqual(spot, { x: 1, y: 64, z: 0 });
+});
