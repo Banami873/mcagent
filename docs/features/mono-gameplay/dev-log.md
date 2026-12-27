@@ -1595,3 +1595,19 @@
 - **改动**：`mine.collect` 增加与 dig 能力一致的触及判定（脚距 ≤ 4.2 或眼距 ≤ 4.5），排序后优先在当前站位触及范围内选最近目标，范围内有目标时不再调用 move，只有范围内没有目标才走位到最近目标；`terrain.flatten` 新增 `chooseReachableCut`，按层序待挖列表里挑第一格当前站位能挖且不是脚下支撑的格子，都够不到时退回列表第一个，用于 dig 阶段的 cut、fill 阶段的 above 与 trees 阶段的 targets。`digTarget` 自身流程、水位/排水/填低/围堤/报价、`select_tool`/`dig` 能力均未改。
 - **测试**：新增 mine.collect 多目标只走位一次、terrain.flatten 同站位连续挖掘无额外走位两项定向测试；调整受行为变化影响的既有断言（触及范围内不再走位、站脚底方块前的离开时机、取消用例改用范围外目标）。`node --test test/tasks-mine-collect.test.js test/tasks-terrain.test.js test/tasks-builtins.test.js test/tasks-loop.test.js` 共 54 项通过（worktree 无 node_modules，临时用 `NODE_PATH` 指向主工作区依赖）。
 - **未验证**：未实机复验整平/采集的走位停顿改善；未验证高树冠等边缘场景下 trees 阶段新选择顺序的实机表现。
+
+### 具身接口改造：去工单话术、有界等待、状态快照、事件唤醒与连续对话窗口（2026-12-27）
+
+- **起因**：服主实机反馈 mono 像派单员（“任务已提交，单号 xxx”、原样转述参数错误码）、日志找不到报错、MC 公屏每句都要带称呼、整平/采集走走停停、没镐子空手撸石头；设计见 `EMBODIMENT-CONTRACT.md`。
+- **改动**：
+  - 插件结果说人话：新增 `mcagent/labels.py`（任务/状态/工具中文标签）；`skills.py` 的 `mc_do`/`mc_task`/`mc_character`/`observe`/结果未知等路径改为自然语言结果句与中文原因，不再带任务号、运行号、内部任务名、英文枚举或异常原文；需要模型修正参数时另附一行“内部提示，不要原样念给玩家”；`notifications.py` 的 `format_notification` 改为“〈行为名〉做完了 / 没做成：〈中文原因〉 / 停下了：〈摘要〉”，`blocked_summary` 支持 `required` 输出“需要镐子”；`context.py` 的 `_EMBODIMENT_LINE` 与 `mc_do`/`mc_task` 工具说明改为具身口吻并禁止念任务号/错误码。
+  - 有界等待：`submit_task` 提交后最多等 20 秒（`task_wait_seconds`，dry_run 等 2 秒），等待期内做完/停下/被打断直接返回结果句，否则返回“我正在做…，目前挖了 x/y 块”的进度句；任务继续后台执行。
+  - 状态快照：`skills.body_state_text()` 汇总在线状态、位置、生命/饥饿、主手物品或空手、死亡、当前任务与进度/停止原因；`main.py` 在每轮非自主 LLM 请求注入上下文（后端不可达时省略）。
+  - 事件唤醒：MC 发起任务终态优先把“你刚才做的…做完了/没做成/停下了”作为系统事件放进同一公屏会话唤醒模型（`_wake_task_event_mc` + `mc_platform.publish_event`），失败/忙/离线回退固定通知；`origin_kind="mc_event"` 防止事件回合再提交任务循环唤醒；QQ/自主通知不变。
+  - 连续对话窗口：`mc_chat.conversation_window_seconds`（默认 90，0–3600，0 关闭）；同玩家窗口内不带称呼也进模型并标 `followup` 续期；超时、玩家离开或他人点名后结束；上下文说明“接着刚才的对话说话”。
+  - 进度审计：后台轮询在进度指纹变化时记一行 `character.task.progress`，事件唤醒记 `mc_chat.event_wake`。
+  - 身体修复（sidecar，两个分支合并）：`select_tool`/`dig` 对带 `harvestTools` 的方块做工具前置检查，缺工具返回 `no_tool` 并带 `blocked`/`required`；`/status` 的 `self.held` 带主手物品；新增 `src/log.js` 日志落盘 `logs/body.log`（`MCAGENT_LOG_FILE` 可覆盖，5MB 轮转到 `.1`）并记 HTTP 4xx/5xx、任务受理/拒绝/叫停；`mine.collect` 与 `terrain.flatten` 优先挖当前站位触及范围内目标，范围内挖完才走位。
+- **文档**：新增 `EMBODIMENT-CONTRACT.md`；更新 `MC-CHAT-ENTRY.md`（连续对话窗口、事件唤醒、状态快照）、`TASK-NOTIFICATIONS.md`（事件唤醒、新模板、进度审计）、`TASK-FRAMEWORK.md`（缺工具前置、有界等待、日志位置、任务表）、根 `README.md`（日志位置）。
+- **测试**：根仓 sidecar 相关 9 个测试文件 160 项通过；插件仓 `test_skills/test_task_notifications/test_mc_chat_entry/test_autonomy_wiring/test_tools/test_context/test_config/test_tasks/test_labels` 228 项通过，相邻 `test_wake_flow/test_conversation/test_ingress/test_outbound/test_approval/test_autonomy` 55 项通过；未跑插件全量测试。
+- **提交**：根仓合并 `work/embodiment-tool`（`b3ac52d`/`59c4b96`/`6af60d2`）与 `work/embodiment-batch`（`ec2bb8d`/`9855bcf`）并提交文档；插件仓 `1d646b2`/`9d9ee74`/`0daafb7`/`f5b5a92`/`67b6b48`，均未 push。
+- **未验证**：未实机复测空手挖石头被拦与 `harvestTools` 键对应关系、整平/采集走位改善、事件唤醒与连续对话窗口在公屏的实际对话效果、有界等待在真实耗时任务下的表现、日志文件内容与轮转、AstrBot 热重载后新行为；未改配置、未重载 AstrBot。

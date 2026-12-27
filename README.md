@@ -13,6 +13,7 @@
 - **执行层已落地**：`mcagent-body` 实现了 L1 原子能力、11 个 L2 基本动作、15 个内置任务（`move.to`、`inventory.unload`、`woodcut.gather`、`terrain.flatten`、`build.structure`、`craft.item`、`smelt.item`、`mine.collect`、`storage.deposit`、`storage.withdraw`、`farm.harvest`、`breed.animals`、`shear.sheep`、`ensure.item`、`item.give`）和任务内核；另有常驻自保反射（默认撤离，自动反击需显式开启）。模型主入口是 `mc_actions` / `mc_do` / `mc_observe` / `mc_task`，`mc_character` 为过渡保留入口。
 - **并发与契约约束**：任务在跑或被自保占用时，模型直接发的单步写动作会被拒绝并告知占用者；容器操作要先 `open` 拿窗口编号再取放关闭；需要工作台的 3×3 配方要显式指定工作台位置或搜索半径，2×2 手搓不受限。
 - **验证口径**：各包单测与实机记录持续更新，具体最近验证结果看 [`docs/features/mono-gameplay/dev-log.md`](docs/features/mono-gameplay/dev-log.md) 与 [`TODO.md`](docs/features/mono-gameplay/TODO.md)，不写死容易过期的测试计数。架构审查与重构记录见 `docs/features/mono-gameplay/ARCH-REFACTOR-REPORT-2026-12-26.md` 和 `ARCH-REFACTOR-PLAN-2026-12-26.md`。
+- **日志位置**：sidecar 日志默认写 `mcagent-body/logs/body.log`（相对启动目录，可用环境变量 `MCAGENT_LOG_FILE` 改路径，单文件超 5MB 轮转到 `.1`）；插件审计写 AstrBot 的 `data/plugin_data/astrbot_plugin_mcagent/audit/audit-YYYY-MM-DD.jsonl`；AstrBot 自身日志在 `data/logs/`。
 - 部署：`docs/deploy-minekuai.md`；早期基线验收要求见 `docs/progress-2026-12-18.md`（历史快照，其中测试数字与状态不代表当前代码）。
 
 ## 快速入口
