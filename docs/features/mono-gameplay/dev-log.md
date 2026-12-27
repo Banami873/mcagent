@@ -1611,3 +1611,14 @@
 - **测试**：根仓 sidecar 相关 9 个测试文件 160 项通过；插件仓 `test_skills/test_task_notifications/test_mc_chat_entry/test_autonomy_wiring/test_tools/test_context/test_config/test_tasks/test_labels` 228 项通过，相邻 `test_wake_flow/test_conversation/test_ingress/test_outbound/test_approval/test_autonomy` 55 项通过；未跑插件全量测试。
 - **提交**：根仓合并 `work/embodiment-tool`（`b3ac52d`/`59c4b96`/`6af60d2`）与 `work/embodiment-batch`（`ec2bb8d`/`9855bcf`）并提交文档；插件仓 `1d646b2`/`9d9ee74`/`0daafb7`/`f5b5a92`/`67b6b48`，均未 push。
 - **未验证**：未实机复测空手挖石头被拦与 `harvestTools` 键对应关系、整平/采集走位改善、事件唤醒与连续对话窗口在公屏的实际对话效果、有界等待在真实耗时任务下的表现、日志文件内容与轮转、AstrBot 热重载后新行为；未改配置、未重载 AstrBot。
+
+### 世界事件与唤醒排队、寻路预防性优化（2026-12-27）
+
+- **起因**：总体设计与世界事件方案（`UNIFIED-DESIGN-2026-12-27.md`、`WORLD-EVENTS.md`、`REFERENCE-STUDY-2026-12-27.md`）指出的缺口：模型看不到未参与对话时的游戏事件、角色死亡不会叫醒模型、会话忙时唤醒事件直接退回固定文案；寻路会穿过甜浆果丛/细雪/仙人掌/岩浆块、主寻路水代价未统一、服务端拉回只能等 5 秒卡住窗口。
+- **改动**：
+  - 插件仓（世界事件与唤醒排队）：新增 `mcagent/activity.py`（最近动态最多 12 条、北京时间 HH:MM、约 120 字截断、取一次清空）；`main.py` 接入进服/离服/其他玩家死亡/未进模型的放行玩家发言/无法唤醒的角色死亡记入最近动态；角色自己死亡作为系统事件唤醒模型，离线或发布失败回退最近动态；任务事件唤醒与死亡唤醒在会话忙时排队（最多 8 条丢最旧），空闲后合并成一条发出，发布失败按来源回退并写审计；MC 公屏上下文加不可信输入说明与最近动态；自主回合加“最近游戏动态”；链路重连或事件序号跳号记断线缺口提示；连续对话窗口开启/续期/关闭（超时、换人、离开、重载）记 `mc_chat.window` 审计，判定记录带 `in_window`。
+  - 执行层（寻路预防性优化）：`session.js` 主寻路与采集寻路统一避让 `sweet_berry_bush`/`powder_snow`/`cactus`/`magma_block`（按方块 id 加入 `blocksToAvoid`），`liquidCost` 统一 200（水不进 `blocksToAvoid`）；`moveTo` 加 `physicsTick` 拉回监测，2.5 秒内 3 次回退/跳变返回 `stuck`（`reason: server_pullback`）并停止寻路，5 秒卡住重算保留；工具前置 `no_tool` 拦截回归通过。
+- **文档**：更新 `WORLD-EVENTS.md`、`UNIFIED-DESIGN-2026-12-27.md`、`EXECUTION-PLAN-2026-12-27.md` 状态。
+- **测试**：插件 `test_world_events.py` 新增 10 项，连同 `test_mc_chat_entry.py`、`test_task_notifications.py`、`test_autonomy.py`、`test_autonomy_wiring.py`、`test_context.py`、`test_wake_flow.py` 共 118 项通过（未跑全量）；执行层 `session.test.js`、`l1-motion.test.js`、`primitives.test.js`、`capabilities.test.js` 共 80 项通过。
+- **提交**：插件仓 `1f1f553`/`3c1c969`/`09f6e94`/`602f2db`/`53f15e4`/`9ad2652`（分支 `work/world-events` 合并 main）；根仓 `b1a27ad`/`1bea046`（分支 `work/body-nav` 合并 main）；均未 push。插件文件已同步到本机 AstrBot 目录，未重载。
+- **未验证**：世界事件的实机对话效果（最近动态、死亡唤醒、忙时合并、断线缺口、连续对话窗口诊断）；寻路优化的实机走位时长对比与真实服务端拉回场景（击退/传送/下落可能误判，阈值可注入调整）。
