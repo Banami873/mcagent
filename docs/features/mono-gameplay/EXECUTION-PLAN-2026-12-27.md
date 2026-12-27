@@ -16,7 +16,7 @@
 |---|---|---|---|---|---|
 | WP1 | 世界事件与唤醒排队 | 插件仓 | 无 | 与 WP2 并行 | 已实现，定向测试通过，未实机（已合并 main） |
 | WP2 | 身体层寻路预防性优化与工具前置核对 | 执行层 | 无 | 与 WP1 并行 | 已实现，定向测试通过，未实机（已合并 main） |
-| WP3 | 统一接地快照 | 插件仓 | WP1 | WP1 合并后接续 | 计划中 |
+| WP3 | 统一接地快照 | 插件仓 | WP1 | WP1 合并后接续 | 已实现，定向测试通过，未实机（已合并 main） |
 | WP4 | 持久目标与计划 | 插件仓 | WP3 | 顺序 | 计划中 |
 | WP5 | 组合任务与自动补做 | 插件仓 + 执行层 | WP4、实机验收 | 顺序 | 计划中（实机验收待批准） |
 | WP6 | 自主长期目标（专注模式） | 插件仓 | WP4 | 顺序 | 计划中 |
@@ -98,3 +98,4 @@
 - WP1 已在插件仓分支 `work/world-events` 完成并合并 main：`1f1f553`、`3c1c969`、`09f6e94`、`602f2db`、`53f15e4`、`9ad2652`；新增 `mcagent/activity.py` 与 `tests/test_world_events.py`（10 项），连同相邻测试共 118 项通过；插件文件已同步到本机 AstrBot 目录（未重载）。
 - WP2 已在根仓分支 `work/body-nav` 完成并合并 main：`b1a27ad`（避让方块与统一抬高水代价）、`1bea046`（服务端拉回快速失败）；`session.test.js`、`l1-motion.test.js`、`primitives.test.js`、`capabilities.test.js` 共 80 项通过。
 - 两者均未实机验证；WP3 及之后尚未开工。
+- WP3 已在插件仓分支 `work/grounding-snapshot` 完成并合并 main：`0ab6e38`（快照拼装模块 `mcagent/snapshot.py`）、`70f533b`（公屏/QQ/自主回合统一通道）、`ac4818b`（测试 `tests/test_snapshot.py`）；六节快照，相关测试 232 项通过；未实机验证；WP4 及之后尚未开工。

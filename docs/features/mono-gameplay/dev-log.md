@@ -1622,3 +1622,12 @@
 - **测试**：插件 `test_world_events.py` 新增 10 项，连同 `test_mc_chat_entry.py`、`test_task_notifications.py`、`test_autonomy.py`、`test_autonomy_wiring.py`、`test_context.py`、`test_wake_flow.py` 共 118 项通过（未跑全量）；执行层 `session.test.js`、`l1-motion.test.js`、`primitives.test.js`、`capabilities.test.js` 共 80 项通过。
 - **提交**：插件仓 `1f1f553`/`3c1c969`/`09f6e94`/`602f2db`/`53f15e4`/`9ad2652`（分支 `work/world-events` 合并 main）；根仓 `b1a27ad`/`1bea046`（分支 `work/body-nav` 合并 main）；均未 push。插件文件已同步到本机 AstrBot 目录，未重载。
 - **未验证**：世界事件的实机对话效果（最近动态、死亡唤醒、忙时合并、断线缺口、连续对话窗口诊断）；寻路优化的实机走位时长对比与真实服务端拉回场景（击退/传送/下落可能误判，阈值可注入调整）。
+
+### 统一接地快照（2026-12-27）
+
+- **起因**：`UNIFIED-DESIGN-2026-12-27.md` 3.4：模型每轮看到的状态、最近动态分散在多个段落；统一为一条接地快照通道，为后续持久目标与计划打底。
+- **改动**（插件仓）：新增 `mcagent/snapshot.py` 拼装统一快照，固定六节：角色自身（在线/位置/生命/饥饿/主手/死亡）、随身（背包摘要）、周围（脚边与周围方块、地标、可见实体区分敌对/玩家、已登记地点，半径 4 短超时截断）、正在做的事（任务表 + 实时任务状态，进度/抢占/停下原因；目标、计划、步骤暂无）、最近动态（附一次清空）、最近失败（最近失败/阻塞任务的中文原因与尝试次数）。读不到写“未知/暂无”。`main.py` 的 `on_llm_request` 与 `_maybe_run_autonomy` 改为每轮调用 `collect_snapshot`；`context.py` 与 `autonomy.py` 改为只接收一段快照，移除旧的独立角色位置、状态快照、最近动态、已登记地点段落；`skills.body_state_text()` 保留但主注入不再使用。快照只进当轮 `system_prompt`/回合输入，不写对话历史。
+- **文档**：更新 `EMBODIMENT-CONTRACT.md` 3.2、`UNIFIED-DESIGN-2026-12-27.md` 状态与 3.4、`EXECUTION-PLAN-2026-12-27.md` WP3。
+- **测试**：新增 `tests/test_snapshot.py`；`test_snapshot/test_context/test_world_events/test_mc_chat_entry/test_autonomy/test_autonomy_wiring/test_skills/test_labels/test_conversation/test_wake_flow/test_places` 共 232 项通过（未跑全量）。
+- **提交**：插件仓 `0ab6e38`/`70f533b`/`ac4818b`（分支 `work/grounding-snapshot` 合并 main）；未 push；插件文件已同步 AstrBot 目录，未重载。
+- **未验证**：实机复测（快照在真实公屏/QQ/自主回合的注入效果与耗时）；计划层接入后目标/计划/步骤、更细的失败尝试历史仍待 WP4 补全。
