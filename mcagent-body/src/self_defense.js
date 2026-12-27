@@ -348,6 +348,41 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   let attacking = null; // 在途反击 { controller, anchor, target, startedAt }
   let attackResult = null; // 最近一次反击结果（status().attack 与 last.attack 暴露）
   let attackCooldownUntil = 0; // 反击失败后的冷却截止时间（ms）
+  let recoveryToken = null; // 恢复仲裁句柄（Session 提供 requestRecovery/releaseRecovery 时使用）
+
+  function releaseRecovery() {
+    const token = recoveryToken;
+    recoveryToken = null;
+    if (token && typeof session.releaseRecovery === 'function') {
+      try {
+        session.releaseRecovery(token);
+      } catch (_) {
+        // 忽略释放异常
+      }
+    }
+  }
+
+  function acquireRecovery(threat, onPreempt) {
+    if (typeof session.requestRecovery !== 'function') return { accepted: true, token: null };
+    const decision = session.requestRecovery('self_defense', {
+      priority: threat.priority,
+      reason: threat.reason,
+      key: 'self_defense',
+      onPreempt: () => {
+        if (typeof onPreempt === 'function') onPreempt();
+        if (attacking) abortCounterAttack('preempted');
+        if (session.motion && session.motion.requestId === 'self_defense' && typeof session.stop === 'function') {
+          try { session.stop(); } catch (_) { /* ignore */ }
+        }
+        recoveryToken = null;
+      },
+    });
+    if (decision && decision.accepted === true) {
+      recoveryToken = decision.token || null;
+      return decision;
+    }
+    return decision || { accepted: false };
+  }
 
   function hasCapability(name) {
     if (typeof getCapabilities !== 'function') return false;
@@ -454,7 +489,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     attackCooldownUntil = nowMs + cfg.attackRetryMs;
     cfg.log(`self-defense counter-attack failed ${handle.target.name}#${handle.target.id}: ${report.outcome}`);
     // 威胁解除 / 升级由 tick 处理（升级时 tick 会立刻撤离），这里不重复发起。
-    if (report.outcome === 'aborted_clear' || report.outcome === 'aborted_escalation') return;
+    if (report.outcome === 'aborted_clear' || report.outcome === 'aborted_escalation' || report.outcome === 'aborted_preempted') return;
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) return;
     if (session.motion && session.motion.requestId === 'self_defense') return;
@@ -469,6 +504,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) {
       if (attacking) abortCounterAttack('clear');
+      releaseRecovery();
       submergedSince = null;
       clearSince = null;
       return null;
@@ -496,6 +532,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       }
     }
     if (!threat) {
+      releaseRecovery();
       // 威胁解除：连续无威胁满 resumeDelayMs 且自保撤离已收口后，归还原任务（内核重新观察后继续）。
       if (clearSince === null) clearSince = nowMs;
       if (paused) {
@@ -523,6 +560,11 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     // 在途反击未结束时不重复发起；升级时已中止并在下方转撤离。
     if (attacking && !escalation) return null;
 
+    // 恢复仲裁：死亡/位置修复/看门狗等更高优先级恢复动作占用身体时让路，不抢任务内核。
+    let preemptedByRecovery = false;
+    const decision = acquireRecovery(threat, () => { preemptedByRecovery = true; });
+    if (!decision || decision.accepted !== true) return null;
+
     // 抢占身体（TASK-FRAMEWORK §7）：优先暂停内核任务（不取消，威胁解除后恢复并重新观察），
     // 内核不支持 pause 时回退旧的 stopAll 取消语义。
     let preempted = 0;
@@ -540,6 +582,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       const res = await activeKernel.stopAll('self_defense');
       preempted = res && typeof res.count === 'number' ? res.count : 0;
     }
+    if (preemptedByRecovery) return null;
     if (typeof session.stop === 'function') session.stop();
 
     // 自动反击骨架（默认关闭）：仅在显式开启、能力集含 attack、防御级威胁、目标在牵引半径内、
@@ -596,6 +639,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   function stop() {
     if (timer) clearInterval(timer);
     timer = null;
+    releaseRecovery();
     if (attacking) {
       const handle = attacking;
       abortCounterAttack('stop');

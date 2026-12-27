@@ -383,7 +383,8 @@ function main() {
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
   });
   // 常驻自保反射通过 getKernel 读取任务内核，威胁时在动作前抢占身体（停内核任务）。
-  session.kernel = taskRuntime.kernel;
+  if (typeof session.bindKernel === 'function') session.bindKernel(taskRuntime.kernel);
+  else session.kernel = taskRuntime.kernel;
   // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
   session.capabilities = taskRuntime.capabilities;
   session.capabilityAct = taskRuntime.executor.act;

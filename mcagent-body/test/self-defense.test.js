@@ -555,6 +555,44 @@ test('常驻自保：威胁时暂停内核任务而非取消，威胁解除并�
   assert.deepEqual(defense.status().last_resume, { at: now, run_id: 'task-1', task: 'user.walk' });
 });
 
+test('恢复仲裁：自保申请仲裁，更高优先级恢复抢占时停止撤离并让路', async () => {
+  const { createRecoveryArbiter } = require('../src/resilience');
+  const bot = botView({ entities: hostile('z', 'zombie', 3, 64, 0) });
+  const arbiter = createRecoveryArbiter();
+  const kernel = fakeKernel();
+  const session = fakeSession(bot, {
+    requestRecovery: (action, opts) => arbiter.acquire(action, opts),
+    releaseRecovery: (token) => arbiter.release(token),
+  });
+  const defense = createSelfDefense({
+    session,
+    kernel,
+    options: { cooldownMs: 0, now: () => 1000 },
+  });
+  const first = await defense.tick();
+  assert.ok(first, '威胁存在时应正常发起自保');
+  assert.equal(arbiter.status().active.action, 'self_defense');
+  const pauseCalls = kernel.calls.length;
+  assert.ok(pauseCalls >= 1);
+
+  const high = arbiter.acquire('position_repair', { priority: 1100, reason: 'position_invalid' });
+  assert.equal(high.accepted, true);
+  assert.ok(session.calls.stop >= 2, '被抢占时应停止自保撤离');
+  assert.equal(arbiter.status().active.action, 'position_repair');
+
+  const beforeMove = session.calls.move.length;
+  const second = await defense.tick();
+  assert.equal(second, null, '高优先级恢复持有期间自保应让路');
+  assert.equal(session.calls.move.length, beforeMove);
+  assert.equal(kernel.calls.length, pauseCalls, '让路时不应再次抢占任务内核');
+
+  arbiter.release(high.token);
+  bot.entities = {};
+  await defense.tick();
+  assert.equal(arbiter.status().active, null, '威胁解除后释放仲裁');
+  defense.stop();
+});
+
 test('常驻自保：威胁反复出现会重置解除计时，不提前恢复', async () => {
   const bot = botView({ entities: hostile('z', 'zombie', 3, 64, 0) });
   const session = fakeSession(bot);

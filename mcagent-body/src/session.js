@@ -6,7 +6,7 @@
 const { sanitizeContainer } = require('./primitives/item_compat');
 const { createSelfDefense } = require('./self_defense');
 const { HAZARD_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
-const { inspectEntity, repairEntity } = require('./resilience');
+const { inspectEntity, repairEntity, createRecoveryArbiter, RECOVERY_PRIORITIES } = require('./resilience');
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
@@ -123,6 +123,10 @@ class Session {
     };
     this.createBot = options.createBot; // 注入用：测试时传替身
     this.log = options.log || (() => {});
+    // 恢复仲裁：死亡、位置修复、看门狗重连、自保、任务抢占统一从这里进出，避免互相打架。
+    this.recovery = createRecoveryArbiter({ log: (msg) => this.log(msg) });
+    this._recoveryHandles = {};
+    this._kernelUnsub = null;
     // 身体韧性：最近合法位置、修复记录与存活看门狗状态。
     this.lastSafePosition = null;
     this.lastRepair = null;
@@ -204,6 +208,43 @@ class Session {
     return this;
   }
 
+  requestRecovery(action, opts = {}) {
+    return this.recovery.acquire(action, opts);
+  }
+
+  releaseRecovery(token) {
+    return this.recovery.release(token);
+  }
+
+  recordRecovery(action, opts = {}) {
+    return this.recovery.record(action, opts);
+  }
+
+  // 绑定任务内核并把任务抢占/恢复事件记入恢复仲裁流水（不持有身体锁，只做观察记录）。
+  bindKernel(kernel) {
+    this.kernel = kernel || null;
+    if (this._kernelUnsub) {
+      try { this._kernelUnsub(); } catch (_) { /* ignore */ }
+      this._kernelUnsub = null;
+    }
+    if (!kernel || typeof kernel.onEvent !== 'function') return;
+    this._kernelUnsub = kernel.onEvent((ev) => {
+      if (!ev) return;
+      if (ev.type === 'task_preempted') {
+        this.recovery.record('task_preempt', {
+          priority: ev.by_priority ?? null,
+          reason: ev.by || null,
+          detail: { run_id: ev.run_id ?? null, task: ev.task ?? null, by: ev.by ?? null, by_run_id: ev.by_run_id ?? null },
+        });
+      } else if (ev.type === 'task_resumed') {
+        this.recovery.record('task_resume', {
+          reason: 'resumed',
+          detail: { run_id: ev.run_id ?? null, task: ev.task ?? null },
+        });
+      }
+    });
+  }
+
   _connect() {
     if (this.manualExit) return;
     if (!this.createBot) throw new Error('createBot is required');
@@ -265,6 +306,10 @@ class Session {
         y: p ? round(p.y) : null,
         z: p ? round(p.z) : null,
       };
+      if (this._recoveryHandles.death) {
+        this.recovery.release(this._recoveryHandles.death);
+        delete this._recoveryHandles.death;
+      }
       this._rememberSafePosition(bot);
       this.log(`respawned at ${this.lastRespawn.x},${this.lastRespawn.y},${this.lastRespawn.z}`);
     });
@@ -273,6 +318,13 @@ class Session {
       if (this.bot !== bot) return;
       this.dead = true;
       this.deathCount += 1;
+      // 死亡是最高优先级恢复：抢占自保等正在进行的恢复动作，重生后再释放。
+      const decision = this.recovery.acquire('death', {
+        priority: RECOVERY_PRIORITIES.death,
+        reason: 'death',
+        key: 'death',
+      });
+      if (decision && decision.accepted) this._recoveryHandles.death = decision.token;
       const p = bot.entity && bot.entity.position;
       this.lastDeath = {
         ts: Date.now(),
@@ -463,8 +515,26 @@ class Session {
       return true;
     }
     if (check.issues.includes('entity_missing')) return false;
-    const res = this._repairPosition(bot, check.issues);
+    const res = this._repairPositionGuarded(bot, check.issues, 'move_entry');
     return res.repaired === true;
+  }
+
+  // 位置修复也走恢复仲裁：优先级高于自保撤离，低于死亡；被更高优先级挡住时不做修复。
+  _repairPositionGuarded(bot, issues, source) {
+    const decision = this.recovery.acquire('position_repair', {
+      priority: RECOVERY_PRIORITIES.position_repair,
+      reason: issues.join(','),
+      key: 'position_repair',
+      detail: { source },
+    });
+    if (!decision || decision.accepted !== true) {
+      return { repaired: false, blockedBy: decision && decision.blockedBy ? decision.blockedBy.action : null };
+    }
+    try {
+      return this._repairPosition(bot, issues);
+    } finally {
+      this.recovery.release(decision.token);
+    }
   }
 
   _noteHeartbeat() {
@@ -534,6 +604,7 @@ class Session {
     this.watchdog.restarts += 1;
     this.watchdog.last_action = { ts: Date.now(), action: 'reconnect', reason };
     this.log(`watchdog reconnect: ${reason}`);
+    this.recovery.releaseAll(`watchdog_reconnect:${reason}`);
     this._stopWatchdog();
     this.watchdog.state = 'offline';
     this._stopHazardGuard();
@@ -552,6 +623,16 @@ class Session {
     this.lastExitReason = this.disconnectReason;
     this._scheduleReconnect();
     return true;
+  }
+
+  _watchdogReconnect(reason) {
+    const decision = this.recovery.acquire('watchdog_reconnect', {
+      priority: RECOVERY_PRIORITIES.watchdog_reconnect,
+      reason,
+      key: 'watchdog_reconnect',
+    });
+    if (!decision || decision.accepted !== true) return false;
+    return this._forceReconnect(reason);
   }
 
   _checkBody(bot) {
@@ -573,7 +654,7 @@ class Session {
         const last = this.watchdog.last_heartbeat_at;
         if (last !== null && now - last > this.tuning.watchdogTimeoutMs) {
           this.watchdog.state = 'stalled';
-          this._forceReconnect('no_heartbeat');
+          this._watchdogReconnect('no_heartbeat');
           return;
         }
       } else {
@@ -584,11 +665,11 @@ class Session {
     }
     if (check.issues.includes('entity_missing')) {
       this.watchdog.state = 'invalid';
-      this._forceReconnect('entity_missing');
+      this._watchdogReconnect('entity_missing');
       return;
     }
     this.watchdog.state = 'invalid';
-    const res = this._repairPosition(bot, check.issues);
+    const res = this._repairPositionGuarded(bot, check.issues, 'watchdog');
     if (res.repaired) {
       this.watchdog.state = 'alive';
       this.watchdog.last_action = { ts: now, action: 'position_repaired', issues: res.issues };
@@ -666,6 +747,7 @@ class Session {
     this._stopWatchdog();
     this.watchdog.state = 'offline';
     this._stopHazardGuard();
+    this.recovery.releaseAll('disconnect');
     if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('disconnected');
     this._clearFollow();
@@ -756,6 +838,7 @@ class Session {
       last_repair: this.lastRepair,
       repair_count: this.repairCount,
       watchdog: this._watchdogView(),
+      recovery: this.recovery.status(),
       last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
       self_defense_paused: this.selfDefense ? this.selfDefense.status().paused : null,
       last_self_defense_resume: this.selfDefense ? this.selfDefense.status().last_resume : null,
@@ -1796,6 +1879,7 @@ class Session {
     this._stopWatchdog();
     this.watchdog.state = 'offline';
     this._stopHazardGuard();
+    this.recovery.releaseAll('quit');
     if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('quit');
     this._clearFollow();

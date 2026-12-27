@@ -237,6 +237,80 @@ test('看门狗：死亡状态记 dead，不触发位置修复或重连', () => 
   session.quit();
 });
 
+test('恢复仲裁：死亡持有最高优先级，重生后释放', () => {
+  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000 });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.emit('death');
+  let st = session.status();
+  assert.equal(st.recovery.active.action, 'death');
+  assert.equal(st.recovery.active.priority, RECOVERY_PRIORITIES.death);
+  bot.health = 20;
+  bot.entity.position = { x: 1, y: 65, z: 2 };
+  bot.emit('spawn');
+  st = session.status();
+  assert.equal(st.dead, false);
+  assert.equal(st.recovery.active, null);
+  assert.ok(st.recovery.history.some((ev) => ev.action === 'death' && ev.kind === 'acquired'));
+  assert.ok(st.recovery.history.some((ev) => ev.action === 'death' && ev.kind === 'released'));
+  session.quit();
+});
+
+test('恢复仲裁：位置修复走仲裁并可抢占自保，修复后释放', () => {
+  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000 });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  let preempted = false;
+  const hold = session.requestRecovery('self_defense', {
+    priority: RECOVERY_PRIORITIES.self_defense_preserve,
+    reason: 'low_health',
+    onPreempt: () => { preempted = true; },
+  });
+  assert.equal(hold.accepted, true);
+  bot.entity.position = { x: NaN, y: 64, z: 0 };
+  session._checkBody(bot);
+  assert.equal(preempted, true, '位置修复应抢占低优先级自保');
+  assert.equal(session.repairCount, 1);
+  assert.equal(session.status().recovery.active, null, '修复完成后释放仲裁');
+  assert.ok(session.status().recovery.history.some((ev) => ev.action === 'position_repair' && ev.kind === 'acquired'));
+  session.quit();
+});
+
+test('恢复仲裁：看门狗重连经仲裁记录，任务抢占/恢复事件记入同一流水', () => {
+  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000, autoReconnect: true });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  delete bot.entity;
+  session._checkBody(bot);
+  let st = session.status();
+  assert.equal(st.state, 'disconnected');
+  assert.ok(st.recovery.history.some((ev) => ev.action === 'watchdog_reconnect' && ev.kind === 'acquired'));
+  session.quit();
+
+  const listeners = [];
+  const kernel = {
+    onEvent(fn) { listeners.push(fn); return () => {}; },
+  };
+  const { session: s2, bots: b2 } = makeSession({}, { watchdogCheckMs: 1000 });
+  s2.start();
+  b2[0].emit('spawn');
+  s2.bindKernel(kernel);
+  assert.equal(s2.kernel, kernel);
+  assert.equal(listeners.length, 1);
+  listeners[0]({ type: 'task_preempted', run_id: 'r1', task: 'terrain.flatten', by: 'woodcut.gather', by_run_id: 'r2', by_priority: 500 });
+  assert.equal(s2.status().recovery.last.action, 'task_preempt');
+  assert.equal(s2.status().recovery.last.reason, 'woodcut.gather');
+  assert.deepEqual(s2.status().recovery.last.detail, {
+    run_id: 'r1', task: 'terrain.flatten', by: 'woodcut.gather', by_run_id: 'r2',
+  });
+  listeners[0]({ type: 'task_resumed', run_id: 'r1', task: 'terrain.flatten' });
+  assert.equal(s2.status().recovery.last.action, 'task_resume');
+  s2.quit();
+});
+
 test('恢复仲裁：高优先级抢占低优先级，同级/低级被拒绝，同 key 续期', () => {
   const log = [];
   const arbiter = createRecoveryArbiter({ now: () => 100, log: (m) => log.push(m) });
