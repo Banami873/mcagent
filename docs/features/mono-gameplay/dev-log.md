@@ -1792,3 +1792,9 @@
 - **部署**：重启 sidecar（8765）加载新代码；插件同步并热重载（21:02:07 成功）。
 - **实机**：Tester 公屏“找一下附近最近的箱子，打开看看里面有什么，看完关上”→ observe 返回 `chest ×3（最近 1.2 格；最近坐标 (-291,65,347)、(-298,65,343)、(-298,65,342)）` → `open -291,65,347` 成功（窗口 22 种物品）→ `close` → 公屏报出箱内物品并说“看完关上了”，全程 74 秒（期间一次 429 重试）。
 - **未解决**：模型 429 限额回退问题仍在，单轮仍可能被拉长到 1 分钟以上。
+
+### sidecar 未捕获异常崩溃（2026-12-27 21:30）
+
+- **现象**：角色在 (-479,118,1151) 被僵尸打死重生后约 48 秒，sidecar 报 `unhandled rejection: Error: Cannot hash legacy item NBT as a modern component patch`（栈经 mineflayer-armor-manager equipItem → simple_inventory.equip → clickWindow → item_hash.toHashedSlot），Node 22 直接退出，8765 掉线。
+- **处置**：同一命令重启 sidecar；角色上线后再度被 zombie#11811 击杀并重生（(-303.5,64,336.5)，生命 20），截至 21:31:37 未复现。未改代码。
+- **待定**：是否给 armor-manager 自动穿甲加异常兜底与进程级 unhandledRejection 保护（避免单个坏物品打死整个执行后端）；是否改用 `supervisor.js` 自动重启。

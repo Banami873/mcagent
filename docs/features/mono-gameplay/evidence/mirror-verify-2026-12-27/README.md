@@ -64,3 +64,10 @@
   - 21:03:45–48 公屏逐条报出箱内物品（小麦种子十几组、纸 18、甘蔗 64、蒲公英 2、橡树叶 2 组、白桦树苗 1、铁锄 1、泥土 3）并说“看完关上了”。全程约 74 秒，期间仍有一次 429 重试（21:03:22–29）。
 
 结论：自然语言“找最近的箱子→打开→查看→关上”链路已打通，之前 3 分钟猜坐标的问题消失。
+
+## 补充三：sidecar 崩溃（2026-12-27 21:29–21:31）
+
+- 21:29 前后角色位于 (-479,118,1151) 一带被 `zombie#11811` 连续攻击；自保只做移动撤离（未反击），21:29:12 死亡并在 (-285.5,64,346.5) 重生。
+- 21:30:00.394 进程报 `unhandled rejection: Error: Cannot hash legacy item NBT as a modern component patch`，调用栈：`toHashedSlot (item_hash.js:443)` ← `acceptClick (inventory.js:687)` ← `clickWindow` ← `moveSlotItem` ← `EventEmitter.equip (simple_inventory.js:107)` ← `mineflayer-armor-manager/dist/lib/equipItem.js:54`。Node 22 对未处理的 rejection 直接退出，sidecar 以 exit 1 结束，8765 不再监听，角色掉线。
+- 21:30:25 重启 sidecar（同一命令）后角色在 (-466,118,1176) 上线并再度被同一僵尸追击，21:31:08 死亡、在 (-303.5,64,336.5) 重生；截至 21:31:37 进程存活、在线、生命 20，未再次触发该异常。
+- 初步判断：重生/背包变化后 armor-manager 自动穿甲遇到旧存档物品（legacy NBT）时抛错且无人捕获；触发条件与可复现性待确认（本次仅在第一次重生后出现）。属执行层健壮性缺陷，非插件问题。
