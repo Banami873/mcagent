@@ -41,6 +41,8 @@
 
 方向：任务内核放在 `mcagent-body`（Node），Python 控制面只做根任务状态机、授权与薄桥接；底层动作统一为共享原语，安全/防御反射可抢占，紧循环不调用模型。以下按阶段推进，业务代码尚未开始：
 
+> 2026-12-27 说明：下面未勾选的项表示“正式独立验收未完成”，不代表任务不存在。`mine.collect`、`smelt.item`、`storage.deposit/withdraw`、`farm.harvest`、`breed.animals`、`shear.sheep`、`ensure.item`、`item.give` 等已作为内置任务实现并有单测（见 `dev-log.md`）；`smelt.item` 只有任务、没有 L2 基本动作；`mine.collect` 与 `smelt.item` 尚未在隔离服实机冒烟。
+
 - [x] **T0 定案与文档**：社区取舍、优先级带、状态归属、第一版范围与不做项、分阶段 TODO 写入 `TASK-FRAMEWORK.md`、本文件与 `dev-log.md`；无业务代码改动。
 - [x] **T1 Node 任务内核**：`mcagent-body/src/tasks/` 的注册表（定义/参数校验/原始坐标拒绝/目录过滤）、内核（单身体租约、优先级抢占与 LIFO 重入、取消传播、超时、子任务树、事件、非阻塞 `start`）、上下文与回路守卫（无进展/振荡/连续失败/上限/单步超时）、假会话单测 31 项全过。
 - [ ] **T2 原子能力层**（代码与单测完成；部分原语已随 L2 冒烟与任务实机自测验证，**正式逐项冒烟验收仍未做完**）：`mcagent-body/src/capabilities/` 薄适配现有 move/follow/flee/swim/walk_through_door/turn/shield/interact/inventory/sort/equip/toss/eat，并补 dig/place/collect/attack/select_tool/look_at/inspect/craft/smelt；区域/保护方块/允许清单/丢弃授权/攻击半径校验、写后核对与确认窗口、取消与 `AbortSignal` 传播、统一 `{ok, reason, state}` 回执、`createObserver`；新原语默认关闭（fail-closed）。`smelt` 尚未实机。
