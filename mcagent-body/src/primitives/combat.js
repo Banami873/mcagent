@@ -40,6 +40,12 @@ async function attackWithPvp(bot, entity, opts) {
       // 停止失败不掩盖取消结果
     }
   };
+  // 击杀瞬间目标实体先消失，自保会先以 clear 中止在途攻击；此时按击杀回报而不是取消。
+  const killedOnClear = () => {
+    if (!signal || !signal.aborted || signal.reason !== 'clear') return false;
+    const cur = opts.findEntity ? opts.findEntity() : entity;
+    return isDead(cur);
+  };
   try {
     await bot.pvp.attack(entity);
   } catch (err) {
@@ -59,11 +65,18 @@ async function attackWithPvp(bot, entity, opts) {
       await sleepAbortable(Math.min(intervalMs, remaining), signal);
     }
   } catch (err) {
+    if (killedOnClear()) {
+      await stop();
+      return { killed: true, via: 'pvp' };
+    }
     await stop();
     throw err;
   }
   await stop();
-  if (signal && signal.aborted) throw new TaskError('cancelled', '原语已取消');
+  if (signal && signal.aborted) {
+    if (killedOnClear()) return { killed: true, via: 'pvp' };
+    throw new TaskError('cancelled', '原语已取消');
+  }
   throw new TaskError('target_alive', '攻击超时目标仍存活');
 }
 
@@ -71,21 +84,30 @@ async function attackWithBuiltin(bot, entity, opts) {
   const { signal, timeoutMs, intervalMs, findEntity, checkRange } = opts;
   const deadline = Date.now() + timeoutMs;
   let swings = 0;
+  const current = () => (findEntity ? findEntity() : entity);
   for (;;) {
+    const cur = current();
+    if (isDead(cur)) return { killed: true, swings, via: 'builtin' };
     if (signal && signal.aborted) {
+      if (signal.reason === 'clear' && isDead(current())) return { killed: true, swings, via: 'builtin' };
       const reason = signal.reason;
       if (reason === 'preempted') throw new TaskError('preempted', '原语被抢占');
       if (reason === 'timeout') throw new TaskError('timeout', '原语超时');
       throw new TaskError('cancelled', '原语已取消');
     }
-    const cur = findEntity ? findEntity() : entity;
-    if (isDead(cur)) return { killed: true, swings, via: 'builtin' };
     if (checkRange) checkRange(cur, swings);
     bot.attack(cur);
     swings += 1;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
-    await sleepAbortable(Math.min(intervalMs, remaining), signal);
+    try {
+      await sleepAbortable(Math.min(intervalMs, remaining), signal);
+    } catch (err) {
+      if (signal && signal.aborted && signal.reason === 'clear' && isDead(current())) {
+        return { killed: true, swings, via: 'builtin' };
+      }
+      throw err;
+    }
   }
   throw new TaskError('target_alive', '攻击超时目标仍存活', { swings });
 }

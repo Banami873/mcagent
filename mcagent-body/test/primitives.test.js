@@ -147,6 +147,35 @@ test('attack 优先走 pvp：击杀后返回 via=pvp，取消时调用 pvp.stop'
   assert.ok(stops > before, '取消后必须调用 pvp.stop');
 });
 
+test('attack 以 clear 中止但目标已死时按击杀回报（pvp 与 builtin 两条路径）', async () => {
+  const entity = { id: 7, name: 'zombie', health: 10 };
+  const pvpBot = { pvp: { async attack() {}, async stop() {} } };
+  const ac1 = new AbortController();
+  let gone1 = false;
+  const p1 = attack(pvpBot, entity, {
+    timeoutMs: 5000, intervalMs: 5, signal: ac1.signal, findEntity: () => (gone1 ? null : entity),
+  });
+  await wait(20);
+  gone1 = true;
+  ac1.abort('clear');
+  const r1 = await p1;
+  assert.equal(r1.killed, true);
+  assert.equal(r1.via, 'pvp');
+
+  const builtinBot = { attack() {} };
+  const ac2 = new AbortController();
+  let gone2 = false;
+  const p2 = attack(builtinBot, entity, {
+    timeoutMs: 5000, intervalMs: 5, signal: ac2.signal, findEntity: () => (gone2 ? null : entity),
+  });
+  await wait(20);
+  gone2 = true;
+  ac2.abort('clear');
+  const r2 = await p2;
+  assert.equal(r2.killed, true);
+  assert.equal(r2.via, 'builtin');
+});
+
 test('eat 优先走 auto-eat（先校验食物/饱食度），取消时 cancelEat；无插件回退 session.eat', async () => {
   const calls = [];
   const inv = [{ name: 'bread', type: 10, count: 3 }];
