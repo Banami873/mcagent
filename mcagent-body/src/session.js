@@ -467,11 +467,55 @@ class Session {
     return res.repaired === true;
   }
 
+  _noteHeartbeat() {
+    this.watchdog.last_heartbeat_at = Date.now();
+  }
+
+  // 心跳来源：服务端任意下行包（真实 mineflayer 的 bot._client）以及关键实体事件。
+  // 替身没有 _client 时不挂包监听，由看门狗在实体合法时按检查周期续期，避免误判卡死。
+  _attachHeartbeat(bot) {
+    this._detachHeartbeat();
+    if (!bot) return;
+    const note = () => {
+      if (this.bot === bot) this._noteHeartbeat();
+    };
+    if (typeof bot.on === 'function') {
+      for (const event of ['spawn', 'death', 'health', 'entityHurt']) bot.on(event, note);
+    }
+    const client = bot._client;
+    if (client && typeof client.on === 'function') {
+      const handler = () => {
+        if (this.bot === bot) this._noteHeartbeat();
+      };
+      try {
+        client.on('packet', handler);
+        this._heartbeat = { bot, client, handler };
+      } catch (_) {
+        this._heartbeat = null;
+      }
+    }
+  }
+
+  _detachHeartbeat() {
+    const hb = this._heartbeat;
+    if (!hb) return;
+    this._heartbeat = null;
+    try {
+      if (hb.client && typeof hb.client.removeListener === 'function') {
+        hb.client.removeListener('packet', hb.handler);
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
   _startWatchdog(bot) {
     this._stopWatchdog();
     if (!this.watchdog.enabled) return;
     this.watchdog.state = 'alive';
     this.watchdog.last_check_at = Date.now();
+    this._noteHeartbeat();
+    this._attachHeartbeat(bot);
     this.watchdogTimer = setInterval(() => this._checkBody(bot), this.tuning.watchdogCheckMs);
     if (typeof this.watchdogTimer.unref === 'function') this.watchdogTimer.unref();
   }
@@ -479,7 +523,35 @@ class Session {
   _stopWatchdog() {
     if (this.watchdogTimer) clearInterval(this.watchdogTimer);
     this.watchdogTimer = null;
+    this._detachHeartbeat();
     this.watchdog.state = 'idle';
+  }
+
+  // 连接还在但角色实体/连接已失效：主动断开并复用既有重连退避，避免假在线。
+  _forceReconnect(reason) {
+    const bot = this.bot;
+    if (!bot) return false;
+    this.watchdog.restarts += 1;
+    this.watchdog.last_action = { ts: Date.now(), action: 'reconnect', reason };
+    this.log(`watchdog reconnect: ${reason}`);
+    this._stopWatchdog();
+    this.watchdog.state = 'offline';
+    this._stopHazardGuard();
+    if (this.selfDefense) this.selfDefense.stop();
+    this._cancelMotion('disconnected');
+    this._clearFollow();
+    this.bot = null;
+    try {
+      if (typeof bot.quit === 'function') bot.quit();
+    } catch (err) {
+      this.log(`watchdog quit failed: ${err.message}`);
+    }
+    this.state = 'disconnected';
+    this.disconnectReason = `watchdog:${reason}`;
+    this.lastExitAt = Date.now();
+    this.lastExitReason = this.disconnectReason;
+    this._scheduleReconnect();
+    return true;
   }
 
   _checkBody(bot) {
@@ -497,13 +569,22 @@ class Session {
     const check = inspectEntity(bot);
     if (check.ok) {
       this._rememberSafePosition(bot);
+      if (this._heartbeat) {
+        const last = this.watchdog.last_heartbeat_at;
+        if (last !== null && now - last > this.tuning.watchdogTimeoutMs) {
+          this.watchdog.state = 'stalled';
+          this._forceReconnect('no_heartbeat');
+          return;
+        }
+      } else {
+        this.watchdog.last_heartbeat_at = now;
+      }
       this.watchdog.state = 'alive';
       return;
     }
     if (check.issues.includes('entity_missing')) {
       this.watchdog.state = 'invalid';
-      this.watchdog.last_action = { ts: now, action: 'entity_missing' };
-      this.log('watchdog: bot entity missing while connected');
+      this._forceReconnect('entity_missing');
       return;
     }
     this.watchdog.state = 'invalid';
@@ -583,6 +664,7 @@ class Session {
 
   _onEnd(reason) {
     this._stopWatchdog();
+    this.watchdog.state = 'offline';
     this._stopHazardGuard();
     if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('disconnected');
@@ -1712,6 +1794,7 @@ class Session {
     this.manualExit = true;
     clearTimeout(this.reconnectTimer);
     this._stopWatchdog();
+    this.watchdog.state = 'offline';
     this._stopHazardGuard();
     if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('quit');

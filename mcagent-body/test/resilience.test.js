@@ -10,6 +10,16 @@ const {
 } = require('../src/resilience');
 const { createSession } = require('../src/session');
 
+function fakeClient() {
+  const listeners = new Map();
+  return {
+    on(event, fn) { listeners.set(event, [...(listeners.get(event) || []), fn]); },
+    removeListener(event, fn) { listeners.set(event, (listeners.get(event) || []).filter((f) => f !== fn)); },
+    emit(event, arg) { for (const fn of [...(listeners.get(event) || [])]) fn(arg); },
+    listenerCount(event) { return (listeners.get(event) || []).length; },
+  };
+}
+
 function fakeBot(extra = {}) {
   const listeners = new Map();
   const add = (event, fn, once = false) => {
@@ -152,6 +162,78 @@ test('移动入口遇到位置 NaN 先修复再继续寻路', async () => {
   assert.equal(res.result, 'timeout');
   assert.equal(session.repairCount, 1);
   assert.deepEqual(bot.entity.position, { x: 0, y: 64, z: 0 });
+  session.quit();
+});
+
+test('看门狗：连接在线但心跳超时判定 stalled 并主动断开重连', async () => {
+  const client = fakeClient();
+  const { session, bots, logs } = makeSession({ _client: client }, {
+    watchdogCheckMs: 5,
+    watchdogTimeoutMs: 20,
+    autoReconnect: true,
+  });
+  session.start();
+  bots[0].emit('spawn');
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  const st = session.status();
+  assert.equal(st.state, 'disconnected');
+  assert.equal(st.disconnect_reason, 'watchdog:no_heartbeat');
+  assert.equal(st.last_exit_reason, 'watchdog:no_heartbeat');
+  assert.equal(st.watchdog.restarts, 1);
+  assert.equal(st.watchdog.state, 'offline');
+  assert.equal(st.watchdog.last_action.action, 'reconnect');
+  assert.equal(st.watchdog.last_action.reason, 'no_heartbeat');
+  assert.equal(st.reconnect_attempt, 1);
+  assert.ok(logs.some((line) => line.includes('watchdog reconnect: no_heartbeat')));
+  assert.equal(client.listenerCount('packet'), 0, '断开后应摘掉心跳监听');
+  session.quit();
+});
+
+test('看门狗：持续收到下行包时保持在线，不误判卡死', async () => {
+  const client = fakeClient();
+  const { session, bots } = makeSession({ _client: client }, {
+    watchdogCheckMs: 5,
+    watchdogTimeoutMs: 25,
+  });
+  session.start();
+  bots[0].emit('spawn');
+  const beat = setInterval(() => client.emit('packet'), 5);
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  clearInterval(beat);
+  const st = session.status();
+  assert.equal(st.state, 'connected');
+  assert.equal(st.watchdog.state, 'alive');
+  assert.equal(st.watchdog.restarts, 0);
+  assert.ok(st.watchdog.last_heartbeat_at > 0);
+  session.quit();
+});
+
+test('看门狗：在线但 bot 实体缺失判定 invalid 并主动断开重连', () => {
+  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000, autoReconnect: true });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  delete bot.entity;
+  session._checkBody(bot);
+  const st = session.status();
+  assert.equal(st.state, 'disconnected');
+  assert.equal(st.disconnect_reason, 'watchdog:entity_missing');
+  assert.equal(st.watchdog.restarts, 1);
+  assert.equal(st.watchdog.state, 'offline');
+  assert.equal(st.reconnect_attempt, 1);
+  session.quit();
+});
+
+test('看门狗：死亡状态记 dead，不触发位置修复或重连', () => {
+  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000 });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.emit('death');
+  session._checkBody(bot);
+  assert.equal(session.status().watchdog.state, 'dead');
+  assert.equal(session.status().state, 'connected');
+  assert.equal(session.repairCount, 0);
   session.quit();
 });
 
