@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert');
-const { assessThreat, escapeTarget, createSelfDefense } = require('../src/self_defense');
+const { assessThreat, escapeTarget, evaluateEngagement, createSelfDefense } = require('../src/self_defense');
 
 const PRIORITY = { safety: 1000, self_preserve: 900, defense: 800 };
 
@@ -731,7 +731,7 @@ test('assessThreat 暴露最近敌对实体 id 供反击使用', () => {
   assert.equal(t.nearest.id, 42);
 });
 
-test('自动反击：默认关闭时即使能力可用也走原撤离', async () => {
+test('自动反击：默认开启时能力可用就走反击', async () => {
   const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
   const session = fakeSession(bot);
   const acts = [];
@@ -739,8 +739,28 @@ test('自动反击：默认关闭时即使能力可用也走原撤离', async ()
     session,
     kernel: fakeKernel(),
     getCapabilities: () => new Set(['attack']),
-    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, reason: null, state: { killed: true  } }); },
+    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, reason: null, state: { killed: true } }); },
     options: { cooldownMs: 60000 },
+  });
+  const act = await defense.tick();
+  assert.equal(act.reason, 'hostile_nearby');
+  assert.deepEqual(act.attack, { target: { id: 7, name: 'zombie' }, in_flight: true });
+  assert.equal(session.calls.move.length, 0, '默认应反击而不是撤离');
+  await flush();
+  assert.equal(acts.length, 1);
+  assert.equal(acts[0].name, 'attack');
+});
+
+test('自动反击：显式 counterAttack=false 时即使能力可用也走撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => { acts.push({ name, params, meta }); return Promise.resolve({ ok: true, reason: null, state: { killed: true } }); },
+    options: { counterAttack: false, cooldownMs: 60000 },
   });
   const act = await defense.tick();
   assert.equal(act.reason, 'hostile_nearby');
@@ -1058,7 +1078,7 @@ test('Session 集成：开启自动反击时经 session 能力集/执行器调 a
   session.start();
   bot.emit('spawn');
   await new Promise((r) => setTimeout(r, 80));
-  assert.equal(acts.length, 1, '自保应调用 attack 能力');
+  assert.ok(acts.length >= 1, '自保应调用 attack 能力');
   assert.equal(acts[0].name, 'attack');
   assert.equal(acts[0].params.entity_id, 7);
   assert.deepEqual(acts[0].meta.scope, { attack_range: 5 });
@@ -1094,4 +1114,161 @@ test('自动反击：接真实能力执行器 attack 时按牵引半径限制并
   assert.equal(st.attack.via, 'builtin');
   assert.equal(st.attack.target.id, 7);
   assert.equal(session.calls.move.length, 0, '击杀后不需要撤离');
+});
+
+
+test('反击评估：按武器、血量、敌人强度决定打或撤', () => {
+  const single = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  let ev = evaluateEngagement(single, assessThreat(single, { hostileRadius: 8 }), { hostileRadius: 8 });
+  assert.equal(ev.engage, true);
+  assert.equal(ev.weapon, null);
+  assert.equal(ev.weaponPower, 1);
+  assert.equal(ev.enemyStrength, 2);
+  assert.equal(ev.capacity, 5);
+
+  const swordBot = botView({
+    inventory: { items: () => [{ name: 'diamond_sword', count: 1 }, { name: 'bread', count: 3 }] },
+    entities: {
+      ...hostileWithId(1, 'zombie', 2, 64, 0),
+      ...hostileWithId(2, 'zombie', 3, 64, 0),
+      ...hostileWithId(3, 'zombie', 4, 64, 0),
+    },
+  });
+  ev = evaluateEngagement(swordBot, assessThreat(swordBot, { hostileRadius: 8 }), { hostileRadius: 8 });
+  assert.equal(ev.weapon, 'diamond_sword');
+  assert.equal(ev.weaponPower, 5);
+  assert.equal(ev.capacity, 13);
+  assert.equal(ev.enemyStrength, 6);
+  assert.equal(ev.engage, true);
+
+  const horde = {};
+  for (let i = 1; i <= 12; i += 1) horde[i] = { id: i, name: 'zombie', position: { x: i % 5, y: 64, z: 0 }, type: 'mob' };
+  const hordeBot = botView({ inventory: { items: () => [{ name: 'diamond_sword' }] }, entities: horde });
+  ev = evaluateEngagement(hordeBot, assessThreat(hordeBot, { hostileRadius: 8 }), { hostileRadius: 8 });
+  assert.equal(ev.enemyStrength, 24);
+  assert.equal(ev.engage, false);
+  assert.equal(ev.reason, 'outmatched');
+
+  const hurt = botView({ health: 13, entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  ev = evaluateEngagement(hurt, { reason: 'hostile_nearby', nearest: { name: 'zombie' } }, { hostileRadius: 8, engageHealth: 14 });
+  assert.equal(ev.engage, false);
+  assert.equal(ev.reason, 'low_health');
+
+  const creeper = botView({ inventory: { items: () => [{ name: 'diamond_sword' }] }, entities: hostileWithId(9, 'creeper', 3, 64, 0) });
+  ev = evaluateEngagement(creeper, assessThreat(creeper, { hostileRadius: 8 }), { hostileRadius: 8 });
+  assert.equal(ev.engage, false);
+  assert.equal(ev.reason, 'creeper');
+});
+
+test('自动反击：自动选背包最好的武器并装备，已在手上不重复切', async () => {
+  const bot = botView({
+    entities: hostileWithId(7, 'zombie', 3, 64, 0),
+    inventory: { items: () => [{ name: 'wooden_axe' }, { name: 'diamond_sword' }, { name: 'iron_sword' }] },
+  });
+  const equips = [];
+  const session = fakeSession(bot, {
+    equip(item, dest) {
+      equips.push([item, dest]);
+      bot.heldItem = { name: item };
+      return Promise.resolve({ ok: true });
+    },
+  });
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => {
+      acts.push({ name, params, meta });
+      return Promise.resolve({ ok: true, reason: null, state: { killed: true, swings: 3, via: 'builtin' } });
+    },
+    options: { cooldownMs: 60000, leashRadius: 4 },
+  });
+  await defense.tick();
+  await flush();
+  assert.deepEqual(equips, [['diamond_sword', 'hand']]);
+  assert.equal(acts.length, 1);
+  assert.equal(defense.status().attack.weapon.name, 'diamond_sword');
+  assert.equal(defense.status().attack.weapon.power, 5);
+
+  await defense.tick();
+  await flush();
+  assert.equal(equips.length, 1, '已在手上不重复装备');
+});
+
+test('自动反击：击杀一个后立即接战下一个，不等冷却', async () => {
+  const bot = botView({
+    entities: {
+      ...hostileWithId(7, 'zombie', 2, 64, 0),
+      ...hostileWithId(8, 'zombie', 3, 64, 0),
+    },
+  });
+  const session = fakeSession(bot);
+  const acts = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params) => {
+      acts.push(params.entity_id);
+      delete bot.entities[String(params.entity_id)];
+      return Promise.resolve({ ok: true, reason: null, state: { killed: true, swings: 2 } });
+    },
+    options: { cooldownMs: 60000, leashRadius: 4 },
+  });
+  const first = await defense.tick();
+  await flush();
+  assert.equal(first.attack.target.id, 7);
+  const second = await defense.tick();
+  assert.ok(second && second.attack && second.attack.target.id === 8, '击杀后应立刻接下一个目标');
+  await flush();
+  assert.deepEqual(acts, [7, 8]);
+});
+
+test('自动反击：攻击中血量降到接战门槛以下按 outmatched 中止并撤离', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const signals = [];
+  let now = 1000;
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => new Promise((resolve, reject) => {
+      signals.push(meta.signal);
+      meta.signal.addEventListener('abort', () => {
+        reject(Object.assign(new Error('原语已取消'), { code: 'cancelled' }));
+      }, { once: true });
+    }),
+    options: { counterAttack: true, cooldownMs: 60000, now: () => now },
+  });
+  await defense.tick();
+  bot.health = 13; // 低于 engageHealth 14、高于 lowHealth 12，不触发 escalation
+  now += 300;
+  await defense.tick();
+  assert.equal(signals[0].aborted, true);
+  assert.equal(signals[0].reason, 'outmatched');
+  await flush();
+  assert.equal(defense.status().attack.outcome, 'aborted_outmatched');
+  assert.equal(session.calls.move.length, 1, '不占优时转撤离');
+});
+
+test('escapeTarget fallback 不把撤离目标指向深谷（落差超过 4 格保持原高度）', () => {
+  const bot = botView({ entity: { position: { x: 0, y: 118, z: 0 } }, entities: hostile('z', 'zombie', 5, 118, 0) });
+  bot.blockAt = (pos) => {
+    if (Math.round(pos.y) === 89) return realBlock('grass_block');
+    return realBlock('air');
+  };
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, { escapeDistance: 8 });
+  assert.equal(esc.landing, 'fallback');
+  assert.equal(esc.y, 118, '深谷落点应被拒绝，保持原高度');
+});
+
+test('escapeTarget 默认撤离距离 16 格（真正拉开警戒圈 8 格）', () => {
+  const bot = botView({ entity: { position: { x: 0, y: 64, z: 0 } }, entities: hostile('z', 'zombie', 5, 64, 0) });
+  const t = assessThreat(bot, { hostileRadius: 8 });
+  const esc = escapeTarget(bot, t, {});
+  assert.equal(esc.x, -16);
+  assert.equal(esc.z, 0);
 });

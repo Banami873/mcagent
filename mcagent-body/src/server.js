@@ -373,8 +373,11 @@ function main() {
     auth: process.env.MC_AUTH || 'offline',
     version: process.env.MC_VERSION || '26.3',
     autoReconnect: process.env.MC_RECONNECT !== 'false',
-    // 自动反击骨架默认关闭；隔离服验证时用 MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=true 显式开启（还需能力集含 attack）。
-    selfDefenseCounterAttack: process.env.MCAGENT_SELF_DEFENSE_COUNTER_ATTACK === 'true',
+    // 自动反击默认开启（能力集含 attack 时生效）；设 MCAGENT_SELF_DEFENSE_COUNTER_ATTACK=false 可关闭。
+    selfDefenseCounterAttack: process.env.MCAGENT_SELF_DEFENSE_COUNTER_ATTACK !== 'false',
+    selfDefenseEngageHealth: envNumber('MCAGENT_SELF_DEFENSE_ENGAGE_HEALTH'),
+    selfDefenseEscapeDistance: envNumber('MCAGENT_SELF_DEFENSE_ESCAPE_DISTANCE'),
+    selfDefenseCooldownMs: envNumber('MCAGENT_SELF_DEFENSE_COOLDOWN_MS'),
     selfDefenseAttackTimeoutMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_TIMEOUT_MS'),
     selfDefenseLeashRadius: envNumber('MCAGENT_SELF_DEFENSE_LEASH_RADIUS'),
     selfDefenseAttackRetryMs: envNumber('MCAGENT_SELF_DEFENSE_ATTACK_RETRY_MS'),

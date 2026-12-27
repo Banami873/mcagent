@@ -13,15 +13,28 @@ const { PRIORITY_BANDS } = require('./tasks/registry');
 const { HAZARD_BLOCKS, LIQUID_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
 
 const DEFAULT_CHECK_MS = 200;
-const DEFAULT_COOLDOWN_MS = 4000;
+const DEFAULT_COOLDOWN_MS = 1000;
 const DEFAULT_RESUME_DELAY_MS = 2000; // 威胁解除后观察窗口：连续无威胁这么久才归还原任务
 const DEFAULT_HOSTILE_RADIUS = 8;
-const DEFAULT_ESCAPE_DISTANCE = 8;
+const DEFAULT_ESCAPE_DISTANCE = 16;
 const DEFAULT_LOW_HEALTH = 12;
+const DEFAULT_ENGAGE_HEALTH = 14; // 评估反击门槛：生命低于此值不接战
 const DEFAULT_CRITICAL_HEALTH = 6;
 const DEFAULT_LOW_OXYGEN = 8;
 const DEFAULT_OXYGEN_FULL_MS = 15000; // 原版水下 300 tick 耗尽空气，oxygenLevel 量程 0..20
 const FALLBACK_SCAN_DEPTH = 64; // fallback 向下找地面时的最大下探格数
+const FALLBACK_MAX_DROP = 4; // fallback 落点最多允许比脚底低多少格，更深会把人引向深谷
+
+// 反击评估：武器等级、敌人强度。capacity = 武器强度 * 2 + (生命 - 接战门槛) / 2。
+const WEAPON_POWERS = { netherite: 6, diamond: 5, iron: 4, stone: 3, golden: 2, wooden: 2 };
+const MOB_STRENGTH = {
+  zombie: 2, husk: 2, drowned: 2, spider: 2, cave_spider: 2, silverfish: 2, slime: 2, magma_cube: 2, phantom: 2, vex: 2,
+  skeleton: 3, stray: 3, pillager: 3, vindicator: 4, wither_skeleton: 4, evoker: 4, hoglin: 3, zoglin: 4,
+  witch: 5, blaze: 5, enderman: 6, piglin_brute: 6, guardian: 5, shulker: 6,
+  ravager: 8, elder_guardian: 8, ghast: 6, warden: 40,
+};
+const CREEPER_STRENGTH = 99; // 苦力怕不近战：爆炸伤害不可控，出现即撤离
+const DEFAULT_MOB_STRENGTH = 4;
 const DEFAULT_SHORE_SCAN = 8; // 溺水找岸：水平向外扫描的最大半径（格）
 const DEFAULT_SHORE_MAX_DROP = 6; // 溺水找岸：岸格最多可比水面低多少格（更低通常是水底，不算岸）
 const DEFAULT_ATTACK_TIMEOUT_MS = 3000; // 单次反击最长持续时间（能力层上限 60000）
@@ -49,6 +62,7 @@ function nearestHostile(bot, radius) {
   let best = null;
   for (const ent of Object.values(entities)) {
     if (!ent || !HOSTILE_MOBS.has(ent.name)) continue;
+    if (ent.dead === true || (typeof ent.health === 'number' && ent.health <= 0)) continue;
     const d = distance3(p, ent.position);
     if (d === null || d > radius) continue;
     if (!best || d < best.distance) {
@@ -56,6 +70,89 @@ function nearestHostile(bot, radius) {
     }
   }
   return best;
+}
+
+function listHostiles(bot, radius) {
+  const entities = bot && bot.entities;
+  if (!entities || typeof entities !== 'object') return [];
+  const p = bot.entity && bot.entity.position;
+  if (!p) return [];
+  const out = [];
+  for (const ent of Object.values(entities)) {
+    if (!ent || !HOSTILE_MOBS.has(ent.name)) continue;
+    if (ent.dead === true || (typeof ent.health === 'number' && ent.health <= 0)) continue;
+    const d = distance3(p, ent.position);
+    if (d === null || d > radius) continue;
+    out.push({ id: ent.id, name: ent.name, position: ent.position, distance: d });
+  }
+  out.sort((a, b) => a.distance - b.distance);
+  return out;
+}
+
+function weaponPowerOf(name) {
+  if (!name) return 1;
+  const m = /^(netherite|diamond|iron|stone|golden|wooden)_(sword|axe)$/.exec(String(name).replace(/^minecraft:/, ''));
+  return m ? (WEAPON_POWERS[m[1]] || 1) : 1;
+}
+
+function bestWeapon(bot) {
+  const inv = bot && bot.inventory;
+  if (!inv) return null;
+  let items = [];
+  try {
+    items = typeof inv.items === 'function' ? inv.items() : (Array.isArray(inv.slots) ? inv.slots.filter(Boolean) : []);
+  } catch (_) {
+    items = [];
+  }
+  let best = null;
+  for (const it of items) {
+    const name = it && it.name;
+    if (!name) continue;
+    const power = weaponPowerOf(name);
+    if (power <= 1) continue;
+    if (!best || power > best.power) best = { name, power };
+  }
+  return best;
+}
+
+// 纯函数：评估这一仗能不能打。返回武器、生命、敌人强度与容量，供 tick 决定反击还是撤离。
+function evaluateEngagement(bot, threat, options = {}) {
+  const hostileRadius = options.hostileRadius ?? DEFAULT_HOSTILE_RADIUS;
+  const engageHealth = options.engageHealth ?? DEFAULT_ENGAGE_HEALTH;
+  const health = num(bot && bot.health);
+  const hostiles = listHostiles(bot, hostileRadius);
+  let weapon = null;
+  if (options.weapon) {
+    weapon = { name: String(options.weapon), power: weaponPowerOf(options.weapon) };
+  } else {
+    weapon = bestWeapon(bot);
+  }
+  const weaponPower = weapon ? weapon.power : 1;
+  const fallbackNearest = threat && threat.nearest ? [{ id: threat.nearest.id, name: threat.nearest.name }] : [];
+  const enemies = hostiles.length > 0 ? hostiles : fallbackNearest;
+  const enemyStrength = enemies.reduce((sum, h) => {
+    const n = String(h.name || '').replace(/^minecraft:/, '').toLowerCase();
+    if (n === 'creeper') return sum + CREEPER_STRENGTH;
+    return sum + (MOB_STRENGTH[n] ?? DEFAULT_MOB_STRENGTH);
+  }, 0);
+  const capacity = weaponPower * 2 + Math.floor(Math.max(0, (health ?? 0) - engageHealth) / 2);
+  const base = {
+    weapon: weapon ? weapon.name : null,
+    weaponPower,
+    health,
+    enemyCount: enemies.length,
+    enemyStrength,
+    capacity,
+  };
+  if (!threat || threat.reason !== 'hostile_nearby') {
+    return { ...base, engage: false, reason: threat && threat.reason ? threat.reason : 'no_threat' };
+  }
+  if (health === null) return { ...base, engage: false, reason: 'health_unknown' };
+  if (health < engageHealth) return { ...base, engage: false, reason: 'low_health' };
+  const hasCreeper = enemies.some((h) => String(h.name || '').replace(/^minecraft:/, '').toLowerCase() === 'creeper');
+  if (hasCreeper) return { ...base, engage: false, reason: 'creeper' };
+  if (enemyStrength > capacity) return { ...base, engage: false, reason: 'outmatched' };
+  return { ...base, engage: true, reason: 'ok' };
 }
 
 // 纯函数：读 bot 快照，按 safety > self_preserve > defense 返回最高威胁；安全返回 null。
@@ -284,7 +381,7 @@ function escapeTarget(bot, threat, options = {}) {
       x: Math.round(p.x + (dx * c - dz * s) * cfg.escapeDistance),
       y: Math.round(p.y),
       z: Math.round(p.z + (dx * s + dz * c) * cfg.escapeDistance),
-      range: 2,
+      range: 1,
       timeout_ms: 8000,
       request_id: 'self_defense',
     };
@@ -301,7 +398,12 @@ function escapeTarget(bot, threat, options = {}) {
   }
   const base = fallback || primary;
   const groundY = groundBelow(bot, base.x, base.y, base.z);
-  return { ...base, ...(groundY !== null ? { y: groundY } : {}), landing: 'fallback' };
+  const drop = groundY === null ? null : base.y - groundY;
+  return {
+    ...base,
+    ...(drop !== null && drop >= 0 && drop <= FALLBACK_MAX_DROP ? { y: groundY } : {}),
+    landing: 'fallback',
+  };
 }
 
 // 真实 26.3 的 minecraft-data 没有 player 的 metadataKeys，mineflayer 不会设置 bot.oxygenLevel。
@@ -345,9 +447,10 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     hostileRadius: options.hostileRadius ?? DEFAULT_HOSTILE_RADIUS,
     escapeDistance: options.escapeDistance ?? DEFAULT_ESCAPE_DISTANCE,
     lowHealth: options.lowHealth ?? DEFAULT_LOW_HEALTH,
+    engageHealth: options.engageHealth ?? DEFAULT_ENGAGE_HEALTH,
     criticalHealth: options.criticalHealth ?? DEFAULT_CRITICAL_HEALTH,
     lowOxygen: options.lowOxygen ?? DEFAULT_LOW_OXYGEN,
-    counterAttack: options.counterAttack === true,
+    counterAttack: options.counterAttack !== false,
     attackTimeoutMs: rawAttackTimeout !== null && rawAttackTimeout > 0
       ? Math.min(rawAttackTimeout, 60000)
       : DEFAULT_ATTACK_TIMEOUT_MS,
@@ -368,6 +471,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   let attacking = null; // 在途反击 { controller, anchor, target, startedAt }
   let attackResult = null; // 最近一次反击结果（status().attack 与 last.attack 暴露）
   let attackCooldownUntil = 0; // 反击失败后的冷却截止时间（ms）
+  let lastActionAt = 0; // 最近一次反击/撤离派发时间；击杀后清零，可立即接下一个目标
   let recoveryToken = null; // 恢复仲裁句柄（Session 提供 requestRecovery/releaseRecovery 时使用）
   let playerThreat = null; // 被玩家攻击触发的临时避让威胁 { nearest, until }（仅 evade 模式写入）
 
@@ -482,23 +586,26 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     return target;
   }
 
-  function startCounterAttack(bot, threat, nowMs) {
+  function startCounterAttack(bot, threat, nowMs, engagement = null) {
     const p = bot && bot.entity && bot.entity.position;
     const target = threat.nearest;
     if (!p || !target || typeof act !== 'function') return null;
     const controller = new AbortController();
+    const weaponName = cfg.weapon || (engagement && engagement.weapon) || null;
+    const weapon = weaponName ? { name: weaponName, power: weaponPowerOf(weaponName) } : null;
     const handle = {
       controller,
       anchor: { x: p.x, y: p.y, z: p.z },
       target: { id: target.id, name: target.name },
       startedAt: nowMs,
+      weapon,
     };
     attacking = handle;
     const run = async () => {
-      // 选武器复用 session.equip；装备失败不阻塞，用当前手持继续。
-      if (cfg.weapon && typeof session.equip === 'function') {
+      // 选武器复用 session.equip；已在手上不重复切，装备失败不阻塞，用当前手持继续。
+      if (weaponName && typeof session.equip === 'function' && !(bot.heldItem && bot.heldItem.name === weaponName)) {
         try {
-          await session.equip(cfg.weapon, 'hand');
+          await session.equip(weaponName, 'hand');
         } catch (_) {
           // ignore
         }
@@ -520,6 +627,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
           swings: typeof st.swings === 'number' ? st.swings : 0,
           via: st.via ? st.via : null,
           outcome: killed ? 'killed' : 'alive',
+          ...(weapon ? { weapon } : {}),
           at: cfg.now(),
         });
       })
@@ -532,6 +640,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
           swings: 0,
           via: null,
           outcome: abortReason ? `aborted_${abortReason}` : (code || 'error'),
+          ...(weapon ? { weapon } : {}),
           ...(code ? { error: code } : {}),
           at: cfg.now(),
         });
@@ -546,6 +655,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     if (last) last.attack = report;
     const nowMs = cfg.now();
     if (report.killed) {
+      lastActionAt = 0; // 击杀后清零冷却，下一个 tick 可立即接战下一个目标
       cfg.log(`self-defense counter-attack killed ${handle.target.name}#${handle.target.id} swings=${report.swings} via=${report.via || 'unknown'}`);
       return;
     }
@@ -587,12 +697,17 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const assessed = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride, environment });
     const nowMs = cfg.now();
     const threat = assessed || currentPlayerThreat(bot, nowMs);
-    // 在途反击的打断检查：威胁解除 / 优先级升级 / bot 被拖出牵引半径。
+    // 在途反击的打断检查：威胁解除 / 优先级升级 / 评估不再占优 / bot 被拖出牵引半径。
     if (attacking) {
+      const engagementNow = threat && threat.reason === 'hostile_nearby'
+        ? evaluateEngagement(bot, threat, cfg)
+        : null;
       if (!threat) {
         abortCounterAttack('clear');
       } else if (threat.priority > PRIORITY_BANDS.defense) {
         abortCounterAttack('escalation');
+      } else if (engagementNow && !engagementNow.engage) {
+        abortCounterAttack('outmatched');
       } else if (bot.entity && bot.entity.position && distance3(bot.entity.position, attacking.anchor) > cfg.leashRadius) {
         abortCounterAttack('leash');
       }
@@ -620,7 +735,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     clearSince = null;
     // 冷却：同/低优先级不重复；更高优先级（如 safety 打断 defense）可立即抢占。
     const escalation = Boolean(last && threat.priority > last.priority);
-    if (last && nowMs - last.at < cfg.cooldownMs && threat.priority <= last.priority) return null;
+    if (last && nowMs - lastActionAt < cfg.cooldownMs && threat.priority <= last.priority) return null;
     // 正在执行自保撤离时不重复发起移动；但威胁升级时可打断并重选撤离方向。
     if (session.motion && session.motion.requestId === 'self_defense' && !escalation) return null;
     // 在途反击未结束时不重复发起；升级时已中止并在下方转撤离。
@@ -651,8 +766,21 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     if (preemptedByRecovery) return null;
     if (typeof session.stop === 'function') session.stop();
 
-    // 自动反击骨架（默认关闭）：仅在显式开启、能力集含 attack、防御级威胁、目标在牵引半径内、
-    // 有实体 id 且不在失败冷却内时调能力层 attack；其余情况一律走原撤离。
+    // 反击评估（默认开启，可用 counterAttack:false 关闭）：按武器、血量、敌人强度决定打或撤。
+    // 能打赢且目标在牵引半径内、能力集含 attack、不在失败冷却内时调能力层 attack；其余走撤离。
+    const engagement = threat.reason === 'hostile_nearby' ? evaluateEngagement(bot, threat, cfg) : null;
+    const engagementInfo = engagement
+      ? {
+        engage: engagement.engage,
+        reason: engagement.reason,
+        weapon: engagement.weapon,
+        weaponPower: engagement.weaponPower,
+        health: engagement.health,
+        enemyCount: engagement.enemyCount,
+        enemyStrength: engagement.enemyStrength,
+        capacity: engagement.capacity,
+      }
+      : null;
     const canCounterAttack = cfg.counterAttack
       && typeof act === 'function'
       && hasCapability('attack')
@@ -660,10 +788,13 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       && threat.nearest
       && threat.nearest.id !== undefined && threat.nearest.id !== null
       && threat.nearest.distance <= cfg.leashRadius
-      && nowMs >= attackCooldownUntil;
+      && nowMs >= attackCooldownUntil
+      && engagement
+      && engagement.engage === true;
     if (canCounterAttack) {
-      const targetInfo = startCounterAttack(bot, threat, nowMs);
+      const targetInfo = startCounterAttack(bot, threat, nowMs, engagement);
       if (targetInfo) {
+        lastActionAt = nowMs;
         last = {
           at: nowMs,
           level: threat.level,
@@ -674,12 +805,17 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
           preempted,
           ...(pausedInfo ? { paused: pausedInfo } : {}),
           attack: { target: { id: targetInfo.id, name: targetInfo.name }, in_flight: true },
+          ...(engagementInfo ? { engagement: engagementInfo } : {}),
         };
-        cfg.log(`self-defense ${threat.level}/${threat.reason}: counter-attack ${targetInfo.name}#${targetInfo.id}`);
+        cfg.log(`self-defense ${threat.level}/${threat.reason}: counter-attack ${targetInfo.name}#${targetInfo.id} weapon=${engagement.weapon || 'fist'}(${engagement.weaponPower}) enemy=${engagement.enemyStrength}/${engagement.capacity}`);
         return last;
       }
     }
+    if (engagementInfo && !engagementInfo.engage) {
+      cfg.log(`self-defense hostile_nearby: flee (${engagementInfo.reason}) weapon=${engagementInfo.weapon || 'fist'}(${engagementInfo.weaponPower}) health=${engagementInfo.health} enemy=${engagementInfo.enemyStrength}/${engagementInfo.capacity}`);
+    }
     const target = dispatchEscape(bot, threat);
+    lastActionAt = nowMs;
     last = {
       at: nowMs,
       level: threat.level,
@@ -689,6 +825,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       target,
       preempted,
       ...(pausedInfo ? { paused: pausedInfo } : {}),
+      ...(engagementInfo ? { engagement: engagementInfo } : {}),
     };
     cfg.log(`self-defense ${threat.level}/${threat.reason}: ${target.via} -> ${target.x},${target.y},${target.z}`);
     return last;
@@ -725,6 +862,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     clearSince = null;
     submergedSince = null;
     playerThreat = null;
+    lastActionAt = 0;
   }
 
   function status() {
@@ -743,6 +881,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
 module.exports = {
   assessThreat,
   escapeTarget,
+  evaluateEngagement,
   createSelfDefense,
   DEFAULT_CHECK_MS,
   DEFAULT_COOLDOWN_MS,

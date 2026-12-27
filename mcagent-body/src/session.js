@@ -212,7 +212,7 @@ class Session {
     // G05/G09：常驻自保反射（L0/L1 后台，不调用模型、不依赖命令或任务内核）。
     // 通过 getKernel 延迟读取内核，使 server.js 在装配 taskRuntime 后无需重建会话。
     this.kernel = null;
-    // 自动反击骨架复用能力层：server.js 装配 taskRuntime 后挂上能力集与执行器 act（缺省不反击，只撤离）。
+    // 自动反击骨架复用能力层：server.js 装配 taskRuntime 后挂上能力集与执行器 act（缺省反击，按武器/血量/敌人强度评估）。
     this.capabilities = null;
     this.capabilityAct = null;
     this.selfDefenseEnabled = options.selfDefense !== false;
@@ -234,6 +234,7 @@ class Session {
           hostileRadius: options.selfDefenseHostileRadius,
           escapeDistance: options.selfDefenseEscapeDistance,
           lowHealth: options.selfDefenseLowHealth,
+          engageHealth: options.selfDefenseEngageHealth,
           criticalHealth: options.selfDefenseCriticalHealth,
           lowOxygen: options.selfDefenseLowOxygen,
           resumeDelayMs: options.selfDefenseResumeDelayMs,
