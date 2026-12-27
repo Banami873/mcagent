@@ -1352,3 +1352,35 @@ test('任务提交准入保持原规则：高优先级仍可抢占低优先级�
   assert.equal(firstRes.preempted, 1);
   assert.equal(userRuns, 2);
 });
+
+test('写占用：beginWrite 期间单步写与任务提交均被拒，endWrite 后恢复', async () => {
+  const { kernel } = createHarness({ tasks: [makeDef()], capabilities: ['move'] });
+  const claim = kernel.beginWrite('move');
+  assert.equal(claim.allowed, true);
+  assert.ok(claim.token !== undefined);
+
+  const secondWrite = kernel.beginWrite('dig_block');
+  assert.equal(secondWrite.allowed, false);
+  assert.equal(secondWrite.code, 'busy');
+  assert.equal(secondWrite.reason, 'write_in_progress');
+  assert.deepEqual(secondWrite.active, { run_id: null, task: 'move', priority: null });
+
+  const admitWrite = kernel.admit('write');
+  assert.equal(admitWrite.allowed, false);
+  assert.equal(admitWrite.reason, 'write_in_progress');
+
+  const admitTask = kernel.admit('task', { priority: PRIORITY_BANDS.defense });
+  assert.equal(admitTask.allowed, false);
+  assert.equal(admitTask.reason, 'write_in_progress');
+
+  await assert.rejects(
+    () => kernel.start({ run_id: 'blocked-1', task: 'user.walk', params: {} }),
+    (err) => err instanceof TaskError && err.code === 'busy' && err.detail.reason === 'write_in_progress',
+  );
+
+  kernel.endWrite('wrong-token');
+  assert.equal(kernel.admit('write').allowed, false, '错误 token 不得释放占用');
+  kernel.endWrite(claim.token);
+  assert.deepEqual(kernel.admit('write'), { allowed: true, reason: null, active: null });
+  assert.deepEqual(kernel.admit('task', { priority: PRIORITY_BANDS.user }), { allowed: true, reason: null, active: null });
+});

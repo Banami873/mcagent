@@ -462,3 +462,36 @@ test('catalog 在启用 inspect/place/equip/craft 等能力后暴露全部内置
   const build = runtime.kernel.catalog().find((t) => t.name === 'build.structure');
   assert.deepEqual(Object.keys(build.params), ['region', 'shape', 'width', 'height', 'length', 'material', 'anchor']);
 });
+
+test('woodcut.gather 拾取未确认：重试一次后仍未确认则阻塞 collect_unconfirmed，不算成功', async () => {
+  const { createKernel } = require('../src/tasks');
+  const w = createWorld();
+  w.addItem('iron_axe', 1, 44);
+  w.set(1, 64, 0, 'oak_log');
+  const runtime = w.transport();
+  let collectCalls = 0;
+  const kernel = createKernel({
+    registry: runtime.registry,
+    capabilities: runtime.capabilities,
+    act: async (name, params, meta) => {
+      if (name === 'collect') {
+        collectCalls += 1;
+        return { ok: true, reason: null, state: { collected: [], via: 'test', inventory_after: null, confirmed: false } };
+      }
+      return runtime.executor.act(name, params, meta);
+    },
+    observe: runtime.observer,
+    settleMs: 15,
+  });
+  const res = await kernel.submit({
+    run_id: 'w-unconfirmed',
+    task: 'woodcut.gather',
+    params: { region: 'home_yard', species: 'oak_log', count: 1 },
+    scope: SCOPE,
+  });
+  assert.equal(res.status, 'blocked');
+  assert.equal(res.reason, 'collect_unconfirmed');
+  assert.equal(res.data.cut, 1);
+  assert.equal(res.data.unconfirmed_collects, 1);
+  assert.equal(collectCalls, 2, '未确认时原地重试一次');
+});

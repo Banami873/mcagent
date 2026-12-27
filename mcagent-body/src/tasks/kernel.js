@@ -49,6 +49,8 @@ function createKernel(options = {}) {
   const suspended = [];
   const runs = new Map();
   let lock = Promise.resolve();
+  let writeClaim = null;
+  let writeSeq = 0;
 
   // 串行化状态迁移：fn 返回 { promise } 时只等待迁移本身，不等待整段任务执行。
   function serial(fn) {
@@ -587,6 +589,29 @@ function createKernel(options = {}) {
     startAttempt(newEntry);
   }
 
+  function writeBusyDecision() {
+    return {
+      allowed: false,
+      code: 'busy',
+      reason: 'write_in_progress',
+      active: { run_id: null, task: writeClaim ? writeClaim.name : null, priority: null },
+      detail: `身体正被单步动作 ${writeClaim ? writeClaim.name : '写入'} 占用`,
+    };
+  }
+
+  function beginWrite(name) {
+    if (active) return admissionDeny(active, 'busy');
+    if (suspended.length > 0) return admissionDeny(suspended[suspended.length - 1], 'self_defense_paused');
+    if (writeClaim) return writeBusyDecision();
+    writeSeq += 1;
+    writeClaim = { token: writeSeq, name: String(name || 'write'), started_at: now() };
+    return { allowed: true, reason: null, active: null, token: writeSeq };
+  }
+
+  function endWrite(token) {
+    if (writeClaim && writeClaim.token === token) writeClaim = null;
+  }
+
   function admissionDeny(entry, reason) {
     return {
       allowed: false,
@@ -604,13 +629,14 @@ function createKernel(options = {}) {
   function admit(mode = 'task', opts = {}) {
     if (mode === 'write') {
       if (active) return admissionDeny(active, 'busy');
+      if (writeClaim) return writeBusyDecision();
       if (suspended.length > 0) return admissionDeny(suspended[suspended.length - 1], 'self_defense_paused');
       return { allowed: true, reason: null, active: null };
     }
     if (mode === 'task') {
       const priority = opts && opts.priority;
       if (active && active.priority >= priority) return admissionDeny(active, 'busy');
-      // 暂停栈非空且无活动任务：身体由自保反射占用（pause 挂起了原任务），新提交同样拒绝。
+      if (writeClaim) return writeBusyDecision();
       if (!active && suspended.length > 0) return admissionDeny(suspended[suspended.length - 1], 'self_defense_paused');
       return { allowed: true, reason: null, active: null };
     }
@@ -654,7 +680,7 @@ function createKernel(options = {}) {
       const admission = admit('task', { priority });
       if (!admission.allowed) {
         const detail = { active: admission.active };
-        if (admission.reason === 'self_defense_paused') detail.reason = 'self_defense_paused';
+        if (admission.reason && admission.reason !== 'busy') detail.reason = admission.reason;
         throw new TaskError(admission.code, admission.detail, detail);
       }
 
@@ -852,7 +878,7 @@ function createKernel(options = {}) {
     return registry.catalog(caps);
   }
 
-  return { submit, start, cancel, stopAll, pause, resume, admit, status, events, onEvent, catalog };
+  return { submit, start, cancel, stopAll, pause, resume, admit, beginWrite, endWrite, status, events, onEvent, catalog };
 }
 
 module.exports = {

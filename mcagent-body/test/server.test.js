@@ -614,3 +614,52 @@ test('HTTP 失败响应与 tasks/run、tasks/cancel 记入日志，不记录 tok
   assert.ok(!joined.includes('secret-token'), '日志不得记录 token');
   assert.ok(!joined.includes('body-secret'), '日志不得记录请求体');
 });
+
+test('写占用：单步写执行期间第二个写路由与任务提交都返回 409，结束后恢复', async () => {
+  let markStarted;
+  const started = new Promise((resolve) => { markStarted = resolve; });
+  let releaseMove;
+  const gate = new Promise((resolve) => { releaseMove = resolve; });
+  const session = writeSession({
+    move: async () => {
+      markStarted();
+      await gate;
+      return { result: 'arrived' };
+    },
+  });
+  const { kernel } = blockingKernel();
+  await withKernelServer(session, { kernel }, async (base) => {
+    const first = postJson(base, '/move', { x: 1, y: 64, z: 1 });
+    await started;
+
+    const second = await postJson(base, '/turn', { yaw: 0, pitch: 0 });
+    assert.equal(second.status, 409);
+    assert.equal(second.body.error, 'busy');
+    assert.equal(second.body.reason, 'write_in_progress');
+    assert.deepEqual(second.body.active, { run_id: null, task: 'move', priority: null });
+
+    const task = await postJson(base, '/tasks/run', { run_id: 'w-1', task: 'demo.block', params: {} });
+    assert.equal(task.status, 409);
+    assert.equal(task.body.error, 'busy');
+    assert.match(String(task.body.detail || ''), /move/);
+
+    releaseMove();
+    assert.equal((await first).status, 200);
+    assert.equal((await postJson(base, '/turn', { yaw: 0, pitch: 0 })).status, 200);
+  });
+});
+
+test('L1 写路由成功回执统一为 {ok, reason, state}', async () => {
+  const session = writeSession();
+  const { kernel } = blockingKernel();
+  await withKernelServer(session, { kernel }, async (base) => {
+    for (const [path, body] of L1_WRITES) {
+      const res = await postJson(base, path, body);
+      assert.equal(res.status, 200, `${path} 应成功`);
+      assert.equal(res.body.ok, true, `${path} 应有 ok:true`);
+      assert.equal(res.body.reason, null, `${path} 应有 reason:null`);
+      assert.equal(typeof res.body.state, 'object', `${path} 应有 state 对象`);
+      assert.ok(res.body.state !== null, `${path} state 不能为空`);
+    }
+  });
+});

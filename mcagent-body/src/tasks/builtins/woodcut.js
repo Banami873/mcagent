@@ -88,6 +88,7 @@ function registerWoodcutGather(registry) {
       if (!Number.isInteger(state.cut) || state.cut < 0) state.cut = 0;
       if (!Array.isArray(state.tree)) state.tree = null;
       if (!Number.isFinite(state.standY)) state.standY = null;
+      if (!Number.isInteger(state.unconfirmedCollects) || state.unconfirmedCollects < 0) state.unconfirmedCollects = 0;
 
       const scanParams = species
         ? { min: region.min, max: region.max, blocks: [species], count: 128 }
@@ -283,14 +284,34 @@ function registerWoodcutGather(registry) {
         });
         guard.checkpoint(`cut:${target.x},${target.y},${target.z}:${state.cut}`);
 
-        await ctx.act('collect', {
+        const collectParams = {
           x: target.x,
           y: target.y,
           z: target.z,
           radius: 3,
           count: 8,
           timeout_ms: 6000,
-        });
+        };
+        let collectConfirmed = false;
+        for (let attempt = 0; attempt < 2 && !collectConfirmed; attempt += 1) {
+          const collected = await ctx.act('collect', collectParams);
+          collectConfirmed = Boolean(collected && collected.state && collected.state.confirmed === true);
+        }
+        if (!collectConfirmed) {
+          state.unconfirmedCollects += 1;
+          return {
+            status: 'blocked',
+            reason: 'collect_unconfirmed',
+            data: {
+              region: region.id,
+              species: species || 'any_log',
+              cut: state.cut,
+              target: targetCount,
+              unconfirmed_collects: state.unconfirmedCollects,
+              last: { ...targetPos, block: target.name },
+            },
+          };
+        }
 
         if (state.cut >= targetCount && (!Array.isArray(state.tree) || state.tree.length === 0)) {
           return {
@@ -300,6 +321,7 @@ function registerWoodcutGather(registry) {
               species: species || 'any_log',
               cut: state.cut,
               target: targetCount,
+              collect_confirmed: true,
               last: {
                 ...targetPos,
                 block: target.name,

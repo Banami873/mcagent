@@ -233,7 +233,10 @@ test('HTTP 路由：新路由在白名单内，错误码映射 404/400，未连�
     assert.equal(method.status, 405);
     const sort = await fetch(`${base}/sort`, { method: 'POST', body: '{}' });
     assert.equal(sort.status, 200);
-    assert.equal((await sort.json()).sorted.merges, 0);
+    const sorted = await sort.json();
+    assert.equal(sorted.ok, true);
+    assert.equal(sorted.reason, null);
+    assert.equal(sorted.state.sorted.merges, 0);
     const sortGet = await fetch(`${base}/sort`);
     assert.equal(sortGet.status, 405);
     const unknown = await fetch(`${base}/command`, { method: 'POST', body: '{}' });

@@ -74,15 +74,25 @@ function createHandler(session, options = {}) {
   const needs = options.needs || null;
   const log = typeof options.log === 'function' ? options.log : () => {};
 
-  // 单步写入口准入：内核空闲才放行，占用返回 409（error=busy、reason、active）。
-  function assertWriteAdmission() {
-    if (!kernel || typeof kernel.admit !== 'function') return;
-    const decision = kernel.admit('write');
-    if (!decision || decision.allowed !== false) return;
-    throw new HttpError(409, decision.code || 'busy', decision.detail || '身体正被占用', {
-      reason: decision.reason,
-      active: decision.active,
-    });
+  // 单步写入口准入并占位：内核空闲才放行，占用返回 409；动作结束（含报错、超时）后在 finally 释放。
+  async function withWriteClaim(name, fn) {
+    if (!kernel || typeof kernel.beginWrite !== 'function') return fn();
+    const decision = kernel.beginWrite(name);
+    if (!decision || decision.allowed === false) {
+      throw new HttpError(409, (decision && decision.code) || 'busy', (decision && decision.detail) || '身体正被占用', {
+        reason: decision && decision.reason,
+        active: decision && decision.active,
+      });
+    }
+    try {
+      return await fn();
+    } finally {
+      kernel.endWrite(decision.token);
+    }
+  }
+
+  function l1Write(name, fn) {
+    return withWriteClaim(name, async () => ({ ok: true, reason: null, state: await fn() }));
   }
 
   const routes = {
@@ -95,8 +105,7 @@ function createHandler(session, options = {}) {
     'GET /status': async () => session.status(),
     'POST /turn': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.turn(body);
+      return l1Write('turn', () => session.turn(body));
     },
     'POST /chat': async (req) => {
       const body = await readJson(req);
@@ -104,23 +113,19 @@ function createHandler(session, options = {}) {
     },
     'POST /move': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.move(body);
+      return l1Write('move', () => session.move(body));
     },
     'POST /swim': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.swim(body);
+      return l1Write('swim', () => session.swim(body));
     },
     'POST /shield': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.shield(body);
+      return l1Write('shield', () => session.shield(body));
     },
     'POST /walk_through_door': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.walkThroughDoor(body);
+      return l1Write('walk_through_door', () => session.walkThroughDoor(body));
     },
     'POST /stop': async (req) => {
       const body = await readJson(req);
@@ -138,38 +143,31 @@ function createHandler(session, options = {}) {
     'GET /inventory': async () => session.inventory(),
     'POST /sort': async (req) => {
       await readJson(req);
-      assertWriteAdmission();
-      return session.sortInventory();
+      return l1Write('sort', () => session.sortInventory());
     },
     'POST /equip': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.equip(body.item, body.destination);
+      return l1Write('equip', () => session.equip(body.item, body.destination));
     },
     'POST /toss': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.toss(body.item, body.count);
+      return l1Write('toss', () => session.toss(body.item, body.count));
     },
     'POST /eat': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.eat(body.item);
+      return l1Write('eat', () => session.eat(body.item));
     },
     'POST /interact': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.interact(body.x, body.y, body.z);
+      return l1Write('interact', () => session.interact(body.x, body.y, body.z));
     },
     'POST /follow': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.follow(body.player, body);
+      return l1Write('follow', () => session.follow(body.player, body));
     },
     'POST /flee': async (req) => {
       const body = await readJson(req);
-      assertWriteAdmission();
-      return session.flee(body);
+      return l1Write('flee', () => session.flee(body));
     },
   };
 
@@ -190,19 +188,22 @@ function createHandler(session, options = {}) {
         }
         timeoutMs = body.timeout_ms;
       }
-      if (action !== 'observe') assertWriteAdmission();
-      const controller = new AbortController();
-      const timer = timeoutMs === null ? null : setTimeout(() => controller.abort('timeout'), timeoutMs);
-      try {
-        return await l2.run(action, params, {
-          scope: body.scope,
-          signal: controller.signal,
-          run_id: body.run_id,
-          ...(timeoutMs === null ? {} : { timeout_ms: timeoutMs }),
-        });
-      } finally {
-        if (timer) clearTimeout(timer);
-      }
+      const execute = async () => {
+        const controller = new AbortController();
+        const timer = timeoutMs === null ? null : setTimeout(() => controller.abort('timeout'), timeoutMs);
+        try {
+          return await l2.run(action, params, {
+            scope: body.scope,
+            signal: controller.signal,
+            run_id: body.run_id,
+            ...(timeoutMs === null ? {} : { timeout_ms: timeoutMs }),
+          });
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      };
+      if (action === 'observe') return execute();
+      return withWriteClaim(`l2:${action}`, execute);
     };
   }
 
