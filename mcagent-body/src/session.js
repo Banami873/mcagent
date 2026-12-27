@@ -6,6 +6,7 @@
 const { sanitizeContainer } = require('./primitives/item_compat');
 const { createSelfDefense } = require('./self_defense');
 const { HAZARD_BLOCKS, WATER_BLOCK_NAMES } = require('./hazard_blocks');
+const { inspectEntity, repairEntity } = require('./resilience');
 
 const DEFAULT_MOVE_TIMEOUT_MS = 30000;
 const RECONNECT_DELAYS_MS = [1000, 2000, 4000, 8000, 16000];
@@ -117,9 +118,24 @@ class Session {
       pullbackThreshold: options.pullbackThreshold ?? PULLBACK_THRESHOLD,
       pullbackMinDistance: options.pullbackMinDistance ?? PULLBACK_MIN_DISTANCE,
       pullbackJumpDistance: options.pullbackJumpDistance ?? PULLBACK_JUMP_DISTANCE,
+      watchdogCheckMs: options.watchdogCheckMs ?? 1000,
+      watchdogTimeoutMs: options.watchdogTimeoutMs ?? 15000,
     };
     this.createBot = options.createBot; // 注入用：测试时传替身
     this.log = options.log || (() => {});
+    // 身体韧性：最近合法位置、修复记录与存活看门狗状态。
+    this.lastSafePosition = null;
+    this.lastRepair = null;
+    this.repairCount = 0;
+    this.watchdog = {
+      enabled: options.watchdog !== false,
+      state: 'idle', // idle | offline | dead | alive | invalid | stalled
+      last_check_at: null,
+      last_heartbeat_at: null,
+      last_action: null,
+      restarts: 0,
+    };
+    this.watchdogTimer = null;
 
     this.bot = null;
     this.state = 'idle'; // idle | connecting | connected | disconnected | quit
@@ -230,6 +246,8 @@ class Session {
       this.state = 'connected';
       this.connectedAt = Date.now();
       this.reconnectAttempt = 0;
+      this._rememberSafePosition(bot);
+      this._startWatchdog(bot);
       this._startHazardGuard(bot);
       if (this.selfDefense) this.selfDefense.start();
       this.log(`spawn as ${this.config.username} on ${this.config.host}:${this.config.port}`);
@@ -237,7 +255,7 @@ class Session {
 
     bot.on('spawn', () => {
       if (this.bot !== bot) return;
-      // mineflayer 每次重生都会再发 spawn；首次连接由下面的 once('spawn') 处理
+      // mineflayer 每次重生都会再发 spawn；首次连接由上面的 once('spawn') 处理
       if (!this.dead) return;
       this.dead = false;
       const p = bot.entity && bot.entity.position;
@@ -247,6 +265,7 @@ class Session {
         y: p ? round(p.y) : null,
         z: p ? round(p.z) : null,
       };
+      this._rememberSafePosition(bot);
       this.log(`respawned at ${this.lastRespawn.x},${this.lastRespawn.y},${this.lastRespawn.z}`);
     });
 
@@ -366,6 +385,148 @@ class Session {
     }
   }
 
+  // ------------------------------------------------------------------ 身体韧性：位置修复与存活看门狗
+  _rememberSafePosition(bot) {
+    const check = inspectEntity(bot);
+    if (!check.ok || !check.entity) return false;
+    const entity = check.entity;
+    const p = entity.position;
+    this.lastSafePosition = {
+      x: p.x,
+      y: p.y,
+      z: p.z,
+      ...(Number.isFinite(entity.yaw) ? { yaw: entity.yaw } : {}),
+      ...(Number.isFinite(entity.pitch) ? { pitch: entity.pitch } : {}),
+      ts: Date.now(),
+    };
+    return true;
+  }
+
+  // 修复锚点优先级：最近安全位置 > 重生点 > 出生点 > 默认高处。
+  _repairAnchor(bot) {
+    const valid = (p) => p && [p.x, p.y, p.z].every((v) => typeof v === 'number' && Number.isFinite(v));
+    if (valid(this.lastSafePosition)) {
+      const { x, y, z, yaw, pitch } = this.lastSafePosition;
+      return { x, y, z, ...(Number.isFinite(yaw) ? { yaw } : {}), ...(Number.isFinite(pitch) ? { pitch } : {}) };
+    }
+    if (valid(this.lastRespawn)) {
+      return { x: this.lastRespawn.x, y: this.lastRespawn.y, z: this.lastRespawn.z };
+    }
+    const sp = bot && bot.spawnPoint;
+    if (valid(sp)) return { x: sp.x, y: sp.y, z: sp.z };
+    return { x: 0, y: 64, z: 0 };
+  }
+
+  _repairPosition(bot, issues) {
+    // 修复前先停掉在途移动/寻路，避免用坏坐标继续算路径。
+    if (this.motion) this.stop();
+    if (bot && bot.pathfinder) {
+      try {
+        bot.pathfinder.stop();
+        bot.pathfinder.setGoal(null);
+      } catch (err) {
+        this.log(`position repair stop failed: ${err.message}`);
+      }
+    }
+    const anchor = this._repairAnchor(bot);
+    const res = repairEntity(bot, { fallback: anchor });
+    if (!res.repaired) return res;
+    this.repairCount += 1;
+    const to = res.to && res.to.position;
+    this.lastRepair = {
+      ts: Date.now(),
+      issues: res.issues,
+      from: res.from,
+      to: res.to,
+      source: res.source || 'anchor',
+    };
+    this.log(`position repaired: ${res.issues.join(',')} -> ${to ? `${round(to.x)},${round(to.y)},${round(to.z)}` : 'unknown'}`);
+    if (to && [to.x, to.y, to.z].every((v) => typeof v === 'number' && Number.isFinite(v))) {
+      const entity = bot.entity;
+      this.lastSafePosition = {
+        x: to.x,
+        y: to.y,
+        z: to.z,
+        ...(entity && Number.isFinite(entity.yaw) ? { yaw: entity.yaw } : {}),
+        ...(entity && Number.isFinite(entity.pitch) ? { pitch: entity.pitch } : {}),
+        ts: Date.now(),
+      };
+    }
+    return res;
+  }
+
+  // 移动类动作入口守卫：坐标非法时先尝试修复，修复不了返回 false 由调用方拒绝本次动作。
+  _guardPosition(bot) {
+    const check = inspectEntity(bot);
+    if (check.ok) {
+      this._rememberSafePosition(bot);
+      return true;
+    }
+    if (check.issues.includes('entity_missing')) return false;
+    const res = this._repairPosition(bot, check.issues);
+    return res.repaired === true;
+  }
+
+  _startWatchdog(bot) {
+    this._stopWatchdog();
+    if (!this.watchdog.enabled) return;
+    this.watchdog.state = 'alive';
+    this.watchdog.last_check_at = Date.now();
+    this.watchdogTimer = setInterval(() => this._checkBody(bot), this.tuning.watchdogCheckMs);
+    if (typeof this.watchdogTimer.unref === 'function') this.watchdogTimer.unref();
+  }
+
+  _stopWatchdog() {
+    if (this.watchdogTimer) clearInterval(this.watchdogTimer);
+    this.watchdogTimer = null;
+    this.watchdog.state = 'idle';
+  }
+
+  _checkBody(bot) {
+    if (this.bot !== bot) return;
+    const now = Date.now();
+    this.watchdog.last_check_at = now;
+    if (this.state !== 'connected') {
+      this.watchdog.state = 'offline';
+      return;
+    }
+    if (this.dead) {
+      this.watchdog.state = 'dead';
+      return;
+    }
+    const check = inspectEntity(bot);
+    if (check.ok) {
+      this._rememberSafePosition(bot);
+      this.watchdog.state = 'alive';
+      return;
+    }
+    if (check.issues.includes('entity_missing')) {
+      this.watchdog.state = 'invalid';
+      this.watchdog.last_action = { ts: now, action: 'entity_missing' };
+      this.log('watchdog: bot entity missing while connected');
+      return;
+    }
+    this.watchdog.state = 'invalid';
+    const res = this._repairPosition(bot, check.issues);
+    if (res.repaired) {
+      this.watchdog.state = 'alive';
+      this.watchdog.last_action = { ts: now, action: 'position_repaired', issues: res.issues };
+    }
+  }
+
+  _watchdogView() {
+    return {
+      enabled: this.watchdog.enabled,
+      state: this.watchdog.state,
+      check_ms: this.tuning.watchdogCheckMs,
+      timeout_ms: this.tuning.watchdogTimeoutMs,
+      last_check_at: this.watchdog.last_check_at,
+      last_heartbeat_at: this.watchdog.last_heartbeat_at,
+      last_action: this.watchdog.last_action,
+      restarts: this.watchdog.restarts,
+    };
+  }
+
   _startHazardGuard(bot) {
     this._stopHazardGuard();
     if (!this.hazardGuardEnabled) return;
@@ -421,6 +582,7 @@ class Session {
   }
 
   _onEnd(reason) {
+    this._stopWatchdog();
     this._stopHazardGuard();
     if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('disconnected');
@@ -509,6 +671,9 @@ class Session {
       chat_count: this.chatCount,
       last_guard: this.lastGuard,
       last_follow: this.lastFollow,
+      last_repair: this.lastRepair,
+      repair_count: this.repairCount,
+      watchdog: this._watchdogView(),
       last_self_defense: this.selfDefense ? this.selfDefense.status().last : null,
       self_defense_paused: this.selfDefense ? this.selfDefense.status().paused : null,
       last_self_defense_resume: this.selfDefense ? this.selfDefense.status().last_resume : null,
@@ -845,6 +1010,9 @@ class Session {
       err.code = 'dead';
       throw err;
     }
+    if (!this._guardPosition(bot)) {
+      throw Object.assign(new Error('invalid_position'), { code: 'invalid_position' });
+    }
     const x = num(opts.x);
     const y = num(opts.y);
     const z = num(opts.z);
@@ -1174,6 +1342,9 @@ class Session {
     // 朝目标水平方向按住 forward + (水中) jump，每 100ms 核对距离；不交给 LLM 微操。
     const bot = this._requireBot();
     if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    if (!this._guardPosition(bot)) {
+      throw Object.assign(new Error('invalid_position'), { code: 'invalid_position' });
+    }
     const x = num(opts.x);
     const y = num(opts.y);
     const z = num(opts.z);
@@ -1270,6 +1441,9 @@ class Session {
     // 全程确定性脚本（不交给 LLM 微操，也不依赖 pathfinder 的门支持）。
     const bot = this._requireBot();
     if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    if (!this._guardPosition(bot)) {
+      throw Object.assign(new Error('invalid_position'), { code: 'invalid_position' });
+    }
     if (this.motion) throw Object.assign(new Error('busy'), { code: 'busy' });
     const nx = num(opts.x);
     const ny = num(opts.y);
@@ -1396,6 +1570,9 @@ class Session {
   follow(playerName, opts = {}) {
     const bot = this._requireBot();
     if (this.dead) throw Object.assign(new Error('dead'), { code: 'dead' });
+    if (!this._guardPosition(bot)) {
+      throw Object.assign(new Error('invalid_position'), { code: 'invalid_position' });
+    }
     const name = String(playerName == null ? '' : playerName).trim();
     if (!name) throw Object.assign(new Error('invalid_player'), { code: 'invalid_player' });
     if (this.motion) throw Object.assign(new Error('busy'), { code: 'busy' });
@@ -1534,6 +1711,7 @@ class Session {
   quit() {
     this.manualExit = true;
     clearTimeout(this.reconnectTimer);
+    this._stopWatchdog();
     this._stopHazardGuard();
     if (this.selfDefense) this.selfDefense.stop();
     this._cancelMotion('quit');

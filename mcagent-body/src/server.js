@@ -327,7 +327,7 @@ function createHandler(session, options = {}) {
         'item_not_found', 'no_food', 'block_missing', 'player_not_found', 'no_shield',
         'shield_unsupported', 'entity_not_found', 'not_found',
       ]);
-      const status = err && (err.code === 'not_connected' || err.code === 'dead' || err.code === 'not_manual_exit') ? 409
+      const status = err && (err.code === 'not_connected' || err.code === 'dead' || err.code === 'not_manual_exit' || err.code === 'invalid_position') ? 409
         : err && CONFLICT.has(err.code) ? 409
           : err && NOT_FOUND.has(err.code) ? 404
             : err && BAD_REQUEST.has(err.code) ? 400

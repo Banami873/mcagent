@@ -1,0 +1,191 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert');
+const {
+  inspectEntity,
+  repairEntity,
+  createRecoveryArbiter,
+  RECOVERY_PRIORITIES,
+} = require('../src/resilience');
+const { createSession } = require('../src/session');
+
+function fakeBot(extra = {}) {
+  const listeners = new Map();
+  const add = (event, fn, once = false) => {
+    const wrapped = once ? (arg) => { remove(event, wrapped); fn(arg); } : fn;
+    listeners.set(event, [...(listeners.get(event) || []), wrapped]);
+  };
+  const remove = (event, fn) => {
+    listeners.set(event, (listeners.get(event) || []).filter((f) => f !== fn));
+  };
+  const bot = {
+    entity: {
+      id: 1,
+      position: { x: 0, y: 64, z: 0 },
+      yaw: 0,
+      pitch: 0,
+      velocity: { x: 0, y: 0, z: 0 },
+      onGround: true,
+    },
+    health: 20,
+    food: 20,
+    game: { gameMode: 'survival' },
+    players: { Mono_official: {} },
+    pathfinder: {
+      goal: null,
+      setGoalCalls: [],
+      stopCalls: 0,
+      setGoal(goal) { this.goal = goal; this.setGoalCalls.push(goal); },
+      stop() { this.stopCalls += 1; this.goal = null; },
+    },
+    loadPlugin() {},
+    chat() {},
+    quit() {},
+    once(event, fn) { add(event, fn, true); },
+    on(event, fn) { add(event, fn, false); },
+    removeListener(event, fn) { remove(event, fn); },
+    emit(event, arg) { for (const fn of [...(listeners.get(event) || [])]) fn(arg); },
+    listenerCount(event) { return (listeners.get(event) || []).length; },
+    ...extra,
+  };
+  return bot;
+}
+
+function makeSession(botOptions = {}, sessionOptions = {}) {
+  const bots = [];
+  const logs = [];
+  const session = createSession({
+    createBot: () => {
+      const bot = fakeBot(botOptions);
+      bots.push(bot);
+      return bot;
+    },
+    autoReconnect: false,
+    watchdogCheckMs: 1000,
+    log: (msg) => logs.push(msg),
+    ...sessionOptions,
+  });
+  return { session, bots, logs };
+}
+
+test('inspectEntity 识别位置/朝向/速度非法与越界', () => {
+  assert.equal(inspectEntity(fakeBot()).ok, true);
+  assert.equal(inspectEntity(null).issues[0], 'entity_missing');
+  assert.equal(inspectEntity({}).issues[0], 'entity_missing');
+
+  const nan = fakeBot();
+  nan.entity.position = { x: NaN, y: 64, z: 0 };
+  const nanCheck = inspectEntity(nan);
+  assert.equal(nanCheck.ok, false);
+  assert.ok(nanCheck.issues.includes('position_invalid'));
+
+  const out = fakeBot();
+  out.entity.position = { x: 999999999, y: 64, z: 0 };
+  assert.ok(inspectEntity(out).issues.includes('position_out_of_range'));
+
+  const rot = fakeBot();
+  rot.entity.yaw = Infinity;
+  rot.entity.pitch = NaN;
+  rot.entity.velocity = { x: NaN, y: 0, z: 0 };
+  const rotCheck = inspectEntity(rot);
+  assert.ok(rotCheck.issues.includes('yaw_invalid'));
+  assert.ok(rotCheck.issues.includes('pitch_invalid'));
+  assert.ok(rotCheck.issues.includes('velocity_invalid'));
+});
+
+test('repairEntity 把非法位置重置到锚点并清理朝向与速度', () => {
+  const bot = fakeBot();
+  bot.entity.position = { x: NaN, y: NaN, z: NaN };
+  bot.entity.yaw = NaN;
+  bot.entity.pitch = NaN;
+  bot.entity.velocity = { x: NaN, y: 1, z: NaN };
+  const res = repairEntity(bot, { fallback: { x: 10, y: 70, z: -5, yaw: 1.5, pitch: 0.2 } });
+  assert.equal(res.repaired, true);
+  assert.deepEqual(bot.entity.position, { x: 10, y: 70, z: -5 });
+  assert.equal(bot.entity.yaw, 1.5);
+  assert.equal(bot.entity.pitch, 0.2);
+  assert.deepEqual(bot.entity.velocity, { x: 0, y: 0, z: 0 });
+  assert.equal(inspectEntity(bot).ok, true);
+});
+
+test('repairEntity 只有速度非法时不移动角色位置', () => {
+  const bot = fakeBot();
+  bot.entity.position = { x: 3, y: 64, z: 4 };
+  bot.entity.velocity = { x: NaN, y: 0, z: 0 };
+  const res = repairEntity(bot, { fallback: { x: 10, y: 70, z: -5 } });
+  assert.equal(res.repaired, true);
+  assert.deepEqual(bot.entity.position, { x: 3, y: 64, z: 4 });
+  assert.deepEqual(bot.entity.velocity, { x: 0, y: 0, z: 0 });
+});
+
+test('看门狗定时检测位置 NaN 并修复回最近安全位置，状态与日志留痕', async () => {
+  const { session, bots, logs } = makeSession({}, { watchdogCheckMs: 5, watchdogTimeoutMs: 500 });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.entity.position = { x: 12.5, y: 70, z: -3.5 };
+  // 触发一次合法检查以记录最近安全位置
+  session._checkBody(bot);
+  assert.equal(session.lastSafePosition.x, 12.5);
+
+  bot.entity.position = { x: NaN, y: 70, z: NaN };
+  session._checkBody(bot);
+  const st = session.status();
+  assert.equal(st.repair_count, 1);
+  assert.ok(st.last_repair.issues.includes('position_invalid'));
+  assert.deepEqual(bot.entity.position, { x: 12.5, y: 70, z: -3.5 });
+  assert.equal(st.watchdog.state, 'alive');
+  assert.equal(st.watchdog.last_action.action, 'position_repaired');
+  assert.ok(logs.some((line) => line.includes('position repaired')));
+  session.quit();
+});
+
+test('移动入口遇到位置 NaN 先修复再继续寻路', async () => {
+  const { session, bots } = makeSession({}, { watchdogCheckMs: 1000 });
+  session.start();
+  const bot = bots[0];
+  bot.emit('spawn');
+  bot.entity.position = { x: NaN, y: 64, z: NaN };
+  const p = session.move({ x: 10, y: 64, z: 0, timeout_ms: 30, request_id: 'guard' });
+  const res = await p;
+  assert.equal(res.result, 'timeout');
+  assert.equal(session.repairCount, 1);
+  assert.deepEqual(bot.entity.position, { x: 0, y: 64, z: 0 });
+  session.quit();
+});
+
+test('恢复仲裁：高优先级抢占低优先级，同级/低级被拒绝，同 key 续期', () => {
+  const log = [];
+  const arbiter = createRecoveryArbiter({ now: () => 100, log: (m) => log.push(m) });
+  let preemptedBy = null;
+  const low = arbiter.acquire('self_defense', {
+    priority: RECOVERY_PRIORITIES.self_defense_defense,
+    reason: 'hostile_nearby',
+    onPreempt: (info) => { preemptedBy = info.by; },
+  });
+  assert.equal(low.accepted, true);
+
+  const same = arbiter.acquire('self_defense', { priority: RECOVERY_PRIORITIES.self_defense_preserve, reason: 'low_health' });
+  assert.equal(same.accepted, true);
+  assert.equal(same.reentrant, true);
+  assert.equal(same.token, low.token);
+
+  const blocked = arbiter.acquire('position_repair', { priority: RECOVERY_PRIORITIES.self_defense_defense - 1, reason: 'position_invalid' });
+  assert.equal(blocked.accepted, false);
+  assert.equal(blocked.blockedBy.action, 'self_defense');
+
+  const high = arbiter.acquire('position_repair', {
+    priority: RECOVERY_PRIORITIES.position_repair,
+    reason: 'position_invalid',
+  });
+  assert.equal(high.accepted, true);
+  assert.equal(preemptedBy, 'position_repair');
+  assert.equal(arbiter.status().active.action, 'position_repair');
+
+  arbiter.record('task_preempt', { priority: 500, reason: 'user.task', detail: { run_id: 'r1' } });
+  assert.equal(arbiter.status().last.action, 'task_preempt');
+  assert.equal(arbiter.release(high.token), true);
+  assert.equal(arbiter.status().active, null);
+  assert.equal(arbiter.release(high.token), false);
+});
