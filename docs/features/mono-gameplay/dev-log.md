@@ -1668,3 +1668,20 @@
 - **测试**：`test_goals.py`、`test_goal_wiring.py`、`test_snapshot.py`、`test_tools.py`、`test_mc_chat_entry.py`、`test_autonomy.py`、`test_autonomy_wiring.py`、`test_task_notifications.py` 共 135 项通过（未跑全量）。
 - **提交**：插件仓 `b9d0c6f`/`df755ca`/`f0e0d74`/`4c3245c`/`4b990ce`，合并 `9211104`；未 push；插件文件已从 main 重新同步到 AstrBot 目录，未重载。
 - **未验证**：实机复测（目标持久化、排队提升、追加要求、改计划与快照展示的端到端效果）；WP5 组合任务与 WP6 专注模式尚未开工。
+
+### 组合任务与自动补做、专注模式（2026-12-27）
+
+- **起因**：`EXECUTION-PLAN-2026-12-27.md` WP5（组合任务与自动补做）与 WP6（自主长期目标/专注模式），二者都依赖已合并的 WP4 持久目标与计划。
+- **改动（WP5，插件仓分支 `work/wp5-combo` + 根仓执行层分支 `work/wp5-combo-body`）**：
+  - 插件仓新增 `mcagent/combo.py`（模板 `iron_pickaxe` 14 步、`cabin` 3 步；模板名/参数/未注册任务校验；缺口提取与失败分类；按缺口生成补做步骤并排序合并）；`mcagent/goals.py` 扩展步骤尝试次数、补做轮数与记录、失败处理（同类失败最多重试 2 次、每步最多 4 轮补做、每轮最多 4 个插入步骤、计划总步数 ≤20、超限或致命失败暂停）；`mcagent/skills.py` 接入计划自动推进、中间步骤通知抑制、`task_template` 与 `task_resume`；`mc_task` 新增 `template`/`resume` 动作，任务目录展示模板；`mcagent/snapshot.py` 显示尝试次数与最近补做记录；`mcagent/notifications.py` 补原因文案。
+  - 执行层新增 `place.station` 任务（区域内选位放下工作台/熔炉并回读核对，缺方块返回 `missing` 与 `material_request`），`craft.item`/`ensure.item` 支持泛化 `planks`（按背包木板/原木自动选木种），具体物品名与工作台约束不变。
+  - 与文档差异：`cabin` 展开为 3 步（尺寸估算写入目标描述与首步标题）；瞬态失败重试与补做轮数分别计数；`no_tool` 不再直接暂停而是进入自动补做。
+- **改动（WP6，插件仓分支 `work/wp6-focus`）**：
+  - `autonomy` 配置新增 `focus_enabled`（默认 false）、`focus_max_turns`（20，1–100）、`focus_max_minutes`（120，1–1440）、`focus_failure_limit`（3，1–10），同步 `_conf_schema.json` 与校验。
+  - 新增 `mcagent/focus.py`：长期目标落盘 `data_dir/focus.json`（原子替换、损坏隔离 `.corrupt`）、状态机（进行中/已暂停/已完成/已叫停）、笔记最多 20 条、连续失败计数与自动暂停、轮数/时长上限在下一轮前暂停并提醒、恢复时重置轮数/时长/失败计数、固定提醒文案与审计。
+  - `mcagent/autonomy.py` 专注回合上下文增加【专注目标】，解析 `NOTE` 与 `TASK`/`GO`/`SAY`/`TELL`/`SILENT`/`DONE`；事件触发回合普通文字只记笔记，不直接对玩家说话；无进行中目标时保持原自主行为。`main.py` 接入专注回合、失败统计、上限提醒，`mc_character` 新增 `focus_set`/`focus_status`/`focus_pause`/`focus_resume`/`focus_stop` 动作。
+  - 取舍：专注动作命名由实现定为 `focus_set/status/pause/resume/stop`；同一轮自主任务失败与新任务受理并存时失败优先计入；专注回合普通文字作为笔记但缺少决定行时按「没有输出决定」计失败。
+- **文档**：新增 `COMBO-TASKS.md`、`FOCUS-MODE.md`；更新 `EXECUTION-PLAN-2026-12-27.md` WP5/WP6 状态与执行记录、`UNIFIED-DESIGN-2026-12-27.md` 状态与第 7 节、`GOALS-AND-PLANS.md` 相关说明。
+- **测试**：合并后插件相关定向测试（`test_combo/test_goals/test_goal_wiring/test_task_notifications/test_skills/test_tools/test_snapshot/test_focus*/test_autonomy/test_config`）232 项通过；执行层相关测试（`place-station/planks/tasks-builtins/tasks-craft/tasks-ensure-item`）37 项通过；未跑全量测试。
+- **提交**：插件仓 WP5 `b182d49`/`77e5a9b`/`90012f2`/`f0b6497`，合并 `c846c21`；WP6 `df99c11`/`c5839f9`/`f2444d9`/`5c1daca`，合并 `57b60d1`；根仓执行层 `b5dc30b`/`d39be15`，合并 `fd3d40d`；均未 push。插件文件已由 post-commit 钩子同步到 AstrBot 目录，未重载。
+- **未验证**：均未实机验证（模板端到端与自动补做、`place.station` 与泛化木板实机效果、专注模式回合、失败暂停与上限提醒）；WP5 前置任务的插件端到端提交与负例、基准 A/B 端到端未做。
