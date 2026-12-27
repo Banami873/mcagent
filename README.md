@@ -19,6 +19,7 @@
 ## 快速入口
 
 - 总体设计（主线与模块归位）：`docs/features/mono-gameplay/UNIFIED-DESIGN-2026-12-27.md`
+- 本机部署与调试手册（端口、启动、日志、排障）：`docs/deploy-debug.md`
 - 跨机部署说明：`docs/cross-machine.md`
 - 协议规范：[astrbot-plugin/protocol/PROTOCOL.md](https://github.com/Banami873/mcagent-astrbot-plugin/blob/main/protocol/PROTOCOL.md)（副本在 [fabric-mod/protocol/](https://github.com/Banami873/mcagent-fabric-mod/tree/main/protocol)）
 - 命令分级表：[astrbot-plugin/protocol/command-policy.json](https://github.com/Banami873/mcagent-astrbot-plugin/blob/main/protocol/command-policy.json)
