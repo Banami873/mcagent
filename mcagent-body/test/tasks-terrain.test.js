@@ -15,6 +15,7 @@ const CAPS = [
 ];
 const GRAVITY = new Set(['gravel', 'sand', 'red_sand']);
 const DROPS = { stone: 'cobblestone', grass_block: 'dirt', wet_sponge: 'wet_sponge' };
+const ITEM_TYPES = { wooden_pickaxe: 100 };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function keyOf(x, y, z) {
@@ -213,7 +214,7 @@ function createWorld() {
       calls.push(['equip', item, destination]);
       const found = [...stacks.values()].find((it) => it.name === item && it.count > 0);
       if (!found) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
-      bot.heldItem = { name: item, count: found.count };
+      bot.heldItem = { name: item, count: found.count, ...(ITEM_TYPES[item] ? { type: ITEM_TYPES[item] } : {}) };
       return { equipped: { name: item, destination }, inventory: inventoryView() };
     },
     stop() {
@@ -274,6 +275,35 @@ test('terrain.flatten 默认基准面取最低表面：按层从高到低纯挖�
   assert.deepEqual(digs[0].slice(1, 4), [0, 64, 0]);
   assert.ok(digs.slice(1).every((c) => c[2] === 63), '其余应全部是 y=63 这一层');
   assert.equal(w.world.calls.filter((c) => c[0] === 'placeBlock').length, 0);
+});
+
+test('terrain.flatten 挖到需要工具的方块且没有镐子时 blocked no_tool 并带 required/at/block', async () => {
+  const harvestTools = { 100: true };
+  const w = createWorld();
+  setupBaseline(w);
+  w.set(0, 64, 0, 'stone', { harvestTools, canHarvest: (type) => Boolean(harvestTools[type]) });
+  const runtime = w.transport();
+  const res = await runtime.kernel.submit({
+    run_id: 'nt1', task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+  });
+  assert.equal(res.status, 'blocked');
+  assert.equal(res.reason, 'no_tool');
+  assert.equal(res.data.required, 'pickaxe');
+  assert.equal(res.data.block, 'stone');
+  assert.deepEqual(res.data.at, { x: 0, y: 64, z: 0 });
+  assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0);
+  assert.equal(w.nameAt(0, 64, 0), 'stone');
+
+  // 背包里有镐子后能正常挖掉并完成整平
+  const equipped = createWorld();
+  setupBaseline(equipped);
+  equipped.set(0, 64, 0, 'stone', { harvestTools, canHarvest: (type) => Boolean(harvestTools[type]) });
+  equipped.addItem('wooden_pickaxe', 1);
+  const ok = await equipped.transport().kernel.submit({
+    run_id: 'nt2', task: 'terrain.flatten', params: { region: 'pad' }, scope: SCOPE,
+  });
+  assert.equal(ok.status, 'succeeded');
+  assert.equal(equipped.nameAt(0, 64, 0), 'air');
 });
 
 test('terrain.flatten 显式高度：挖高填低，材料不足时给报价并阻塞', async () => {

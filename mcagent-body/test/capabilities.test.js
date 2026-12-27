@@ -171,6 +171,28 @@ test('dig 超出触及范围被拒绝（脚底与眼睛都够不到），举眼�
   assert.equal(high.state.dig.after, 'air');
 });
 
+test('dig/select_tool 对需要工具的方块做前置检查：空手 no_tool，拿着镐子通过', async () => {
+  const { exec, bot, blocks, key } = makeHarness();
+  const stone = blocks.get(key(0, 63, 0));
+  stone.harvestTools = { 100: true };
+  stone.canHarvest = (type) => Boolean(stone.harvestTools[type]);
+
+  await assert.rejects(
+    () => exec.act('dig', { x: 0, y: 63, z: 0 }, meta()),
+    (e) => e.code === 'no_tool' && e.detail && e.detail.required === 'pickaxe',
+  );
+  await assert.rejects(
+    () => exec.act('select_tool', { x: 0, y: 63, z: 0 }, meta()),
+    (e) => e.code === 'no_tool' && e.detail && e.detail.required === 'pickaxe',
+  );
+  assert.equal(blocks.get(key(0, 63, 0)).name, 'stone', '没有工具时不得挖掉方块');
+
+  bot.heldItem = { name: 'wooden_pickaxe', type: 100 };
+  const res = await exec.act('dig', { x: 0, y: 63, z: 0 }, meta());
+  assert.equal(res.ok, true);
+  assert.equal(res.state.dig.after, 'air');
+});
+
 test('place 依赖支持方块、核对主手物品与写后结果', async () => {
   const { exec, bot, set } = makeHarness();
   const base = meta();

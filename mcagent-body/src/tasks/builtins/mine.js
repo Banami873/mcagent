@@ -320,6 +320,7 @@ function registerMineCollect(registry) {
               reason: err.code,
               data: evidenceData(region, params, targetCount, state, dropItem, {
                 target_pos: targetPos,
+                ...(err.code === 'no_tool' ? { required: (err.detail && err.detail.required) || null } : {}),
                 sites: state.sites,
               }),
             };
@@ -355,6 +356,7 @@ function registerMineCollect(registry) {
               reason: err.code,
               data: evidenceData(region, params, targetCount, state, dropItem, {
                 target_pos: targetPos,
+                ...(err.code === 'no_tool' ? { required: (err.detail && err.detail.required) || null } : {}),
                 sites: state.sites,
               }),
             };

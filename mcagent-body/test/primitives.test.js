@@ -58,6 +58,60 @@ test('select_tool 在插件抛 NoItem 时返回 no_tool 而不抛错；无插件
   assert.deepEqual(equipped, [['stone_pickaxe', 'hand']]);
 });
 
+test('select_tool 需要工具的方块：空手或没有镐子抛 no_tool，有镐子通过，泥土空手仍通过', async () => {
+  const stone = {
+    name: 'stone',
+    harvestTools: { 100: true },
+    canHarvest(type) { return Boolean(this.harvestTools[type]); },
+  };
+  const dirt = { name: 'dirt' };
+
+  // 空手 + 插件抛 NoItem → no_tool，detail.required=pickaxe
+  const emptyBot = {
+    heldItem: null,
+    tool: { async equipForBlock() { const e = new Error('NoItem'); e.code = 'NoItem'; throw e; } },
+  };
+  await assert.rejects(
+    () => selectTool(emptyBot, null, stone),
+    (e) => e.code === 'no_tool' && e.detail && e.detail.required === 'pickaxe' && e.detail.block === 'stone',
+  );
+
+  // 回退路径也没有镐子 → 仍抛 no_tool
+  const fallbackEmpty = { heldItem: null, pathfinder: { bestHarvestTool: () => null } };
+  await assert.rejects(
+    () => selectTool(fallbackEmpty, null, stone),
+    (e) => e.code === 'no_tool' && e.detail.required === 'pickaxe',
+  );
+
+  // 有镐子（canHarvest 判定）→ 通过
+  const pickBot = {
+    heldItem: { name: 'wooden_pickaxe', type: 100 },
+    tool: { async equipForBlock() {} },
+  };
+  const pickRes = await selectTool(pickBot, null, stone);
+  assert.equal(pickRes.tool, 'wooden_pickaxe');
+
+  // 方块没有 canHarvest 方法时按 harvestTools[heldType] 判断
+  const mapOnly = { name: 'stone', harvestTools: { 100: true } };
+  const mapRes = await selectTool({
+    heldItem: { name: 'wooden_pickaxe', type: 100 },
+    tool: { async equipForBlock() {} },
+  }, null, mapOnly);
+  assert.equal(mapRes.tool, 'wooden_pickaxe');
+
+  // 调完 equipForBlock 主手仍不是可收获工具（拿着泥土）→ 抛 no_tool
+  const wrongBot = {
+    heldItem: { name: 'dirt', type: 1 },
+    tool: { async equipForBlock() { wrongBot.heldItem = { name: 'dirt', type: 1 }; } },
+  };
+  await assert.rejects(() => selectTool(wrongBot, null, stone), (e) => e.code === 'no_tool');
+
+  // 泥土（无 harvestTools）空手保持返回 no_tool 不抛错
+  const dirtRes = await selectTool(emptyBot, null, dirt);
+  assert.equal(dirtRes.tool, null);
+  assert.equal(dirtRes.reason, 'no_tool');
+});
+
 test('look_at 调用 mineflayer 内置 bot.lookAt', async () => {
   const targets = [];
   const bot = { async lookAt(p, force) { targets.push([p.x, p.y, p.z, force]); } };

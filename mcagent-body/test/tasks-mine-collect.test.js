@@ -13,6 +13,7 @@ const CAPS = ['move', 'scan', 'dig', 'select_tool', 'collect', 'inspect'];
 const REGION = { id: 'quarry', min: { x: -4, y: 62, z: -4 }, max: { x: 4, y: 67, z: 4 } };
 const SCOPE = { regions: [REGION] };
 const DROPS = { stone: 'cobblestone', iron_ore: 'raw_iron', grass_block: 'dirt' };
+const ITEM_TYPES = { wooden_pickaxe: 100 };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function keyOf(x, y, z) {
@@ -36,11 +37,12 @@ function createWorld() {
     releaseMove: null,
   };
 
-  function set(x, y, z, name) {
+  function set(x, y, z, name, extra) {
     blocks.set(keyOf(x, y, z), {
       name,
       position: { x, y, z },
       boundingBox: name === 'air' ? 'empty' : 'block',
+      ...(extra || {}),
     });
   }
 
@@ -163,7 +165,7 @@ function createWorld() {
       calls.push(['equip', item, destination]);
       const found = [...stacks.values()].find((it) => it.name === item && it.count > 0);
       if (!found) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
-      bot.heldItem = { name: item, count: 1 };
+      bot.heldItem = { name: item, count: 1, ...(ITEM_TYPES[item] ? { type: ITEM_TYPES[item] } : {}) };
       return { equipped: { name: item, destination }, inventory: inventoryView() };
     },
     stop() {
@@ -397,6 +399,31 @@ test('mine.collect 方块被挖掉但没捡到物品时如实标注 mined 与 pi
   assert.equal(res.data.verified, false);
   assert.equal(w.world.blocks.get(keyOf(1, 64, 0)).name, 'air');
   assert.equal(w.inventoryView().items.length, 0);
+});
+
+test('mine.collect 需要工具的方块没有镐子时 blocked no_tool 并带 required；有镐子可正常完成', async () => {
+  const w = createWorld();
+  const harvestTools = { 100: true };
+  w.set(1, 64, 0, 'stone', { harvestTools, canHarvest: (type) => Boolean(harvestTools[type]) });
+  const runtime = w.transport();
+
+  const blocked = await runtime.kernel.submit({
+    run_id: 'nt1', task: 'mine.collect', params: { region: 'quarry', block: 'stone' }, scope: SCOPE,
+  });
+  assert.equal(blocked.status, 'blocked');
+  assert.equal(blocked.reason, 'no_tool');
+  assert.equal(blocked.data.required, 'pickaxe');
+  assert.deepEqual(blocked.data.target_pos, { x: 1, y: 64, z: 0 });
+  assert.equal(w.world.calls.filter((c) => c[0] === 'dig').length, 0);
+  assert.equal(w.world.blocks.get(keyOf(1, 64, 0)).name, 'stone');
+
+  w.addItem('wooden_pickaxe', 1);
+  const ok = await runtime.kernel.submit({
+    run_id: 'nt2', task: 'mine.collect', params: { region: 'quarry', block: 'stone' }, scope: SCOPE,
+  });
+  assert.equal(ok.status, 'succeeded');
+  assert.equal(ok.data.mined, 1);
+  assert.equal(w.world.blocks.get(keyOf(1, 64, 0)).name, 'air');
 });
 
 test('mine.collect 取消：在途靠近移动被中止，返回 cancelled 且不继续挖掘', async () => {
