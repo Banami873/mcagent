@@ -1770,3 +1770,12 @@
 - **起因**：服主准备在带完整存档的本地测试服镜像做实机测试，问先测本轮改动还是智能高效；结论为先回归本轮改动再跑端到端，并把顺序与预期写成对照表。
 - **改动**：新增 `docs/features/mono-gameplay/MIRROR-TEST-CHECKLIST-2026-12-27.md`，根 README 快速入口加入链接；只改文档，无代码与测试改动。
 - **内容要点**：前置（重载 AstrBot、看 ImportError、重启执行后端）；回归四项（写占用双向闸门、mc_do 旧角色动作、mc_focus_end 各 action、知识库 fail-closed）；破坏性旧动作单列并先确认 online 可恢复；不测项（limits 默认值、模块拆分）；端到端记录表与七个高频场景。
+
+### 镜像服自然语言实机测试（2026-12-27 17:55–18:04）
+
+- **起因**：服主在带完整存档的本地测试服镜像准备实机测试并要求“你自己测、像用户一样用自然语言发命令”。
+- **环境**：镜像服 25575/25576/18765；测试方启动此前未监听的执行后端 8765（35 项能力全开，角色 Mono_official，空背包，位置 -302.5,63,346.5）；AstrBot 已于 17:47 热重载最新插件（无 ImportError）；测试玩家 Tester 用 mineflayer 脚本在公屏发言。
+- **结果**：状态问答（30 秒回复 6 条）、过来一下（16 秒到位）、指定坐标 go_to、跟随与叫停均生效；挖方块因配置 `regions` 仅 `lab` 与镜像位置不符被按规则拒绝并如实说明；设长期目标两轮失败，模型先调已删除的 `mc_character` 再调 `mc_do(focus_set)` 未知动作；发“停”不打断在途 20 格移动，走完才停。
+- **问题**：1）模型请求频发 429 TPM 限额并回退 glm-5.3，单轮 16–50 秒；2）AstrBot 会话历史残留 41 条 `mc_character` 导致模型持续调用已删工具，`mc_do` 未知动作提示未列角色动作；3）新指令不打断在途单步写（需求基线已定、本轮未实现）；4）两次 AstrBot 内部错误原文发到 MC 公屏（Conversation changed / Assistant response was not acknowledged）；5）镜像世界授权区域配置过期。
+- **证据**：`docs/features/mono-gameplay/evidence/mirror-verify-2026-12-27/README.md`。
+- **未验证**：`mc_knowledge`（features.knowledge=false 且无快照）、箱柜与砍树任务、offline/online、公屏自然语言下的“第二个写被 409 拒”场景；token 限额与会话冲突属上层/外部问题，未改代码。

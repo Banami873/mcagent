@@ -1,0 +1,44 @@
+# 镜像服自然语言实机测试（2026-12-27 17:55–18:04）
+
+按服主要求“代替用户用自然语言测试”：测试玩家 `Tester`（mineflayer 脚本 `E:/tmp/mcagent-testkit/player-script.js`）在镜像服公屏对 mono 说话，不直接调接口；只从公共聊天、AstrBot 日志与角色状态核对结果。
+
+## 环境
+
+- 镜像服：`127.0.0.1:25575`（控制台 25576，模组 WS 18765），完整服务器存档镜像；真实玩家 `Banami873` 在线。
+- 执行后端：本轮由测试方启动（此前 8765 未监听）：`node src/server.js`，`MCAGENT_CAPABILITIES` 35 项全开，角色 `Mono_official`，生存模式，出生位置 `(-302.5, 63, 346.5)`，空背包。
+- AstrBot：进程 10:41 启动，17:47:53 已热重载最新插件（日志无 ImportError；工具表含 `mc_knowledge`、无 `mc_character`）。
+- 插件配置：`regions` 只有 `lab`（x -52..-36, y 149..158, z 4..20），与镜像服当前所在地不符；`features.knowledge=false`；`autonomy.enabled=false`。
+- 模型：`SenceNova/deepseek-flash`，多轮出现 429 TPM 限额并回退 `SenceNova/glm-5.3`。
+
+## 实测过程
+
+| # | 时间 | 用户原话（Tester 公屏） | 结果 |
+| --- | --- | --- | --- |
+| 1 | 17:55:49 | mono 在吗，你现在在哪、在做什么 | 17:56:19–21 回复 6 条：在、坐标 -284,64,346、脚边草地/火把/书架箱子/手里空着/正在发呆。耗时约 30 秒 |
+| 2 | 17:56:38 | mono 过来一下，到我这儿来 | 17:56:54–55 回“到了 / 就在你旁边 / 说吧”；位置由 (-284.69,64,346.5) 到 (-295.31,65,345.5)，约 16 秒 |
+| 3 | 17:57:36 / 17:57:40 | mono 往东走 20 格，走到 x=-275 y=65 z=345 附近看看；4 秒后“mono 停一下，别走了” | 17:58:02 到达 (-274.5,64,345.5) 并描述西瓜地/农田/工作台等；17:58:17 才回“已经停下了…没再挪”。**停不下在途移动**，走完 20 格才处理“停” |
+| 4 | 17:58:36 / 17:58:56 | mono 跟着我；20 秒后“mono 停，别跟了” | 17:58:56–57 回“跟上了 / 就在你后头三步远 / 你走莫诺跟着”；17:59:19 回“停了 / 原地站着 / 不跟了”，`last_follow.reason=stopped`。跟随与叫停都生效（叫停回复延迟约 23 秒） |
+| 5 | 17:59:33 / 18:00:01 / 18:00:26 | 给自己定个短期目标：在附近绕一圈看看周围，三分钟内做完；你现在有什么目标；目标结束了，别做了 | 任务未建：模型 17:59:43 调用已删除的 `mc_character(action=focus_set)`，AstrBot 日志“未找到指定的工具: mc_character，将跳过”；18:00:32 回“定目标的接口这轮没开…用脚直接绕了一圈”，并提起历史遗留的“铁镐”目标（卡在缺 8 个深板岩圆石）。18:01:18 公屏出现 `Error occurred during AI execution. Conversation changed; reload before committing` |
+| 6 | 18:02:01 | mono 再用你现在的工具试一次，给自己设个短期目标… | 18:02:18 又调 `mc_character`（未找到）→ 18:02:45 调 `mc_do(action=focus_set)` → 返回“未知基本动作 focus_set；可用动作：go_to、dig_block…observe”（**错误提示未列角色动作**）→ 18:02:50 回“设目标那个接口这轮真的没开…还是只能用脚走”。18:03:22 公屏又出现 `Error occurred during AI execution. Assistant response was not acknowledged` |
+| 7 | 18:03:22 | mono 把你脚边那块草方块挖掉 | 18:03:55 `mc_observe(radius=2)` → 18:04:02 `mc_do(dig_block, -291,63,350)`；18:04:07 回“挖不了 / 脚边这块地不在授权区里 / 现在只认 lab 那一块”。属配置区域未覆盖镜像位置，不是代码缺陷 |
+
+## 结论
+
+**通过**
+- 公屏自然语言入口、上下文对话、状态/周围描述正常（第 1、3 轮）。
+- `go_to`（过来一下、指定坐标）与 `follow` / `stop` 能端到端生效（第 2、4 轮）。
+- 世界类动作的区域校验按配置生效并给出可理解的中文提示（第 7 轮）。
+
+**问题（按影响）**
+1. **模型请求频繁 429 限额并回退模型**：AstrBot 日志每轮出现 `RateLimitError 429 resource pool instance tpm exhausted`，重试 4 次后 `Switched from SenceNova/deepseek-flash to fallback provider: SenceNova/glm-5.3`（18:00:20、18:02:38 等）。每轮回复耗时 16–50 秒，是“卡手”的直接来源之一。
+2. **已删工具 `mc_character` 仍被模型反复调用**：AstrBot 会话历史 `conversation_events` 里残留 41 条含 `mc_character` 的记录，模型照着历史调用，导致“设置长期目标”在用户视角完全不可用（两轮均失败）；`mc_do` 的未知动作提示只列 11 个基本动作，未列本并入的角色动作，模型找不到替代入口。
+3. **新指令不会打断在途单步动作**：第 3 轮“停一下”在 4 秒后发出，角色仍走完 20 格才停下（17:57:40 发停，17:58:02 才到，17:58:17 才回复停）。这正是需求基线“用户新指令立即打断在途单步写”尚未实现的部分；现有 C1 只做并发拒绝，不做打断。
+4. **AstrBot 内部错误原文发到 MC 公屏**：`Error occurred during AI execution. Conversation changed; reload before committing`（18:01:18）与 `Assistant response was not acknowledged`（18:03:22），两次都是连续发消息/上一轮未结束时出现，公屏玩家可见。
+5. **镜像环境的授权区域仍是旧测试世界坐标**：`regions` 只有 `lab`，角色在 (-290,64,350)，所有挖放类动作都会被 `out_of_scope` 拒绝。属配置问题，测试世界换存档后未同步。
+
+## 未覆盖
+
+- `mc_knowledge` 未测：当前 `features.knowledge=false` 且没有 `knowledge.json` 快照；要测需改配置并重载。
+- 写占用双向闸门在公屏自然语言路径下只观察到“不打断”，没有构造出“第二个写被 409 拒绝”的对话场景；接口级 `TURN while moving -> 409 write_in_progress` 已单独验证过（`/move` 在途时 `POST /turn` 返回 409）。
+- 箱柜 open/take、砍树任务、`offline/online` 未测（区域未覆盖且破坏性）。
+- 模型 429 限额与 AstrBot 会话冲突是外部/上层问题，未见本轮插件代码改动引起；需服主决定换 Key/提额度或清会话。
