@@ -395,6 +395,14 @@ function main() {
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
     buildPlansDir,
   });
+  // 任务终态按固定键值行落日志，供离线失败聚合脚本统计高频原因。
+  if (taskRuntime.kernel && typeof taskRuntime.kernel.onEvent === 'function') {
+    taskRuntime.kernel.onEvent((ev) => {
+      if (ev && ev.type === 'task_done') {
+        log(`task_done task=${ev.task} run_id=${ev.run_id} status=${ev.status} reason=${ev.reason || ''}`);
+      }
+    });
+  }
   // 常驻自保反射通过 getKernel 读取任务内核，威胁时在动作前抢占身体（停内核任务）。
   if (typeof session.bindKernel === 'function') session.bindKernel(taskRuntime.kernel);
   else session.kernel = taskRuntime.kernel;
