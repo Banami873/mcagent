@@ -1825,3 +1825,9 @@
   - 文档：`mcagent-body/README.md`、`mcagent-body/THIRD-PARTY.md`、根 `THIRD-PARTY.md`、根 `README.md` 快速入口同步。
 - **验证**：`node --test test/primitives.test.js test/pvp.test.js test/capabilities.test.js test/self-defense.test.js` → 94 passed / 0 failed；另用真实模块确认补丁穿透到 `lib/util/index.js` 的 `attack` 导出并委托 `bot.attack`。
 - **未验证**：未实机（未连隔离服，未重启 sidecar）；插件在 26.3 下的实际走位/跳劈/后撤/追踪与 `@nxg-org/mineflayer-tracker`、`smooth-look` 兼容性待隔离服实测；未跑全量测试。
+
+### 动作契约轻量方案定案（2026-12-28）
+
+- **起因**：对照知乎 Mindcraft 测评与项目现状，用户指出提前写脚本与运行时写脚本在状态疏漏上问题共通；要求补状态、验证、回滚但不做重框架、成本低。
+- **改动**：新增 `docs/features/mono-gameplay/ACTION-CONTRACT.md`（设计定案，未实现）：写前一刻复查（约 10 条世界谓词表，复用现有检查）、写前日志与尽力恢复（仅方块级可逆改动）、核对收拢为共用一处、失败原因聚合离线做；新增模型调用 0 次，不加依赖、常驻进程、新库表。试点拟取 `mine.collect` 或 `terrain.flatten`。
+- **验证**：无代码改动，未验证。
