@@ -3,6 +3,7 @@
 const { TaskError } = require('./errors');
 const { ALLOWED_PRIORITIES, DEFAULT_TIMEOUT_MS } = require('./registry');
 const { runLoop, createGuard, normalizeSignature, abortResult, RESULT_STATUSES } = require('./loop');
+const { createRemedyPolicy, createRemedyState } = require('./remedy');
 
 const MAX_ESCALATE_OPTIONS = 4;
 const MAX_RETAINED_RUNS = 256;
@@ -41,6 +42,13 @@ function createKernel(options = {}) {
   }
   if (!Number.isInteger(maxDepth) || maxDepth < 1) throw new TaskError('invalid_kernel', 'maxDepth 必须为正整数');
   const caps = options.capabilities instanceof Set ? new Set(options.capabilities) : new Set(options.capabilities || []);
+  const remedyPolicy = options.remedy === undefined ? createRemedyPolicy() : options.remedy;
+  if (
+    typeof remedyPolicy !== 'function' &&
+    !(remedyPolicy && typeof remedyPolicy === 'object' && typeof remedyPolicy.resolve === 'function')
+  ) {
+    throw new TaskError('invalid_kernel', 'options.remedy 必须提供 resolve(reason, info, state)');
+  }
 
   const listeners = new Set();
   const eventLog = [];
@@ -111,28 +119,9 @@ function createKernel(options = {}) {
     });
   }
 
-  async function executeAct(entry, attempt, name, params, actOptions, meta) {
+  // 单次动作调用：每次重试都新建 AbortController 与定时器，沿用同样的 scope/lease 校验。
+  async function invokeActuator(entry, attempt, name, paramsObj, timeoutMs, meta) {
     assertLease(entry, attempt);
-    if (typeof name !== 'string' || !name.trim()) throw new TaskError('invalid_params', 'act 需要能力名');
-    if (!caps.has(name)) {
-      throw new TaskError('capability_unavailable', `能力未启用或未通过冒烟: ${name}`, { name });
-    }
-    if (typeof actuator !== 'function') {
-      throw new TaskError('capability_unavailable', `未注入执行适配器: ${name}`, { name });
-    }
-    const paramsObj = params === undefined ? {} : params;
-    if (paramsObj === null || typeof paramsObj !== 'object' || Array.isArray(paramsObj)) {
-      throw new TaskError('invalid_params', 'act 参数必须为对象');
-    }
-    const opts = actOptions === undefined ? {} : actOptions;
-    if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
-      throw new TaskError('invalid_params', 'act 选项必须为对象');
-    }
-    const timeoutMs = opts.timeoutMs;
-    if (timeoutMs !== undefined && !(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0)) {
-      throw new TaskError('invalid_params', 'timeoutMs 必须为正数');
-    }
-
     const parentSignal = attempt.controller.signal;
     const actController = new AbortController();
     const onParentAbort = () => {
@@ -218,6 +207,109 @@ function createKernel(options = {}) {
       parentSignal.removeEventListener('abort', onParentAbort);
       removeAbortListener();
     }
+  }
+
+  async function resolveRemedy(reason, info, state) {
+    if (typeof remedyPolicy === 'function') return remedyPolicy(reason, info, state);
+    return remedyPolicy.resolve(reason, info, state);
+  }
+
+  // 补救用上下文：动作不带补救递归，避免补救失败再触发补救；同样受租约与取消约束。
+  function createRemedyContext(entry, attempt, meta) {
+    return {
+      run_id: entry.run_id,
+      task: meta.taskName,
+      path: Object.freeze([...meta.path]),
+      scope: entry.scope,
+      shared: entry.shared,
+      get signal() {
+        return attempt.controller.signal;
+      },
+      observe: () => executeObserve(entry, attempt, { taskName: meta.taskName, path: [...meta.path] }),
+      act: (name, params, opts) =>
+        executeAct(entry, attempt, name, params, opts, { taskName: meta.taskName, path: [...meta.path] }, { allowRemedy: false }),
+    };
+  }
+
+  async function executeAct(entry, attempt, name, params, actOptions, meta, internal = {}) {
+    assertLease(entry, attempt);
+    if (typeof name !== 'string' || !name.trim()) throw new TaskError('invalid_params', 'act 需要能力名');
+    if (!caps.has(name)) {
+      throw new TaskError('capability_unavailable', `能力未启用或未通过冒烟: ${name}`, { name });
+    }
+    if (typeof actuator !== 'function') {
+      throw new TaskError('capability_unavailable', `未注入执行适配器: ${name}`, { name });
+    }
+    const paramsObj = params === undefined ? {} : params;
+    if (paramsObj === null || typeof paramsObj !== 'object' || Array.isArray(paramsObj)) {
+      throw new TaskError('invalid_params', 'act 参数必须为对象');
+    }
+    const opts = actOptions === undefined ? {} : actOptions;
+    if (opts === null || typeof opts !== 'object' || Array.isArray(opts)) {
+      throw new TaskError('invalid_params', 'act 选项必须为对象');
+    }
+    const timeoutMs = opts.timeoutMs;
+    if (timeoutMs !== undefined && !(typeof timeoutMs === 'number' && Number.isFinite(timeoutMs) && timeoutMs > 0)) {
+      throw new TaskError('invalid_params', 'timeoutMs 必须为正数');
+    }
+
+    let err;
+    try {
+      return await invokeActuator(entry, attempt, name, paramsObj, timeoutMs, meta);
+    } catch (e) {
+      err = e;
+    }
+    if (internal.allowRemedy === false) throw err;
+    const parentSignal = attempt.controller.signal;
+    if (parentSignal.aborted) throw err;
+    const reason = err && typeof err.code === 'string' ? err.code : '';
+    if (!reason || reason === 'cancelled' || reason === 'preempted' || reason === 'timeout') throw err;
+
+    const state = entry.remedy_state || (entry.remedy_state = createRemedyState());
+    const info = {
+      run_id: entry.run_id,
+      task: meta.taskName,
+      action: name,
+      reason,
+      params: paramsObj,
+      scope: entry.scope,
+      path: [...meta.path],
+      signal: parentSignal,
+      error: err,
+    };
+    let remedy = null;
+    try {
+      remedy = await resolveRemedy(reason, info, state);
+    } catch (_) {
+      remedy = null;
+    }
+    if (!remedy || typeof remedy.run !== 'function') throw err;
+
+    entry.remedies += 1;
+    const remedyCtx = createRemedyContext(entry, attempt, meta);
+    let outcome;
+    let allowRetry = false;
+    try {
+      const out = await remedy.run(remedyCtx, info);
+      allowRetry = out === true || !!(out && out.retry === true);
+      outcome = allowRetry ? 'retry' : 'declined';
+    } catch (remedyErr) {
+      const aborted =
+        parentSignal.aborted ||
+        (remedyErr && (remedyErr.code === 'cancelled' || remedyErr.code === 'preempted' || remedyErr.code === 'timeout'));
+      outcome = aborted ? 'cancelled' : 'error';
+    }
+    emit('act_remedy', {
+      run_id: entry.run_id,
+      task: meta.taskName,
+      action: name,
+      reason,
+      remedy: typeof remedy.name === 'string' && remedy.name ? remedy.name : 'remedy',
+      outcome,
+    });
+    if (!allowRetry) throw err;
+    // 允许重试一次：重新走一次带新 AbortController 与同样超时的动作调用；仍失败直接抛新原因。
+    return invokeActuator(entry, attempt, name, paramsObj, timeoutMs, meta);
   }
 
   function escalate(entry, attempt, taskName, path, reason, choices) {
@@ -377,6 +469,8 @@ function createKernel(options = {}) {
       observe_count: 0,
       last_progress: null,
       escalations: 0,
+      remedies: 0,
+      remedy_state: createRemedyState(),
       cancelled: null,
       finished: false,
       result: null,
@@ -419,6 +513,7 @@ function createKernel(options = {}) {
       attempts: entry.attempt_count,
       preempted: entry.preempted_count,
     };
+    if (entry.remedies > 0) finalResult.remedies = entry.remedies;
     if (finalResult.progress === undefined && entry.last_progress !== null) {
       finalResult.progress = entry.last_progress;
     }
@@ -847,6 +942,7 @@ function createKernel(options = {}) {
       finished_at: entry.finished_at,
       progress: entry.last_progress,
       escalations: entry.escalations,
+      remedies: entry.remedies,
       cancelled: entry.cancelled ? entry.cancelled.reason : null,
       result_status: entry.result ? entry.result.status : null,
       result_reason: entry.result && entry.result.reason !== undefined ? entry.result.reason : null,
