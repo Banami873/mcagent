@@ -15,6 +15,8 @@ const { smeltInFurnace } = require('../primitives/smelt');
 const { normalizeBlockName, FURNACE_BLOCKS } = require('../primitives/container');
 const { planCraftInventory } = require('../primitives/craftplan');
 const { createContainerCapabilities } = require('./container');
+const { CONTRACTS, evaluateContract } = require('./contract');
+const journal = require('./journal');
 const {
   CROP_INFO,
   CROP_BY_BLOCK,
@@ -1618,6 +1620,37 @@ function createCapabilityExecutor(options = {}) {
   // 容器存取原子能力（独立窗口状态）：默认关闭，需经 MCAGENT_CAPABILITIES 显式启用。
   Object.assign(impl, createContainerCapabilities({ session, reach }));
 
+  function readTargetBlockName(params) {
+    const bot = session && session.bot;
+    if (!bot || typeof bot.blockAt !== 'function') return null;
+    if (!params || typeof params !== 'object' || Array.isArray(params)) return null;
+    if (!finite(params.x) || !finite(params.y) || !finite(params.z)) return null;
+    try {
+      const block = bot.blockAt(vec(Math.floor(params.x), Math.floor(params.y), Math.floor(params.z)));
+      if (!block || !block.name) return null;
+      return normalizeBlockName(block.name);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // 写前日志：dig/place 在调用前后各读一次目标方块名，成功变化且有 run_id 时记一条。
+  function recordWorldChange(name, params, callMeta, before) {
+    if (name !== 'dig' && name !== 'place') return;
+    const runId = callMeta && callMeta.run_id;
+    if (typeof runId !== 'string' || !runId) return;
+    if (!params || !finite(params.x) || !finite(params.y) || !finite(params.z)) return;
+    const after = readTargetBlockName(params);
+    if (!before || !after || before === after) return;
+    journal.record(runId, {
+      pos: { x: Math.floor(params.x), y: Math.floor(params.y), z: Math.floor(params.z) },
+      before,
+      after,
+      capability: name,
+      task: callMeta.task || null,
+    });
+  }
+
   // 测试与目录只认可已实现的函数名；session 缺方法时仍暴露（调用时报错可核对）。
   function act(name, params, meta = {}) {
     if (typeof name !== 'string' || !impl[name]) {
@@ -1625,7 +1658,35 @@ function createCapabilityExecutor(options = {}) {
     }
     const scope = normalizeScope(meta.scope);
     const callMeta = { ...meta, scope, session };
-    return Promise.resolve(impl[name](params === undefined ? {} : params, callMeta)).then((res) => {
+    const args = params === undefined ? {} : params;
+    const hasContract = Boolean(CONTRACTS[name]);
+    const ctx = { session, scope, params: args, meta: callMeta, action: name, reach, placeReach };
+    if (hasContract) {
+      if (name === 'dig' || name === 'place') ctx.before = readTargetBlockName(args);
+      const pre = evaluateContract(name, 'pre', ctx);
+      if (!pre.ok) {
+        // 前置不成立直接拒绝，不调用 impl；沿用现有 TaskError 码，调用方按既有 reason 处理。
+        return Promise.reject(new TaskError(
+          pre.reason || 'unknown_error',
+          `动作前置不成立: ${name} (${pre.id})`,
+          pre.detail,
+        ));
+      }
+    }
+    return Promise.resolve(impl[name](args, callMeta)).then((res) => {
+      if (hasContract) {
+        if (name === 'dig' || name === 'place') recordWorldChange(name, args, callMeta, ctx.before);
+        ctx.result = res;
+        const post = evaluateContract(name, 'post', ctx);
+        if (!post.ok) {
+          const src = res && typeof res === 'object' ? res : {};
+          const state = { ...src };
+          delete state.ok;
+          delete state.reason;
+          delete state.verified;
+          return { ok: false, reason: 'verification_failed', state };
+        }
+      }
       const src = res && typeof res === 'object' ? res : {};
       const ok = src.ok !== false;
       const state = { ...src };
