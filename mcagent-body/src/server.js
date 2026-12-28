@@ -8,6 +8,7 @@ const { createSession } = require('./session');
 const { createTaskRuntime, parseCapabilities } = require('./tasks/runtime');
 const { listBlueprints } = require('./building/catalog');
 const { createFileLogger } = require('./log');
+const journal = require('./capabilities/journal');
 
 const VERSION = '0.1.0';
 const MAX_BODY_BYTES = 8 * 1024;
@@ -240,6 +241,22 @@ function createHandler(session, options = {}) {
         log(`POST /tasks/cancel rejected run_id=${runId} code=${(err && err.code) || 'error'}`);
         throw err;
       }
+    };
+    // 按任务运行号恢复写前日志里记录的方块级改动：只在该运行已结束、身体空闲时执行，逐条报告结果。
+    routes['POST /tasks/restore'] = async (req) => {
+      const body = await readJson(req);
+      const runId = typeof body.run_id === 'string' ? body.run_id.trim() : '';
+      if (!runId) throw new HttpError(400, 'invalid_params', 'restore 需要 run_id');
+      const status = kernel.status();
+      if (status && status.active && status.active.run_id === runId) {
+        throw new HttpError(409, 'busy', '任务仍在运行，不能恢复');
+      }
+      return withWriteClaim('restore', async () => {
+        const results = await journal.restore(runId, session);
+        const restored = results.filter((item) => item.ok).length;
+        log(`POST /tasks/restore run_id=${runId} restored=${restored}/${results.length}`);
+        return { ok: true, run_id: runId, results, summary: { total: results.length, restored } };
+      });
     };
   }
 

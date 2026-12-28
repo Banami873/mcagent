@@ -4,6 +4,7 @@ const { TaskError } = require('./errors');
 const { ALLOWED_PRIORITIES, DEFAULT_TIMEOUT_MS } = require('./registry');
 const { runLoop, createGuard, normalizeSignature, abortResult, RESULT_STATUSES } = require('./loop');
 const { createRemedyPolicy, createRemedyState } = require('./remedy');
+const journal = require('../capabilities/journal');
 
 const MAX_ESCALATE_OPTIONS = 4;
 const MAX_RETAINED_RUNS = 256;
@@ -514,6 +515,17 @@ function createKernel(options = {}) {
       preempted: entry.preempted_count,
     };
     if (entry.remedies > 0) finalResult.remedies = entry.remedies;
+    // 失败、阻塞或叫停时附带本次运行改过哪些方块、其中多少可恢复，供上层决定是否恢复。
+    if (finalResult.status !== 'succeeded') {
+      const changes = journal.summary(entry.run_id);
+      if (changes.changed > 0) {
+        finalResult.changes = {
+          changed: changes.changed,
+          restorable: changes.restorable,
+          sample: journal.list(entry.run_id).slice(0, 5).map((item) => item.pos),
+        };
+      }
+    }
     if (finalResult.progress === undefined && entry.last_progress !== null) {
       finalResult.progress = entry.last_progress;
     }
