@@ -1843,3 +1843,15 @@
 - **起因**：用户希望出错后系统自己解决补救，不直接报错，可能需要决策树。
 - **改动**：`docs/features/mono-gameplay/ACTION-CONTRACT.md` 新增 3.5「失败补救（决策树）」：按现有 reason 枚举组织补救表，逐原因列出补救顺序与停止条件（no_tool/missing_materials/inventory_full/no_path/target_not_found/timeout/verification_failed/target_occupied 等），越权与保护类不补救，死亡/断线等恢复后重观察不重放写动作；补救有次数上限和冷却，已知坏掉的不重试（借鉴 Embark 拉黑），已知原因不叫模型，用尽或未知才发紧凑事件。
 - **验证**：无代码改动，未验证。
+
+### 动作契约、写前日志与失败补救决策树落地（2026-12-28）
+
+- **起因**：落实 `ACTION-CONTRACT.md` 全量执行版；用户同意并行子代理实现。
+- **改动**：
+  - 契约层（分支 `work/contract`，合并 `4ffc8dd`）：新增 `src/capabilities/contract.js`（12 条封闭谓词、`dig`/`place`/`select_tool`/`collect` 契约、`checkContracts` 与 `LEGACY_PENDING` 豁免）、`src/capabilities/journal.js`（按 `run_id` 内存写前日志、摘要、倒序尽力恢复）；能力层 `act()` 强制前置与写后求值，写前日志接 `dig`/`place`。
+  - 补救层（分支 `work/remedy`，合并 `52dde00`）：新增 `src/tasks/remedy.js`（`no_tool` 换工具、`verification_failed` 重观察、`target_occupied`/`not_interactable` 等待后重试；每原因 1 次、总计默认 2、冷却 5 秒）；内核 `executeAct` 接入并发出 `act_remedy` 事件、结果加 `remedies` 计数。
+  - 集成（`e9b864f`）：任务失败/阻塞/叫停结果附带 `changes` 摘要；`POST /tasks/restore` 在任务结束后、身体空闲时恢复并逐条报告。
+  - 离线聚合（`1265111`）：`scripts/aggregate-failures.js` 统计插件审计与 sidecar 日志失败原因；`server.js` 增加 `task_done` 键值日志行。
+  - 文档：`ACTION-CONTRACT.md` 标为已实现并补落地记录；`mcagent-body/README.md` 补路由与能力说明。
+- **验证**：`node --test` 相关 233 项通过（契约、补救、集成、能力、内核、任务、server、primitives、自保）；未跑全量测试。
+- **未验证**：未在隔离服实机验证任何一项；写前日志为内存实现，不跨 sidecar 重启；恢复不重新校验授权区域；未迁移的写能力仍为旧行为。

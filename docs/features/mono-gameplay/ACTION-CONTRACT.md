@@ -1,6 +1,6 @@
 # 动作契约（全量执行版）：前置复查、写后核对、写前日志与统一验证
 
-日期：2026-12-28 · 状态：设计定案，未实现
+日期：2026-12-28 · 状态：已实现（动作契约、写前日志、共用核对、补救决策树、离线聚合），待隔离服实机验证
 
 > 只写行为和限制，不写实现细节。
 
@@ -107,6 +107,12 @@
 
 ## 9. 验证
 
-- 试点任务定向测试：前置不成立被拒、预期效果不成立报 `verification_failed`、写前日志记录与恢复、共用验证差异输出、旧能力未声明契约时行为不变、补救表各类原因的自愈路径与次数上限。
-- 隔离服实机验证试点任务的正常路径与一个失败路径。
-- 未验证项如实标注。
+- 定向测试（2026-12-28）：`capabilities-contract.test.js`、`tasks-remedy.test.js`、`action-contract-integration.test.js` 以及 `capabilities`、`tasks-kernel`、`tasks-loop`、`tasks-builtins`、`tasks-mine-collect`、`tasks-terrain`、`tasks-routes`、`l2-actions`、`server`、`primitives`、`self-defense` 共 233 项通过，覆盖前置不成立被拒、写后不成立报 `verification_failed`、读不到状态按不成立、未声明契约能力行为不变、写前日志记录/摘要/恢复、补救表各路径与次数上限、任务结果 `changes` 摘要、`POST /tasks/restore`。
+- 未验证：未在隔离服实机验证任何一项（前置拦截、写后核对、写前日志与恢复、补救换工具重试）；未跑全量测试。
+
+## 10. 实现落地记录（2026-12-28）
+
+- 契约：`mcagent-body/src/capabilities/contract.js` 12 条封闭谓词、4 个能力契约（`dig`、`place`、`select_tool`、`collect`），其余写能力在 `LEGACY_PENDING` 豁免，新增写能力未声明契约会被 `checkContracts()` 报出；能力层 `act()` 强制求值，前置不成立沿用现有 `TaskError` 抛出（调用方仍按 reason 码处理），写后不成立返回 `ok:false, reason:'verification_failed'`。
+- 写前日志：`mcagent-body/src/capabilities/journal.js` 按 `run_id` 内存记录（最多 64 个运行、每个 512 条），`dig`/`place` 在成功变化后记录；任务失败/阻塞/叫停时结果附带 `changes`；`POST /tasks/restore` 在任务结束后、身体空闲时倒序尽力恢复并逐条报告。恢复不跨 sidecar 重启，不重新校验授权区域（恢复的是同一运行里已授权的改动）。
+- 补救：`mcagent-body/src/tasks/remedy.js` 接入内核 `executeAct`，覆盖动作级 `no_tool`（换工具后重试）、`verification_failed`（重观察后重试）、`target_occupied`/`not_interactable`（等待后重试）；每原因最多 1 次、总次数默认 2、冷却 5 秒；任务级原因仍由任务与 provision/needs 处理；超时不自动重发写动作；取消/抢占不补救。
+- 离线聚合：`mcagent-body/scripts/aggregate-failures.js` 读插件审计 JSONL 与 sidecar 日志，`server.js` 增加任务终态 `task_done` 键值日志行。

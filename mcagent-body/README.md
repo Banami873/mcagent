@@ -23,6 +23,7 @@
 | `GET /l2/actions`、`POST /l2/run` | L2 动作目录与执行（`{action, params?, scope?, run_id?, timeout_ms?}`；未知动作 `400 unknown_action`） |
 | `GET /tasks/catalog`、`GET /tasks/status` | 内置任务目录、任务运行状态（含 `result_data` 与待处理缺料 `needs`） |
 | `POST /tasks/run`、`POST /tasks/cancel` | 提交任务 `{task, params, scope?, run_id?}`、取消任务 `{run_id, reason?}` |
+| `POST /tasks/restore` | `{run_id}`，按该运行的写前日志倒序恢复方块级改动，逐条返回 `{pos, ok, error}` 与 `{total, restored}` 汇总；任务仍在运行或身体被占用时 `409` |
 | `GET /tasks/needs` | 待处理缺料请求列表（`?all=1` 含已确认的）；每项含 `id / task / run_id / items[{item, accepts?, need, have, shortfall}] / summary`，有报价时带 `options / recommended / closest / quote_text` |
 | `POST /tasks/needs/ack` | `{id, by?, note?}`，外部采集脚本备料完成或聊天播报后确认该请求（未知 id 返回 `404 not_found`） |
 | `POST /tasks/needs/clear` | 清空缺料请求板 |
@@ -35,6 +36,7 @@
 
 - 基础能力（默认启用）：`move, follow, flee, swim, walk_through_door, turn, shield, interact, inventory, sort, equip, toss, eat`。
 - 新原语（**默认关闭，fail-closed**）：`scan, dig, place, collect, attack, select_tool, look_at, inspect, craft, smelt, container_open, container_take, container_put, container_close, crop_state, till, plant, entities, feed_animal, shear, craft_plan, give_item`，需通过 `MCAGENT_CAPABILITIES` 显式启用（逗号分隔；未列出的名字忽略）。其中 `smelt` 尚未实机验证；容器存取、农业、畜牧、`craft_plan` 与 `give_item` 已有单测并在 2026-12-26 隔离服冒烟通过。`container_*` 打开后必须显式传 `window_id`；`crop_state` 只读授权区域内作物状态，`till`/`plant` 分别耕地与播种；`entities` 只读授权区域实体，`feed_animal`/`shear` 按 `entity_id` 投喂繁殖与剪羊毛；`craft_plan` 是只读规划能力，用 `mineflayer-crafting-util` 生成多级合成计划，执行仍走 `craft` 能力；`give_item` 只对显式指定的玩家、在 3 格内面向对方丢出并回读自己背包，不读对方背包、不保证对方已拾取。
+- **动作契约与失败补救**：`dig`、`place`、`select_tool`、`collect` 已在能力层强制求值前置谓词与写后谓词（封闭谓词表在 `src/capabilities/contract.js`，不成立时映射到现有 reason 码，写后不成立返回 `verification_failed`）；其余写能力暂未迁移，保持原行为（`checkContracts()` 列出未声明契约且未豁免的写能力）。`dig`/`place` 按 `run_id` 写方块级写前日志（`src/capabilities/journal.js`，内存），任务失败/阻塞/叫停时结果附带 `changes: {changed, restorable, sample}`。动作失败进入内核的补救表（`src/tasks/remedy.js`）：`no_tool` 先换工具重试、`verification_failed` 重观察重试、`target_occupied`/`not_interactable` 等待后重试，每原因最多一次、总次数默认 2；越权、保护、取消、抢占、超时、断线不补救。离线统计失败原因：`node scripts/aggregate-failures.js <日志或目录> [--json]`。
 - **统一回执**：35 个原子能力返回 `{ ok, reason, state }`。动作自己的结果证据（例如挖方块前后的方块名、放置信息、拾取结果）都放在 `state` 里，不再带 `verified` 字段；`ok: true` 时 `reason` 为 `null`。前置条件不满足（越界、缺料、超距等）直接抛错误码；只有 `select_tool` 在 `require_harvest: true` 且选不到合适工具时返回 `ok: false, reason: 'no_tool'`，任务内核遇到 `ok: false` 会把任务判为失败。
 - **完成确认与动作成功分开**：`collect`（拾取）、`interact`（交互）、`follow`（跟随）、`eat`（进食）、`sort`（整理）会等一小段物理证据（几百毫秒到 1.5 秒内）并在 `state.confirmed` 如实标注是否观察到预期变化（背包增量、方块属性变化、靠近目标、食物消耗、背包快照变化）。等不到证据时 `confirmed: false`，但 `ok` 仍为 `true`、不抛错——它只表示「做了，但截止时没确认到结果」，调用方决定是否重试。`dig`、`place`、`toss` 本来就做结果核对，不一致仍抛 `verification_failed`。
 - `dig` 的触及判定：脚到方块中心 ≤ reach 或眼到方块中心 ≤ reach 任一成立（默认 reach 4.5，树冠高处举眼可挖）。
