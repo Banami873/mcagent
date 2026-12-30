@@ -44,3 +44,17 @@
 - `attack` 能力与自保反击的底层引擎、返回的 `via`/`swings`。
 - 会话启动加载的生态插件清单与依赖清单。
 - 文档：`mcagent-body/README.md`、`mcagent-body/THIRD-PARTY.md`、根 `THIRD-PARTY.md`、`dev-log.md`。
+
+
+## 2026-12-30 实机验证与修正
+
+custom-pvp 接入后在隔离镜像服实机验证（默认命令、能力集含 attack），发现并修正以下问题：
+
+- **锚点牵引导致绕圈**：自保原先在 bot 离开反击起点超过攻击范围时中止（`aborted_leash`）。近战要上前、受击要击退、横移要绕后，起点锚点必然被突破；日志显示 21:52–14:08 多次 `counter-attack → aborted_leash → 回退撤离 → 僵尸追上 → 再反击`。已去掉锚点牵引：目标跑出 8 格警戒圈后威胁自然解除并按 clear 中止（`0e853c1` 及前序 `5f6d773` 把锚点改看目标位置）。
+- **单次超时不算失败**：`DEFAULT_ATTACK_TIMEOUT_MS` 3000→5000；攻击超时（`target_alive`）原先进 10 秒失败冷却并强制撤离，现只记日志，下一轮评估后继续打（`5f6d773`）。
+- **击杀被记成取消**：击杀瞬间目标实体先从 `bot.entities` 消失，自保 tick 先看到威胁解除并 `abort('clear')`，能力层 `abortable` 会把已成功的攻击结果覆盖成 `cancelled`，结果日志是 `aborted_clear` 而非击杀。现在自保在目标已死/已消失时不提前中止，等攻击原语轮询按击杀回报（`799d5d8`）。
+- **自动进食抢主手**：战斗中血量下降触发 mineflayer-auto-eat，切到金胡萝卜连续挥击（日志见 `held: golden_carrot ... swings 1..4`）。攻击期间暂停自动进食、结束恢复（`799d5d8`）。
+- **26.3 适配配置**（`294cb7c`）：fork 下插件实体射线可见性判定在平地近身也间歇 `visible=false` 拦住挥击，设置 `genericConfig.hitThroughWalls=true` 不再用客户端射线拦截（服务端服务端校验触及距离）；关闭 `shieldDisableConfig` 避免读 `target.metadata[8]`（敌对生物不持盾、26.3 元数据格式不同）。
+- **自保 clear 中止原因日志**（`42386a4`）：记录会话未就绪或“目标存活但威胁消失 + 距离”，便于区分真实脱战与竞态。
+
+**实测结论**：石台上单只尸壳可被击杀（`counter-attack killed husk#5585/6105 ... via=pvp`），会切钻石剑、接近、跳/侧移；但存在一个未解决的问题：首次命中后目标实体距离会瞬间从约 3 格跳到 8 格左右（两边 y 相同），导致 `abort clear` 脱战、下一轮再接近，单只尸壳耗时 6–20 秒。同期服务端日志多次 `Can't keep up! Running 3452ms or 69 ticks behind`，怀疑与 26.3 fork 的实体位置/速度同步或镜像服卡顿有关，尚未定论。

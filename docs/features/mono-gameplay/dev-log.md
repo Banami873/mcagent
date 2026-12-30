@@ -1855,3 +1855,10 @@
   - 文档：`ACTION-CONTRACT.md` 标为已实现并补落地记录；`mcagent-body/README.md` 补路由与能力说明。
 - **验证**：`node --test` 相关 233 项通过（契约、补救、集成、能力、内核、任务、server、primitives、自保）；未跑全量测试。
 - **未验证**：未在隔离服实机验证任何一项；写前日志为内存实现，不跨 sidecar 重启；恢复不重新校验授权区域；未迁移的写能力仍为旧行为。
+
+### custom-pvp 实机验证与自保修正（2026-12-30 20:53–21:21）
+
+- **起因**：承接 12-27 的“近战兜圈、不跳劈后撤”，12-27 晚已接入 `@nxg-org/mineflayer-custom-pvp` 但未实机；本轮启动镜像服与 sidecar 实机验证并修正。
+- **改动**：`5f6d773`/`0e853c1` 去掉自保锚点牵引（目标在 8 格警戒圈内就追着打，出圈才 clear 中止；受击击退不算被拖走），单次超时不算失败可续战；`799d5d8` 目标已死/消失时不提前 `abort clear`（否则能力层 `abortable` 把击杀覆盖成取消），攻击期间暂停自动进食；`294cb7c` custom-pvp 适配 26.3（`hitThroughWalls=true` 绕过 fork 下间歇误判的实体射线；关闭 `shieldDisableConfig` 不读目标 shield metadata）；`42386a4` 自保 clear 中止补原因日志。新增/更新单测；全量 `npm test` 505 passed / 0 failed。
+- **实机**：默认命令启动 sidecar（能力集含 attack）。空中石台上单只尸壳可击杀（`killed husk#5585`、`killed husk#6105 via=pvp`），会切钻石剑、接近、起跳/侧移；但首次命中后目标实体距离瞬间从 ~3 格跳到 ~8 格导致 `abort clear` 脱战，单只尸壳需 6–20 秒；同期镜像服多次 `Can't keep up! 69 ticks behind`。未解决，怀疑 26.3 fork 实体同步或镜像服卡顿。
+- **未验证**：多目标连续击杀、苦力怕/多怪撤离在 custom-pvp 下的表现；`abort clear` 距离跳变根因未定位。
