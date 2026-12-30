@@ -1019,7 +1019,7 @@ test('自动反击：受击击退让 bot 离开起点不算被拖走，不中止
   assert.equal(session.calls.move.length, 0);
 });
 
-test('自动反击：目标被引离锚点超过警戒圈时中止并撤离', async () => {
+test('自动反击：追出起点不算被拖走，目标跑出警戒圈时按威胁解除中止', async () => {
   const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
   const session = fakeSession(bot);
   const signals = [];
@@ -1038,16 +1038,18 @@ test('自动反击：目标被引离锚点超过警戒圈时中止并撤离', as
     options: { counterAttack: true, cooldownMs: 60000, leashRadius: 4 },
   });
   await defense.tick();
-  // bot 被引到远处，目标跑出锚点 8 格警戒圈（仍在 bot 8 格内）
-  bot.entity.position = { x: 10, y: 64, z: 0 };
-  bot.entities = hostileWithId(7, 'zombie', 12, 64, 0);
+  // bot 追出起点 20 格、目标在身旁 2 格：仍在打，不中止
+  bot.entity.position = { x: 20, y: 64, z: 0 };
+  bot.entities = hostileWithId(7, 'zombie', 22, 64, 0);
+  assert.equal(await defense.tick(), null);
+  assert.equal(signals[0].aborted, false, '追出去打不算被拖走');
+  // 目标远离到警戒圈外（bot 到目标 20 格）：威胁解除，中止
+  bot.entities = hostileWithId(7, 'zombie', 40, 64, 0);
   await defense.tick();
-  assert.equal(signals.length, 1);
   assert.equal(signals[0].aborted, true);
-  assert.equal(signals[0].reason, 'leash');
+  assert.equal(signals[0].reason, 'clear');
   await flush();
-  assert.equal(defense.status().attack.outcome, 'aborted_leash');
-  assert.equal(session.calls.move.length, 1, '目标被引离后回退撤离');
+  assert.equal(defense.status().attack.outcome, 'aborted_clear');
 });
 
 test('自动反击：击杀后威胁解除，观察窗满后恢复被暂停的内核任务', async () => {

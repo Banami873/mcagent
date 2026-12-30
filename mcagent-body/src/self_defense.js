@@ -597,11 +597,10 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const attackRange = Math.min(8, Math.max(cfg.leashRadius, Math.ceil(target.distance) + 1));
     const handle = {
       controller,
-      anchor: { x: p.x, y: p.y, z: p.z },
       target: { id: target.id, name: target.name },
       startedAt: nowMs,
       weapon,
-      leashRadius: attackRange,
+      attackRange,
     };
     attacking = handle;
     const run = async () => {
@@ -616,7 +615,7 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       // meta.scope 传原始 scope：能力执行器 act 内部会 normalizeScope 成 attackRange 等字段。
       return act('attack', { entity_id: target.id, timeout_ms: cfg.attackTimeoutMs }, {
         signal: controller.signal,
-        scope: { attack_range: handle.leashRadius },
+        scope: { attack_range: handle.attackRange },
       });
     };
     Promise.resolve()
@@ -705,8 +704,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const assessed = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride, environment });
     const nowMs = cfg.now();
     const threat = assessed || currentPlayerThreat(bot, nowMs);
-    // 在途反击的打断检查：威胁解除 / 优先级升级 / 评估不再占优 / 目标被引离锚点超过警戒圈。
-    // 注意锚点看的是“目标跑多远”，不看 bot 自己：受击击退、侧移绕后都会让 bot 离开起点，不能算被拖走。
+    // 在途反击的打断检查：威胁解除 / 优先级升级 / 评估不再占优。
+    // 不做锚点牵引：近战上前、受击击退、侧移绕后都会离开起点；目标跑出警戒圈(8)后威胁自然解除并 clear 中止。
     if (attacking) {
       const engagementNow = threat && threat.reason === 'hostile_nearby'
         ? evaluateEngagement(bot, threat, cfg)
@@ -717,9 +716,6 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         abortCounterAttack('escalation');
       } else if (engagementNow && !engagementNow.engage) {
         abortCounterAttack('outmatched');
-      } else if (threat.nearest && threat.nearest.position
-        && distance3(threat.nearest.position, attacking.anchor) > cfg.hostileRadius) {
-        abortCounterAttack('leash');
       }
     }
     if (!threat) {
