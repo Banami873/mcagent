@@ -31,7 +31,7 @@ function isDead(entity) {
   return !entity || entity.dead === true || (typeof entity.health === 'number' && entity.health <= 0);
 }
 
-async function attackWithSwordPvp(bot, entity, opts) {
+async function swordPvpRun(bot, entity, opts) {
   const { signal, timeoutMs, intervalMs, findEntity } = opts;
   const sp = bot && bot.swordpvp;
   if (!sp || typeof sp.attack !== 'function') {
@@ -48,7 +48,7 @@ async function attackWithSwordPvp(bot, entity, opts) {
   const onAttack = () => { swings += 1; };
   const canListen = typeof sp.on === 'function' && typeof sp.off === 'function';
   if (canListen) sp.on('attackedTarget', onAttack);
-  // 击杀瞬间目标实体先消失，自保会先以 clear 中止在途攻击；此时按击杀回报而不是取消。
+  // 击杀瞬间目标实体先消失；若此时自保已中止会走 catch，按击杀回报而不是取消。
   const killedOnClear = () => {
     if (!signal || !signal.aborted || signal.reason !== 'clear') return false;
     const cur = findEntity ? findEntity() : entity;
@@ -85,6 +85,22 @@ async function attackWithSwordPvp(bot, entity, opts) {
     throw new TaskError('cancelled', '原语已取消');
   }
   throw new TaskError('target_alive', '攻击超时目标仍存活', { swings });
+}
+
+async function attackWithSwordPvp(bot, entity, opts) {
+  // 反击期间暂停自动进食：mineflayer-auto-eat 会在被击中时切到食物占住主手，挥击会变成拿食物砍。
+  const ae = bot && bot.autoEat;
+  const hadAuto = Boolean(ae && ae.enabled && typeof ae.disableAuto === 'function');
+  if (hadAuto) {
+    try { ae.disableAuto(); } catch (_) { /* ignore */ }
+  }
+  try {
+    return await swordPvpRun(bot, entity, opts);
+  } finally {
+    if (hadAuto && typeof ae.enableAuto === 'function') {
+      try { ae.enableAuto(); } catch (_) { /* ignore */ }
+    }
+  }
 }
 
 async function attackWithBuiltin(bot, entity, opts) {

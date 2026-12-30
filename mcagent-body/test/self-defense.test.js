@@ -1019,6 +1019,32 @@ test('自动反击：受击击退让 bot 离开起点不算被拖走，不中止
   assert.equal(session.calls.move.length, 0);
 });
 
+test('自动反击：目标已从实体表消失时不提前中止，等能力层按击杀回报', async () => {
+  const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
+  const session = fakeSession(bot);
+  const signals = [];
+  const defense = createSelfDefense({
+    session,
+    kernel: fakeKernel(),
+    getCapabilities: () => new Set(['attack']),
+    act: (name, params, meta) => {
+      signals.push(meta.signal);
+      return new Promise((resolve, reject) => {
+        meta.signal.addEventListener('abort', () => {
+          reject(Object.assign(new Error('原语已取消'), { code: 'cancelled' }));
+        }, { once: true });
+      });
+    },
+    options: { counterAttack: true, cooldownMs: 60000 },
+  });
+  await defense.tick();
+  // 击杀瞬间僵尸实体先被移除：威胁变 null，但此时不能 abort('clear')，否则能力层 abortable 会把击杀覆盖成取消
+  bot.entities = {};
+  assert.equal(await defense.tick(), null);
+  assert.equal(signals[0].aborted, false, '目标已死不应提前中止');
+  assert.equal(session.calls.move.length, 0);
+});
+
 test('自动反击：追出起点不算被拖走，目标跑出警戒圈时按威胁解除中止', async () => {
   const bot = botView({ entities: hostileWithId(7, 'zombie', 3, 64, 0) });
   const session = fakeSession(bot);

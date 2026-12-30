@@ -152,6 +152,28 @@ test('attack 优先走 swordpvp：击杀后返回 via=pvp 并统计挥击，取�
   assert.ok(stops > before, '取消后必须调用 swordpvp.stop');
 });
 
+test('attack 走 swordpvp 期间暂停自动进食，结束恢复', async () => {
+  let auto = true;
+  const calls = [];
+  const bot = {
+    autoEat: {
+      get enabled() { return auto; },
+      disableAuto() { calls.push('off'); auto = false; },
+      enableAuto() { calls.push('on'); auto = true; },
+    },
+    swordpvp: {
+      async attack() {},
+      async stop() {},
+      on() {},
+      off() {},
+    },
+  };
+  const entity = { id: 7, name: 'zombie', health: 5 };
+  const res = await attack(bot, entity, { timeoutMs: 100, intervalMs: 5, findEntity: () => null });
+  assert.equal(res.killed, true);
+  assert.deepEqual(calls, ['off', 'on']);
+});
+
 test('attack 以 clear 中止但目标已死时按击杀回报（pvp 与 builtin 两条路径）', async () => {
   const entity = { id: 7, name: 'zombie', health: 10 };
   const pvpBot = { swordpvp: { async attack() {}, async stop() {} } };

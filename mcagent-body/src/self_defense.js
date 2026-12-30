@@ -711,7 +711,11 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         ? evaluateEngagement(bot, threat, cfg)
         : null;
       if (!threat) {
-        abortCounterAttack('clear');
+        // 目标已死/消失时别先中止：等能力层轮询按击杀收口（提前中止会被能力层 abortable 覆盖成取消）。
+        const target = attacking.target && bot.entities ? bot.entities[attacking.target.id] : null;
+        const targetDead = !target || target.dead === true
+          || (typeof target.health === 'number' && target.health <= 0);
+        if (!targetDead) abortCounterAttack('clear');
       } else if (threat.priority > PRIORITY_BANDS.defense) {
         abortCounterAttack('escalation');
       } else if (engagementNow && !engagementNow.engage) {
