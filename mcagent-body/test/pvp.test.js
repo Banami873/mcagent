@@ -39,3 +39,18 @@ test('loadCustomPvp 先打攻击包补丁再加载插件；已加载时不重复
   }), false);
   assert.ok(logs.some((m) => m.includes('custom-pvp load failed')));
 });
+
+test('loadCustomPvp 配置插件：不靠客户端射线拦截挥击、关闭盾牌元数据检测', () => {
+  const customAttack = { attack() {} };
+  const plugin = (b) => {
+    b.swordpvp = {
+      attack() {}, stop() {},
+      options: { genericConfig: { hitThroughWalls: false }, shieldDisableConfig: { enabled: true } },
+    };
+  };
+  const bot = { attack() {}, loadPlugin(p) { p(bot); } };
+  const req = (id) => (id.endsWith('customAttack') ? customAttack : { default: plugin });
+  assert.equal(loadCustomPvp(bot, { requireFn: req }), true);
+  assert.equal(bot.swordpvp.options.genericConfig.hitThroughWalls, true);
+  assert.equal(bot.swordpvp.options.shieldDisableConfig.enabled, false);
+});

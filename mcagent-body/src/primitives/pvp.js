@@ -11,6 +11,17 @@ function patchAttackPacket(customAttack) {
   return true;
 }
 
+// 26.3 fork 下插件两处默认假设不成立：
+// - 实体射线可见性判定在平地/近身也会误判 visible=false，拦住绝大多数挥击（服务端本身校验触及距离）；
+// - 敌对生物没有盾牌，读 target.metadata[8] 的盾牌检测在 26.3 元数据格式下无意义且可能抛错。
+function configureSwordPvp(bot) {
+  const sp = bot && bot.swordpvp;
+  if (!sp || !sp.options) return false;
+  if (sp.options.genericConfig) sp.options.genericConfig.hitThroughWalls = true;
+  if (sp.options.shieldDisableConfig) sp.options.shieldDisableConfig.enabled = false;
+  return true;
+}
+
 function loadCustomPvp(bot, { requireFn = require, log = () => {} } = {}) {
   if (!bot || typeof bot.loadPlugin !== 'function') return false;
   try {
@@ -22,6 +33,7 @@ function loadCustomPvp(bot, { requireFn = require, log = () => {} } = {}) {
       if (typeof plugin !== 'function') return false;
       bot.loadPlugin(plugin);
     }
+    if (bot.swordpvp) configureSwordPvp(bot);
     return Boolean(bot.swordpvp);
   } catch (err) {
     log(`plugin custom-pvp load failed: ${err && err.message ? err.message : String(err)}`);
@@ -29,4 +41,4 @@ function loadCustomPvp(bot, { requireFn = require, log = () => {} } = {}) {
   }
 }
 
-module.exports = { patchAttackPacket, loadCustomPvp };
+module.exports = { patchAttackPacket, configureSwordPvp, loadCustomPvp };
