@@ -37,7 +37,7 @@ const CREEPER_STRENGTH = 99; // 苦力怕不近战：爆炸伤害不可控，出
 const DEFAULT_MOB_STRENGTH = 4;
 const DEFAULT_SHORE_SCAN = 8; // 溺水找岸：水平向外扫描的最大半径（格）
 const DEFAULT_SHORE_MAX_DROP = 6; // 溺水找岸：岸格最多可比水面低多少格（更低通常是水底，不算岸）
-const DEFAULT_ATTACK_TIMEOUT_MS = 3000; // 单次反击最长持续时间（能力层上限 60000）
+const DEFAULT_ATTACK_TIMEOUT_MS = 5000; // 单次反击最长持续时间（能力层上限 60000）
 const DEFAULT_LEASH_RADIUS = 4; // 牵引半径：目标超出不反击，bot 被拖出该半径中止反击（≤8，与 scope.attack_range 一致）
 const DEFAULT_ATTACK_RETRY_MS = 10000; // 反击失败后的冷却，期间只撤离不重复反击
 const DEFAULT_PLAYER_ATTACK_WINDOW_MS = 8000; // 被玩家攻击后的避让观察窗口（仅 reaction=evade 时生效）
@@ -662,6 +662,11 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
       cfg.log(`self-defense counter-attack killed ${handle.target.name}#${handle.target.id} swings=${report.swings} via=${report.via || 'unknown'}`);
       return;
     }
+    if (report.outcome === 'target_alive') {
+      // 只是单次反击时间到、目标还活着：不算失败，不进失败冷却也不强制撤离，下一 tick 评估后续战。
+      cfg.log(`self-defense counter-attack timeout ${handle.target.name}#${handle.target.id}, continue`);
+      return;
+    }
     attackCooldownUntil = nowMs + cfg.attackRetryMs;
     cfg.log(`self-defense counter-attack failed ${handle.target.name}#${handle.target.id}: ${report.outcome}`);
     // 威胁解除 / 升级由 tick 处理（升级时 tick 会立刻撤离），这里不重复发起。
@@ -700,7 +705,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
     const assessed = assessThreat(bot, { ...cfg, oxygenLevel: oxygenOverride, environment });
     const nowMs = cfg.now();
     const threat = assessed || currentPlayerThreat(bot, nowMs);
-    // 在途反击的打断检查：威胁解除 / 优先级升级 / 评估不再占优 / bot 被拖出牵引半径。
+    // 在途反击的打断检查：威胁解除 / 优先级升级 / 评估不再占优 / 目标被引离锚点超过警戒圈。
+    // 注意锚点看的是“目标跑多远”，不看 bot 自己：受击击退、侧移绕后都会让 bot 离开起点，不能算被拖走。
     if (attacking) {
       const engagementNow = threat && threat.reason === 'hostile_nearby'
         ? evaluateEngagement(bot, threat, cfg)
@@ -711,7 +717,8 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         abortCounterAttack('escalation');
       } else if (engagementNow && !engagementNow.engage) {
         abortCounterAttack('outmatched');
-      } else if (bot.entity && bot.entity.position && distance3(bot.entity.position, attacking.anchor) > attacking.leashRadius) {
+      } else if (threat.nearest && threat.nearest.position
+        && distance3(threat.nearest.position, attacking.anchor) > cfg.hostileRadius) {
         abortCounterAttack('leash');
       }
     }
