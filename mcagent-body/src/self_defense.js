@@ -683,7 +683,10 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
   async function tick() {
     const bot = session.bot;
     if (session.state !== 'connected' || session.dead || !bot) {
-      if (attacking) abortCounterAttack('clear');
+      if (attacking) {
+        cfg.log(`self-defense abort clear: session not ready state=${session.state} dead=${session.dead}`);
+        abortCounterAttack('clear');
+      }
       releaseRecovery();
       playerThreat = null;
       submergedSince = null;
@@ -715,7 +718,11 @@ function createSelfDefense({ session, kernel = null, getKernel = null, getCapabi
         const target = attacking.target && bot.entities ? bot.entities[attacking.target.id] : null;
         const targetDead = !target || target.dead === true
           || (typeof target.health === 'number' && target.health <= 0);
-        if (!targetDead) abortCounterAttack('clear');
+        if (!targetDead) {
+          const p = bot.entity && bot.entity.position;
+          cfg.log(`self-defense abort clear: target ${attacking.target.name}#${attacking.target.id} alive at dist=${p && target.position ? distance3(p, target.position).toFixed(1) : '?'} (threat gone)`);
+          abortCounterAttack('clear');
+        }
       } else if (threat.priority > PRIORITY_BANDS.defense) {
         abortCounterAttack('escalation');
       } else if (engagementNow && !engagementNow.engage) {
