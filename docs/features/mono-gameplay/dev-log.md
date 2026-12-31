@@ -1887,3 +1887,15 @@
 - **改动**：确认 10 个已合并分支与 11 个 worktree 无未提交改动后，移除根仓 9 个与插件仓 2 个 worktree，删除 10 个已合并分支、`wt/escape-fallback-ground`、`wt/plugin-needs-selfdefense-status` 与根仓 `stash@{0}`（旧 pvp 备份）；清理 `E:/mcagent-worktrees`、`E:/mcagent-wt`、`C:/Users/Banan/WorkBuddy/Worktrees/mcagent` 下残留目录及 `E:/tmp` 下 `pvp-inspect*`、`pvpcheck`、`mcagent-testkit`。`E:/tmp/ref-repos` 与清单外的 `agg-sample`、`mcagent-sync-sandbox`、`tail_death.txt` 保留；插件仓已合并的 `feat/autonomy-core`、`feat/task-notifications` 未在清单内，保留。
 - **验证**：清理前后核对 `git worktree list`、`git branch -vv`、`git stash list` 与目录存在性；删除前完整备份到 `E:/mcagent-cleanup-backup-20261231/`，目录通过回收站删除。
 - **未验证**：无业务代码改动，未跑测试。
+
+### 动作契约迁移剩余 14 个写能力（2026-12-31）
+
+- **起因**：动作契约首期只迁移了 `dig`/`place`/`select_tool`/`collect`，其余 14 个写能力仍在 `LEGACY_PENDING` 豁免，前置复查与写后核对不统一。
+- **改动**：
+  - `mcagent-body/src/capabilities/contract.js`：封闭谓词表扩充（可耕方块、锄头、种子、作物土壤、物品数量、丢弃授权、工作台与范围、熔炉与燃料、容器窗口与容器内物品、实体距离/可繁殖/可剪毛、玩家距离与区域、装备目标、食物与饱食度、写后背包变化、产物/转移确认等），为 `till`、`plant`、`interact`、`toss`、`give_item`、`equip`、`eat`、`sort`、`craft`、`smelt`、`container_take`、`container_put`、`feed_animal`、`shear` 声明前置与写后谓词，`LEGACY_PENDING` 清空；`target_block_matches` 扩展支持 `till`（farmland）与 `plant`（作物方块），`within_reach` 对 `plant` 按眼距与放置触及判定。
+  - 取舍：前置谓词沿用各能力原有错误码与判定顺序，参数非法时不拦截交给能力内部报 `invalid_params`；写后谓词沿用原语已回读确认的结果（`craft` 产出、`smelt` 已验证、容器存取数量、`equip` 槽位），`toss`/`give_item` 对比调用前后真实背包数量；`eat`/`sort`/`feed_animal`/`shear`/`interact` 保持「回读未确认只标 `confirmed:false` 不判失败」的既有语义，写后谓词为空。
+  - `mcagent-body/src/capabilities/index.js`：`act()` 在契约写后含 `inventory_delta` 时于调用前记录背包计数；写前日志扩展为 `dig`/`place`/`plant`（`till` 不可逆、交互与物品/容器变化不承诺恢复，不记）。
+  - 测试：更新 `test/capabilities-contract.test.js`（契约全量、`LEGACY_PENDING` 为空、新增前置拒绝与写后失败/plant 写前日志用例）与 `test/l2-actions.test.js`（eat 用例背包补面包）。
+  - 文档：`ACTION-CONTRACT.md`、`mcagent-body/README.md`。
+- **验证**：相关测试 244 项通过（契约、能力、L2、容器/存储、畜牧、交付、熔炼、农场、合成、内置任务、木板、补救、集成、server、路由、内核、平地、挖矿等）；未跑全量测试。
+- **未验证**：14 个新迁移能力未在隔离服实机复测；写前日志仍为内存实现不跨重启；`till`/交互/物品与容器类改动不承诺恢复。

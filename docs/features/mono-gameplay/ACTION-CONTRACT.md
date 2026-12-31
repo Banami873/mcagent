@@ -33,7 +33,7 @@
 
 - 每个写能力在真正改动世界前记录一条：位置、改前是什么、改后是什么、所属任务与运行。落在现有运行记录和审计链路里，沿用任务运行号，不建新库新表。
 - 任务失败或叫停时，结果附带「已改动 N 处、可恢复 M 处」以及示例位置。
-- 提供按任务恢复入口，覆盖方块级一对一可逆改动（挖掉的原方块、放下的原状态）；物品、容器内容、流体不承诺恢复。
+- 提供按任务恢复入口，覆盖方块级一对一可逆改动（挖掉的原方块、放下的原状态、播下的作物）；耕地、物品、容器内容、流体不承诺恢复。
 - 恢复是尽力而为，逐条报告成功与失败，不阻塞、不自动重试。
 
 ### 3.3 统一验证
@@ -110,11 +110,12 @@
 - 定向测试（2026-12-28）：`capabilities-contract.test.js`、`tasks-remedy.test.js`、`action-contract-integration.test.js` 以及 `capabilities`、`tasks-kernel`、`tasks-loop`、`tasks-builtins`、`tasks-mine-collect`、`tasks-terrain`、`tasks-routes`、`l2-actions`、`server`、`primitives`、`self-defense` 共 233 项通过，覆盖前置不成立被拒、写后不成立报 `verification_failed`、读不到状态按不成立、未声明契约能力行为不变、写前日志记录/摘要/恢复、补救表各路径与次数上限、任务结果 `changes` 摘要、`POST /tasks/restore`。
 - 隔离服实机验证（2026-12-31，证据见 `evidence/action-contract-verify-2026-12-31/`）：前置拦截 5 条（越权、缺工具、超距、目标被占、无依托面）全部被契约拒绝且方块未变；建造 2×2 四块放置并核对后按运行恢复 4/4；建造中途叫停结果带 `changes: {changed:2, restorable:2}` 且恢复 2/2、区域无残留；L2 直接挖方块带 run_id 记录写前日志并恢复回原方块；`mine.collect` 挖取闭环通过；缺镐采石触发补救 1 次后以 `blocked/no_tool` 结束且不循环。
 - 实机过程中修复：任务状态暴露 `changes`、状态按写前日志实时汇总、写入后被中止的 `dig`/`place` 仍记写前日志、中止动作时等待执行器收尾（避免叫停后恢复漏块）。
-- 未验证：写后谓词失败（`verification_failed`）与补救成功自愈（换工具后重试成功）在实机没有自然触发路径，仅单测覆盖；取消/抢占与越权不补救由单测覆盖；未跑全量测试。
+- 未验证：写后谓词失败（`verification_failed`）与补救成功自愈（换工具后重试成功）在实机没有自然触发路径，仅单测覆盖；取消/抢占与越权不补救由单测覆盖；2026-12-31 迁移的 14 个写能力（`till`、`plant`、`interact`、`toss`、`give_item`、`equip`、`eat`、`sort`、`craft`、`smelt`、容器存取、`feed_animal`、`shear`）仅单测通过，未在隔离服实机复测；未跑全量测试。
 
 ## 10. 实现落地记录（2026-12-28）
 
-- 契约：`mcagent-body/src/capabilities/contract.js` 12 条封闭谓词、4 个能力契约（`dig`、`place`、`select_tool`、`collect`），其余写能力在 `LEGACY_PENDING` 豁免，新增写能力未声明契约会被 `checkContracts()` 报出；能力层 `act()` 强制求值，前置不成立沿用现有 `TaskError` 抛出（调用方仍按 reason 码处理），写后不成立返回 `ok:false, reason:'verification_failed'`。
-- 写前日志：`mcagent-body/src/capabilities/journal.js` 按 `run_id` 内存记录（最多 64 个运行、每个 512 条），`dig`/`place` 在成功变化后记录；任务失败/阻塞/叫停时结果附带 `changes`；`POST /tasks/restore` 在任务结束后、身体空闲时倒序尽力恢复并逐条报告。恢复不跨 sidecar 重启，不重新校验授权区域（恢复的是同一运行里已授权的改动）。
+- 契约：`mcagent-body/src/capabilities/contract.js` 封闭谓词表（原 12 条，2026-12-31 为迁移其余写能力扩充了可耕/种子/土壤/物品数量/丢弃授权/工作台/熔炉/燃料/窗口/容器物品/实体距离与可繁殖与可剪毛/玩家距离与区域/装备目标/食物/写后背包变化/产物与转移确认等谓词），18 个写能力全部声明契约（`dig`、`place`、`select_tool`、`collect`、`till`、`plant`、`interact`、`toss`、`give_item`、`equip`、`eat`、`sort`、`craft`、`smelt`、`container_take`、`container_put`、`feed_animal`、`shear`），`LEGACY_PENDING` 已清空；新增写能力未声明契约会被 `checkContracts()` 报出；能力层 `act()` 强制求值，前置不成立沿用现有 `TaskError` 抛出（调用方仍按 reason 码处理），写后不成立返回 `ok:false, reason:'verification_failed'`。
+- 迁移取舍（2026-12-31）：前置谓词沿用各能力原有的错误码与判定顺序（参数非法时不拦截，交给能力内部报 `invalid_params`）；写后谓词优先沿用原语已回读确认的结果（`craft` 产出、`smelt` 已验证、容器存取数量、`equip` 槽位），`toss`/`give_item` 对比调用前后真实背包数量；`eat`、`sort`、`feed_animal`、`shear`、`interact` 保持原有「回读未确认只标 `confirmed:false` 不判失败」的语义，写后谓词为空，由原语内部核对承担。
+- 写前日志：`mcagent-body/src/capabilities/journal.js` 按 `run_id` 内存记录（最多 64 个运行、每个 512 条），`dig`/`place`/`plant` 在成功变化后记录（`till` 耕地不可逆、交互与物品/容器变化不承诺恢复，不记）；任务失败/阻塞/叫停时结果附带 `changes`；`POST /tasks/restore` 在任务结束后、身体空闲时倒序尽力恢复并逐条报告。恢复不跨 sidecar 重启，不重新校验授权区域（恢复的是同一运行里已授权的改动）。
 - 补救：`mcagent-body/src/tasks/remedy.js` 接入内核 `executeAct`，覆盖动作级 `no_tool`（换工具后重试）、`verification_failed`（重观察后重试）、`target_occupied`/`not_interactable`（等待后重试）；每原因最多 1 次、总次数默认 2、冷却 5 秒；任务级原因仍由任务与 provision/needs 处理；超时不自动重发写动作；取消/抢占不补救。
 - 离线聚合：`mcagent-body/scripts/aggregate-failures.js` 读插件审计 JSONL 与 sidecar 日志，`server.js` 增加任务终态 `task_done` 键值日志行。

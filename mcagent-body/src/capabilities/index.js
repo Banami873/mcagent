@@ -1634,9 +1634,9 @@ function createCapabilityExecutor(options = {}) {
     }
   }
 
-  // 写前日志：dig/place 在调用前后各读一次目标方块名，成功变化且有 run_id 时记一条。
+  // 写前日志：dig/place/plant 在调用前后各读一次目标方块名，成功变化且有 run_id 时记一条。
   function recordWorldChange(name, params, callMeta, before) {
-    if (name !== 'dig' && name !== 'place') return;
+    if (name !== 'dig' && name !== 'place' && name !== 'plant') return;
     const runId = callMeta && callMeta.run_id;
     if (typeof runId !== 'string' || !runId) return;
     if (!params || !finite(params.x) || !finite(params.y) || !finite(params.z)) return;
@@ -1662,7 +1662,11 @@ function createCapabilityExecutor(options = {}) {
     const hasContract = Boolean(CONTRACTS[name]);
     const ctx = { session, scope, params: args, meta: callMeta, action: name, reach, placeReach };
     if (hasContract) {
-      if (name === 'dig' || name === 'place') ctx.before = readTargetBlockName(args);
+      if (name === 'dig' || name === 'place' || name === 'plant') ctx.before = readTargetBlockName(args);
+      if (Array.isArray(CONTRACTS[name].post) && CONTRACTS[name].post.includes('inventory_delta')) {
+        const inv = readInventorySafe(session);
+        ctx.inventoryBefore = inv ? inventoryCounts(inv) : null;
+      }
       const pre = evaluateContract(name, 'pre', ctx);
       if (!pre.ok) {
         // 前置不成立直接拒绝，不调用 impl；沿用现有 TaskError 码，调用方按既有 reason 处理。
@@ -1675,7 +1679,7 @@ function createCapabilityExecutor(options = {}) {
     }
     return Promise.resolve(impl[name](args, callMeta)).then((res) => {
       if (hasContract) {
-        if (name === 'dig' || name === 'place') recordWorldChange(name, args, callMeta, ctx.before);
+        if (name === 'dig' || name === 'place' || name === 'plant') recordWorldChange(name, args, callMeta, ctx.before);
         ctx.result = res;
         const post = evaluateContract(name, 'post', ctx);
         if (!post.ok) {
@@ -1700,7 +1704,7 @@ function createCapabilityExecutor(options = {}) {
       };
     }, (err) => {
       // 写入世界后才被中止或报错的（如叫停打断 place），仍按真实方块变化记写前日志，供后续恢复。
-      if (hasContract && (name === 'dig' || name === 'place')) recordWorldChange(name, args, callMeta, ctx.before);
+      if (hasContract && (name === 'dig' || name === 'place' || name === 'plant')) recordWorldChange(name, args, callMeta, ctx.before);
       throw err;
     });
   }

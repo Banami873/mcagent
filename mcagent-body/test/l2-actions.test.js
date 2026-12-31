@@ -709,6 +709,7 @@ test('craft：工作台 3x3 连续合成 2 次（服务端窗口背包区核对�
 
 test('equip / eat / observe：护甲走 armor-manager，进食回退 session，观察按距离列出实体', async () => {
   const h = makeHarness();
+  h.addItem('bread', 1);
   const armor = await ok(h.l2.run('equip', { destination: 'head' }));
   assert.equal(armor.data.via, 'armor-manager');
   assert.deepEqual(h.calls.find((c) => c[0] === 'equipAll'), ['equipAll']);
