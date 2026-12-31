@@ -23,7 +23,7 @@ mono 是 AstrBot 里的一个角色，同时是 Minecraft 里的一个玩家。Q
 
 **模型可直达的单步动作**：`go_to`、`dig_block`、`place_block`、`open`、`take`、`put`、`craft`、`equip`、`eat`、`close`、`observe`，共 11 个，全部保留。模型用它们处理临时、零碎的事（挖掉挡路的一块、开个门、拿个东西）；成规模、需要重复的事交给脚本任务。
 
-**脚本任务**：17 个已注册任务——`move.to`、`inventory.unload`、`woodcut.gather`、`terrain.flatten`、`build.structure`、`build.design`、`place.station`、`craft.item`、`ensure.item`、`smelt.item`、`mine.collect`、`storage.deposit`、`storage.withdraw`、`farm.harvest`、`breed.animals`、`shear.sheep`、`item.give`。同时提供目标与计划入口（查看、叫停、追加要求、改计划步骤、管理员组合模板、恢复暂停目标）。
+**脚本任务**：18 个已注册任务——`move.to`、`inventory.unload`、`woodcut.gather`、`terrain.flatten`、`build.structure`、`build.design`、`place.station`、`craft.item`、`ensure.item`、`smelt.item`、`mine.collect`、`storage.deposit`、`storage.withdraw`、`storage.organize`、`farm.harvest`、`breed.animals`、`shear.sheep`、`item.give`。同时提供目标与计划入口（查看、叫停、追加要求、改计划步骤、管理员组合模板、恢复暂停目标）。
 
 **身体控制权**：任一时刻只有一个写入口（一个任务，或一个单步写）能操作角色。写入口闸门必须双向生效：
 - 任务占用身体时，单步写被拒并告知占用者；
@@ -111,3 +111,4 @@ mono 是 AstrBot 里的一个角色，同时是 Minecraft 里的一个玩家。Q
 | 日期 | 变更 | 依据 |
 |---|---|---|
 | 2026-12-27 | 初版定稿：汇总此前全部已确认决定与本轮访谈 11 项（范围、优先级、长期目标权、单步写边界、中途打断、旧动作安置、知识库范围、单服单角色、完成定义、治理机制、普通玩家权限） | 服主访谈与既有决定 |
+| 2026-12-31 | 脚本任务由 17 个增至 18 个：新增 `storage.organize`（照搬 Blockhead 的整理仓储，含容器台账） | 服主 2026-12-31 确认 `STORAGE.md` 方案并要求实施 |

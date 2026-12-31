@@ -1618,7 +1618,7 @@ function createCapabilityExecutor(options = {}) {
   };
 
   // 容器存取原子能力（独立窗口状态）：默认关闭，需经 MCAGENT_CAPABILITIES 显式启用。
-  Object.assign(impl, createContainerCapabilities({ session, reach }));
+  Object.assign(impl, createContainerCapabilities({ session, reach, ledger: options.ledger || null }));
 
   function readTargetBlockName(params) {
     const bot = session && session.bot;

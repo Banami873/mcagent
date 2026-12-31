@@ -1913,3 +1913,13 @@
 - **改动**：新增 `docs/features/mono-gameplay/STORAGE.md`（方案与文档，未实现）：以 Blockhead（MIT，锁定提交 `6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`）的 `memory/storage.ts`、`minecraft/containers.ts`、`skills/organize-storage.ts`、`tools/storage.ts` 为蓝本；容器台账按维度+坐标登记并保存最后已知内容（被动在打开/存取后更新，JSON 落盘不新增依赖，只读路由 `GET /storage/ledger`，快照新增【仓储台账】）；新增任务 `storage.organize`（`organize`/`register`/`create`，授权区域内分类搬移、平衡、满时建箱，材料不足报缺口，不远程采集，不丢物品，不新增 LLM 工具）；不另建地点体系；分台账、整理任务两阶段实施，并列出移植清单、许可、限制、失败行为与验证计划。
 - **验证**：无代码改动，未跑测试；工作区已恢复（仅原有 `TODO.md` 本地改动与未跟踪 `data/`）。
 - **未验证**：方案待服主确认后按阶段实施与实机验证。
+
+### 仓储台账与整理任务实现（2026-12-31）
+
+- **起因**：服主确认 `STORAGE.md` 方案并要求实施（照搬 Blockhead，先台账再整理任务）。
+- **改动**：
+  - 根仓：新增 `mcagent-body/src/storage/ledger.js`（照搬 `memory/storage.ts`，JSON 落盘、维度+坐标、被动记录，损坏备份重建）、`src/storage/categories.js`（照搬分类映射与扩容决策）、`src/tasks/builtins/organize.js`（`storage.organize`：`organize`/`register`/`create`，授权区域内发现/登记/测量/分类搬移/平衡/建箱，缺料报缺口不远程采集，不丢物品）；`capabilities/container.js` 在 `container_open`/`take`/`put` 成功后自动更新台账，`capabilities/index.js`、`tasks/runtime.js`、`tasks/kernel.js` 透传 `ledger`，`primitives/container.js` 窗口摘要补 `capacity`；`server.js` 增加 `GET /storage/ledger`（可选 `?category=`）与默认 `data/storage-ledger.json`；`test/storage-ledger.test.js` 9 项。
+  - 插件仓：`player_client.storage_ledger()`（路由白名单同步更新测试）、`snapshot.py` 新增【仓储台账】节（最多 6 条、内容前 5 项、未知/暂无回退）、`labels.py` 补「整理仓储」、`tests/test_storage_ledger.py` 5 项。
+  - 文档：`STORAGE.md` 标为已实现并补落地记录，`THIRD-PARTY.md` 登记纳入的 Blockhead 文件，`REQUIREMENTS-BASELINE.md` 任务清单 17→18 并记变更，`README.md` 同步。
+- **验证**：sidecar `storage-ledger.test.js` 9 项通过；相邻 `tasks-storage`、`capabilities`、`l2-actions`、`server`、`tasks-builtins` 共 77 项通过；插件 `test_storage_ledger.py` 与 `test_player_client.py` 共 23 项通过，`test_snapshot.py` 通过；未跑全量测试。
+- **未验证**：未在隔离服实机验证（台账打开/存取更新、跨重启保留、整理任务分类搬移/建箱/缺料停下/叫停恢复）；`organize` 完整搬移与建箱路径仅有任务流程单测（register、缺料、越权），未在真实容器上跑过；未重载 AstrBot，插件新代码尚未生效。

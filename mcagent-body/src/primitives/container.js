@@ -40,6 +40,7 @@ function summarizeWindow(window) {
     title: window.title || null,
     items: windowItems(window),
     slots: Array.isArray(window.slots) ? window.slots.length : 0,
+    capacity: Number.isInteger(window.inventoryStart) ? window.inventoryStart : (Array.isArray(window.slots) ? window.slots.length : 0),
   };
 }
 

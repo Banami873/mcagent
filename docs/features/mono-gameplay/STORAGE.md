@@ -1,6 +1,6 @@
 # 仓储系统：容器台账与分类整理（照搬 Blockhead）
 
-日期：2026-12-31 · 状态：方案与文档（未实现）
+日期：2026-12-31 · 状态：已实现（阶段一、阶段二代码与定向测试通过；未隔离服实机验证）
 
 > 只写行为和限制，不写实现细节。本方案按项目「开源拼接」原则直接移植 Blockhead（MIT）的仓储子系统，不自行另写一套；种植任务本轮不做。
 
@@ -123,3 +123,10 @@
 - 单测：台账登记幂等、分类列表、删除、内容记录与落盘重载、损坏文件恢复；容器打开/存取后台账更新；分类映射与扩容决策按 Blockhead 原用例核对；任务参数校验、缺材料阻塞、无空位阻塞、越权拒绝、取消与抢占。
 - 隔离服实机（需服主批准）：打开箱子后快照出现台账；存取后内容更新；重启 sidecar 后记录仍在；`storage.organize` 把背包杂物分类入箱、满箱时新建箱子、缺材料时停下报缺口、被叫停后恢复；不改动区域外与受保护方块。
 - 正式验收仍由服主复核；未实机前状态只写「已实现、未验收」。
+
+## 11. 落地记录（2026-12-31）
+
+- 台账：`mcagent-body/src/storage/ledger.js`（照搬 `memory/storage.ts`，JSON 落盘，默认 `data/storage-ledger.json`，环境变量 `MCAGENT_STORAGE_LEDGER_FILE`）；容器能力 `container_open` / `container_take` / `container_put` 成功后自动更新台账；`GET /storage/ledger`（可选 `?category=`）；插件 `player_client.storage_ledger()` 与快照【仓储台账】一节（最多 6 条，内容取前 5 项）。
+- 整理任务：`mcagent-body/src/storage/categories.js`（照搬分类映射与扩容决策）、`mcagent-body/src/tasks/builtins/organize.js`（`storage.organize`，`organize` / `register` / `create`），已注册进内置任务与插件中文名「整理仓储」；材料不足返回 `missing_materials` 与 `material_request`，不远程采集。
+- 与文档的差异：`organize` 的分类搬移按「先背包物品入分类箱、再箱子间平衡」实现；新建箱子的工作台优先用区域内已有的，没有且木板够时合成并放下一个；未实机前不改模组与地点体系。
+- 定向测试：`mcagent-body/test/storage-ledger.test.js` 9 项通过（台账幂等/落盘/损坏恢复/分类映射/扩容决策/容器动作自动记账/任务参数与流程/目录可见性）；相邻 sidecar 77 项通过；插件 `tests/test_storage_ledger.py`、`tests/test_player_client.py` 共 23 项通过（快照相关测试同步通过）。未跑全量测试，未隔离服实机。

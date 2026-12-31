@@ -42,6 +42,7 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
   - `mcagent-body/src/building/catalog.js`、`mcagent-body/src/tasks/builtins/build-design.js` 为自写蓝图目录/任务外壳，`mcagent-body/test/{building-design,tasks-build-design}.test.js` 为自写测试
   - `mcagent-body/src/building/simple.js`（`src/tools/base.ts` 的 `simpleStructureDesign`/`preferredPlank`；金字塔层由空心环改为实心层，适配能力的实心依托规则）
   - `mcagent-body/src/terrain/flatten.js`（`src/skills/terrain-project.ts` 的整平预检与规划；支撑搜索只到授权区域下界）
+  - `mcagent-body/src/storage/ledger.js`（`src/memory/storage.ts`，SQLite 改 JSON 落盘、按维度+坐标、补被动记录）；`mcagent-body/src/storage/categories.js`（`src/skills/organize-storage.ts` 的分类映射与扩容决策）；`mcagent-body/src/tasks/builtins/organize.js`（`src/skills/organize-storage.ts` 整理流程，改为任务外壳并接入授权区域与能力层）；`mcagent-body/test/storage-ledger.test.js` 为自写测试（含照搬的分类/决策用例）
   - 其余 M1/M2 的 `mcagent-body/src/primitives/*.js`、`src/skills/l2/index.js` 与 C3 的 `src/tasks/builtins/{terrain,build,craft}.js` 为依据生态包 API 与 Blockhead 模块划分**自行编写**的薄包装/任务外壳，未逐行复制 Blockhead 源码。
 
 ### 2.2 MC Claw（MIT，复制/改写）

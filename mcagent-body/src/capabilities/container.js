@@ -11,6 +11,7 @@ const {
   CONTAINER_BLOCKS,
   normalizeBlockName,
   summarizeWindow,
+  windowItems,
   openBlockWindow,
   takeFromWindow,
   putToWindow,
@@ -231,6 +232,39 @@ function createContainerCapabilities(options = {}) {
   const session = options.session;
   if (!session) throw new TaskError('invalid_kernel', 'createContainerCapabilities 需要 session');
   const reach = options.reach === undefined ? 4.5 : options.reach;
+  const ledger = options.ledger || null;
+
+  function dimensionOf() {
+    const bot = session && session.bot;
+    const dim = bot && bot.game && bot.game.dimension;
+    return typeof dim === 'string' && dim ? dim : 'minecraft:overworld';
+  }
+
+  function ledgerContents(window) {
+    const out = {};
+    for (const it of windowItems(window)) {
+      const name = normalizeBlockName(it.name);
+      const count = Number(it.count) || 0;
+      if (!name || count <= 0) continue;
+      out[name] = (out[name] || 0) + count;
+    }
+    return out;
+  }
+
+  function rememberWindow(target, window) {
+    if (!ledger || !target) return;
+    try {
+      ledger.recordSeen({
+        dimension: dimensionOf(),
+        x: target.x,
+        y: target.y,
+        z: target.z,
+        contents: ledgerContents(window),
+      });
+    } catch (_) {
+      // 台账写入失败不影响容器动作
+    }
+  }
 
   const state = { window: null, windowId: null, target: null, block: null, openedAt: null };
   const watchedBots = new WeakSet();
@@ -411,6 +445,7 @@ function createContainerCapabilities(options = {}) {
         state.target = pos;
         state.block = name;
         state.openedAt = Date.now();
+        rememberWindow(pos, window);
         return {
           ok: true,
           target: { ...pos, block: name },
@@ -446,6 +481,7 @@ function createContainerCapabilities(options = {}) {
         throwIfAborted(op.signal);
         const result = await raceAbort(op.signal, takeChunks(bot, window, item, count));
         throwIfAborted(op.signal);
+        rememberWindow(state.target, window);
         return {
           ok: true,
           window_id: windowId,
@@ -478,6 +514,7 @@ function createContainerCapabilities(options = {}) {
         throwIfAborted(op.signal);
         const result = await raceAbort(op.signal, putChunks(bot, window, item, count));
         throwIfAborted(op.signal);
+        rememberWindow(state.target, window);
         return {
           ok: true,
           window_id: windowId,

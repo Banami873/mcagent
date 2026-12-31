@@ -9,6 +9,7 @@ const { createTaskRuntime, parseCapabilities } = require('./tasks/runtime');
 const { listBlueprints } = require('./building/catalog');
 const { createFileLogger } = require('./log');
 const journal = require('./capabilities/journal');
+const { StorageLedger } = require('./storage/ledger');
 
 const VERSION = '0.1.0';
 const MAX_BODY_BYTES = 8 * 1024;
@@ -73,6 +74,7 @@ function createHandler(session, options = {}) {
   const kernel = options.kernel || null;
   const l2 = options.l2 || null;
   const needs = options.needs || null;
+  const ledger = options.ledger || null;
   const log = typeof options.log === 'function' ? options.log : () => {};
 
   // 单步写入口准入并占位：内核空闲才放行，占用返回 409；动作结束（含报错、超时）后在 finally 释放。
@@ -207,6 +209,18 @@ function createHandler(session, options = {}) {
       return withWriteClaim(`l2:${action}`, execute);
     };
   }
+
+  routes['GET /storage/ledger'] = async (req) => {
+    if (!ledger) return { items: [] };
+    let category = '';
+    try {
+      const url = new URL(req.url, 'http://127.0.0.1');
+      category = String(url.searchParams.get('category') || '').trim();
+    } catch (_) {
+      category = '';
+    }
+    return { items: category ? ledger.listByCategory(category) : ledger.list() };
+  };
 
   if (kernel) {
     routes['GET /tasks/catalog'] = async () => ({
@@ -407,10 +421,15 @@ function main() {
   });
 
   const buildPlansDir = process.env.MCAGENT_BUILD_PLANS_DIR || undefined;
+  const ledger = new StorageLedger({
+    filePath: process.env.MCAGENT_STORAGE_LEDGER_FILE || 'data/storage-ledger.json',
+    log,
+  });
   const taskRuntime = createTaskRuntime({
     session,
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
     buildPlansDir,
+    ledger,
   });
   // 任务终态按固定键值行落日志，供离线失败聚合脚本统计高频原因。
   if (taskRuntime.kernel && typeof taskRuntime.kernel.onEvent === 'function') {
@@ -426,7 +445,7 @@ function main() {
   // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
   session.capabilities = taskRuntime.capabilities;
   session.capabilityAct = taskRuntime.executor.act;
-  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, log, buildPlansDir });
+  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, ledger, log, buildPlansDir });
   server.listen(port, host, () => {
     log(`listening on http://${host}:${port} (version ${VERSION})`);
   });

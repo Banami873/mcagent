@@ -34,7 +34,7 @@ function createTaskRuntime(options = {}) {
   const capabilities = options.capabilities instanceof Set
     ? new Set(options.capabilities)
     : parseCapabilities(options.capabilities);
-  const executor = createCapabilityExecutor({ session });
+  const executor = createCapabilityExecutor({ session, ledger: options.ledger || null });
   const observer = createObserver({ session });
   const l2 = createL2Actions({ session, act: executor.act, observe: observer });
   const kernel = createKernel({
@@ -43,13 +43,14 @@ function createTaskRuntime(options = {}) {
     act: executor.act,
     observe: observer,
     settleMs: options.settleMs,
+    ledger: options.ledger || null,
   });
   // 缺料请求板：订阅内核 materials_needed 事件，供 HTTP 路由 / 外部脚本 / 聊天播报消费。
   const needs = options.needs || createNeedBoard();
   kernel.onEvent((ev) => {
     if (ev && ev.type === 'materials_needed' && ev.request) needs.add(ev.request);
   });
-  return { registry, capabilities, executor, observer, l2, kernel, needs };
+  return { registry, capabilities, executor, observer, l2, kernel, needs, ledger: options.ledger || null };
 }
 
 module.exports = { createTaskRuntime, parseCapabilities };

@@ -15,6 +15,7 @@ const { registerBreedAnimals, registerShearSheep } = require('./livestock');
 const { registerEnsureItem } = require('./ensure');
 const { registerItemGive } = require('./give');
 const { registerPlaceStation } = require('./station');
+const { registerOrganize } = require('./organize');
 
 function registerBuiltinTasks(registry, options = {}) {
   registerMoveTo(registry);
@@ -34,6 +35,7 @@ function registerBuiltinTasks(registry, options = {}) {
   registerEnsureItem(registry);
   registerItemGive(registry);
   registerPlaceStation(registry);
+  registerOrganize(registry);
   return registry;
 }
 

@@ -34,6 +34,7 @@ function createKernel(options = {}) {
   }
   const actuator = options.act;
   const observer = options.observe;
+  const ledger = options.ledger || null;
   const now = typeof options.now === 'function' ? options.now : () => Date.now();
   const settleMs = options.settleMs === undefined ? 200 : options.settleMs;
   const maxDepth = options.maxDepth === undefined ? 8 : options.maxDepth;
@@ -363,6 +364,7 @@ function createKernel(options = {}) {
       depth,
       scope: entry.scope,
       shared: entry.shared,
+      ledger,
       get signal() {
         return attempt.controller.signal;
       },
