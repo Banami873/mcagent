@@ -1,0 +1,14 @@
+[0.9s] Tester 已上线
+[2.1s] > mono，仓库和农田都在哪儿？你走过去认认门，记下来，以后别找不到。
+[9.2s] <Tester> mono，把仓库和农田的位置登记成地点，以后我提名字你就能找到。
+[10.6s] <Mono_official> 仓库是基地那口箱子
+[11.0s] <Mono_official> 在 -291, 65, 347
+[11.8s] <Mono_official> 装种子的那口
+[12.1s] <Mono_official> 旁边 -298, 342 到 343 还有两口
+[13.3s] <Mono_official> 农田在东边 -275, 65, 345
+[14.3s] <Mono_official> 西瓜南瓜围着水
+[14.6s] <Mono_official> 莫诺两头都走过
+[15.0s] <Mono_official> 不会忘
+[84.1s] <Mono_official> LLM 响应错误: All chat models failed: NotFoundError: Error code: 404 - {'error': {'message': 'model is not found', 'type': 'not_found_error', 'code': '5'}}
+[112.1s] 本轮结束
+[112.1s] [连接结束] disconnect.quitting

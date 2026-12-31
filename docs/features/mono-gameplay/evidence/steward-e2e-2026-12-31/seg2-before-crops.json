@@ -1,0 +1,17 @@
+{
+  "at": {
+    "x": -285,
+    "y": 64,
+    "z": 345
+  },
+  "counts": {
+    "water": 1147,
+    "farmland": 254,
+    "wheat": 175,
+    "carrots": 71
+  },
+  "stages": {
+    "wheat@7": 175,
+    "carrots@7": 71
+  }
+}

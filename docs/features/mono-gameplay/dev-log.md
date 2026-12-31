@@ -1948,3 +1948,12 @@
   - `E:/tmp/ref-repos/` 新增 34 个浅克隆副本（`airi`、`odyssey` 用 sparse checkout 只拉相关目录；原有 `cogito`、`embark` 保留；合计 36 个目录）；`TODO.md` D 节加一条待服主拍板的跟踪项。
 - **验证**：逐个核对 `git rev-parse HEAD` 与仓库元数据（GitHub API / npm registry 2026-12-31），许可以仓库 LICENSE 文件或 `package.json` 为准；无代码改动，未跑测试。
 - **未验证**：未逐个通读源码，推荐顺序为初筛；所有 mineflayer 插件在 MC 26.3 + `@wp2508/mineflayer` 下的兼容性未实机验证；是否引入依赖或照搬源码待服主拍板。
+
+### 全流程管家实机测试（2026-12-31 夜，第一至第四、九段）
+
+- **起因**：服主备好隔离测试服真实存档，要求只用公屏自然语言驱动模型做一次全流程管家实机测试；两个测试任务被并行开启（`Tester`/`Tester2` 同时在服，与项目代码无关），只连隔离测试服。
+- **过程**：22:35 第一段感知汇报通过；地点登记首试未调 `mc_place`，重试报 `unknown method: place.set`，查明测试服模组 jar 是 12-19 旧构建，23:04 换新构建（旧 jar 备份 `E:/tmp/mcagent-testkit/mcagent-0.1.0.jar.old-20261219`）并重启测试服后登记成功（仓库 `-291,65,347`、农田 `-275,65,345`）；开箱只读通过但台账为空，定位并修复 L2 `open/take/put` 不写台账（根仓 `b09a0b5`）；23:05 起 sidecar 未带 `MCAGENT_CAPABILITIES`，任务目录只有 `move.to`、`inventory.unload`，第二至第九段的 `farm.harvest`、`storage.*`、`woodcut.gather`、`mine.collect` 等任务全部未启用，模型退回手工 L2 动作完成部分存物、取煤、合成木镐等，整理仓储与放箱失败；模型供应商 deepseek-flash/glm-5.3 共 23 次 429、回退模型 404，多轮公屏输出「LLM 响应错误」；23:51–23:53 幻翼袭击触发自保反射，移动被打断，第九段模型如实说明在挨打。
+- **发现**：`place`/`place_block` 放种子实际种下但核对按物品名比对误报（`actual wheat, expected wheat_seeds` / `actual carrots, expected carrot`）；`equip` 木镐报 `wrong_item actual null`；放箱子报 `still white_banner`/`still air`/被书架占位；均未修，待复现与处理。
+- **现场**：农田 254/175/71 → 253/174/70（耕地/小麦/胡萝卜）；挖泥土 12 处、砍橡木原木 10 块、种子箱与大箱存入若干、工作台放在 `(-293,65,346)`、新箱未放下在背包；记录与清理清单见 `evidence/steward-e2e-2026-12-31/RESULTS.md`。
+- **当前状态**：测试服仍运行（新模组 jar），sidecar 已停（8765 无监听），AstrBot 插件配置仍是隔离测试服值（正式配置备份 `E:/tmp/mcagent-testkit/astrbot_plugin_mcagent_config.prod-backup-20261231.json`），需恢复并重载（待批准）。
+- **未验证**：任务链路（需带全量能力重启 sidecar 重测）；L2 台账修复未实机复测；第五至八、十至十二段未执行；测试现场未清理。

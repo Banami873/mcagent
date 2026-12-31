@@ -1,0 +1,5 @@
+[0.9s] Tester 已上线
+[2.1s] > mono，熟了的麦子帮我收了，记得补种。
+[75.8s] <Mono_official> LLM 响应错误: All chat models failed: NotFoundError: Error code: 404 - {'error': {'message': 'model is not found', 'type': 'not_found_error', 'code': '5'}}
+[142.1s] 本轮结束
+[142.1s] [连接结束] disconnect.quitting
