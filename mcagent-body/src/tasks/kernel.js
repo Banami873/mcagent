@@ -145,14 +145,28 @@ function createKernel(options = {}) {
     let removeAbortListener = () => {};
     try {
       const data = await new Promise((resolve, reject) => {
-        const onAbort = () => reject(abortError());
+        let settled = false;
+        let graceTimer = null;
+        let pending = null;
+        const finish = (fn) => {
+          if (settled) return;
+          settled = true;
+          if (graceTimer) clearTimeout(graceTimer);
+          fn();
+        };
+        // 中止时先给执行器一点时间收尾（含写前日志落账），避免叫停后恢复漏掉已落地的改动；超时仍按中止返回。
+        const onAbort = () => {
+          if (settled) return;
+          const afterSettle = () => finish(() => reject(abortError()));
+          graceTimer = setTimeout(afterSettle, 300);
+          Promise.resolve(pending).then(afterSettle, afterSettle);
+        };
         if (parentSignal.aborted) {
           reject(abortErrorFor(parentSignal));
           return;
         }
         actController.signal.addEventListener('abort', onAbort, { once: true });
         removeAbortListener = () => actController.signal.removeEventListener('abort', onAbort);
-        let pending;
         try {
           pending = actuator(name, paramsObj, {
             signal: actController.signal,
@@ -163,41 +177,41 @@ function createKernel(options = {}) {
             timeoutMs,
           });
         } catch (err) {
-          reject(err);
+          finish(() => reject(err));
           return;
         }
         Promise.resolve(pending).then(
           (res) => {
             if (actController.signal.aborted) {
-              reject(abortError());
+              finish(() => reject(abortError()));
               return;
             }
             if (res && typeof res === 'object' && typeof res.status === 'string') {
               if (res.status === 'preempted') {
-                reject(new TaskError('preempted', '动作被抢占'));
+                finish(() => reject(new TaskError('preempted', '动作被抢占')));
                 return;
               }
               if (res.status === 'cancelled') {
-                reject(new TaskError('cancelled', '动作已取消'));
+                finish(() => reject(new TaskError('cancelled', '动作已取消')));
                 return;
               }
               if (res.status === 'failed' || res.status === 'blocked') {
-                reject(new TaskError(res.reason || 'act_failed', `动作失败: ${name}`));
+                finish(() => reject(new TaskError(res.reason || 'act_failed', `动作失败: ${name}`)));
                 return;
               }
             }
             if (res && typeof res === 'object' && res.ok === false) {
-              reject(new TaskError(res.reason || 'act_failed', `动作未达成: ${name}`));
+              finish(() => reject(new TaskError(res.reason || 'act_failed', `动作未达成: ${name}`)));
               return;
             }
-            resolve(res);
+            finish(() => resolve(res));
           },
           (err) => {
             if (actController.signal.aborted) {
-              reject(abortError());
+              finish(() => reject(abortError()));
               return;
             }
-            reject(err);
+            finish(() => reject(err));
           },
         );
       });
@@ -823,7 +837,7 @@ function createKernel(options = {}) {
   }
 
   function cancel(runId, reason = 'cancelled') {
-    return serial(() => {
+    return serial(async () => {
       if (typeof runId !== 'string' || !runId) throw new TaskError('invalid_params', 'cancel 需要 run_id');
       const entry = runs.get(runId);
       if (!entry) throw new TaskError('not_found', `未找到运行: ${runId}`, { run_id: runId });
@@ -835,11 +849,20 @@ function createKernel(options = {}) {
       }
       entry.cancelled = { reason };
       const attempt = entry.attempt;
+      let inFlight = null;
       if (attempt && !attempt.revoked) {
         attempt.revoked = true;
         attempt.revokedBy = 'cancelled';
         clearAttemptTimer(attempt);
         if (!attempt.controller.signal.aborted) attempt.controller.abort('cancelled');
+        inFlight = attempt.settledPromise;
+      }
+      // 给在途动作一点时间收尾并记完写前日志，避免叫停后恢复漏掉已落地的改动；超时仍按取消收尾。
+      if (inFlight) {
+        await Promise.race([inFlight, new Promise((resolve) => setTimeout(resolve, 500))]);
+      }
+      if (entry.finished) {
+        return { cancelled: false, run_id: runId, status: 'already_finished', result: entry.result };
       }
       completeEntry(entry, { status: 'cancelled', reason });
       return { cancelled: true, run_id: runId, status: 'cancelled' };

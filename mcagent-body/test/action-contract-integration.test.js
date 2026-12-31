@@ -105,3 +105,46 @@ test('POST /tasks/restore 按 run_id 恢复方块改动并逐条报告', async (
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('叫停等待在途动作收尾，结果摘要包含中止后才落账的写前日志', async () => {
+  const registry = createRegistry();
+  registry.define({
+    name: 'demo.slow',
+    version: 1,
+    title: '慢任务',
+    params: {},
+    priority: PRIORITY_BANDS.user,
+    requires: ['dig'],
+    async run(ctx) {
+      await ctx.act('dig', { x: 1, y: 2, z: 3 });
+      return { status: 'succeeded' };
+    },
+  });
+  let actStarted;
+  const started = new Promise((resolve) => { actStarted = resolve; });
+  const kernel = createKernel({
+    registry,
+    capabilities: new Set(['dig']),
+    act: async (name, params, meta) => {
+      actStarted();
+      await new Promise((resolve) => {
+        meta.signal.addEventListener('abort', () => {
+          setTimeout(() => {
+            journal.record('cancel-late', { pos: { x: 1, y: 2, z: 3 }, before: 'stone', after: 'air', capability: 'dig', task: 'demo.slow' });
+            resolve();
+          }, 30);
+        }, { once: true });
+      });
+      throw Object.assign(new Error('cancelled'), { code: 'cancelled' });
+    },
+    observe: async () => ({}),
+  });
+  const runP = kernel.submit({ run_id: 'cancel-late', task: 'demo.slow', params: {} });
+  await started;
+  const cancelled = await kernel.cancel('cancel-late', 'user_stop');
+  assert.equal(cancelled.cancelled, true);
+  const result = await runP;
+  assert.equal(result.status, 'cancelled');
+  assert.deepEqual(result.changes, { changed: 1, restorable: 1, sample: [{ x: 1, y: 2, z: 3 }] });
+  journal.clear('cancel-late');
+});
