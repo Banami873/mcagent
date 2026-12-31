@@ -1,14 +1,14 @@
 # MC Agent 待办清单（2026-12-20）
 
-> 状态说明：状态以 [`dev-log.md`](dev-log.md) 为准；`[x]` 表示已完成并记录，`[ ]` 表示待办、待验证或尚未做正式独立验收。自 2026-12-20 定案任务框架（[`TASK-FRAMEWORK.md`](TASK-FRAMEWORK.md)）以来，T1 内核、T2 原子能力层、T3 Python 薄桥接、T4 移动/伐木、T5 平地（`terrain.flatten` v2）以及 17 个内置任务与 11 个 L2 动作均已落地，并做过多次隔离服冒烟与实机自测（见 dev-log 12-20 至 12-26 各节）；正式独立验收项仍以 SPEC 为准，不因自测通过而自动勾选。测试数量随用例增删变化，这里不再写死总数，最近一次定向/全量运行结果看 dev-log。模型工具入口已收敛为 `mc_actions`/`mc_do`/`mc_observe`/`mc_task`（`mc_character` 已从模型工具表移除，旧动作并入 `mc_do`、长期目标并入 `mc_focus_end`），执行后端为 `mcagent-body`。2026-12-26 已完成一轮架构重构（写入口准入、完成判定确认、中断残留清理、返回形状统一、隐式依赖显式化，见 `ARCH-REFACTOR-PLAN-2026-12-26.md`），**这批重构后的隔离服直接调用层实机复测已于 2026-12-26 完成**（见 dev-log「重构实机复测」与 `evidence/refactor-verify-2026-12-26/`；通过真人 QQ 对话驱动模型的端到端链路本轮未测，复测暴露的 `woodcut` 高树干站位与收工拾取问题尚待处理）。
+> 状态说明：状态以 [`dev-log.md`](dev-log.md) 为准；`[x]` 表示已完成并记录，`[ ]` 表示待办、待验证或尚未做正式独立验收。自 2026-12-20 定案任务框架（[`TASK-FRAMEWORK.md`](TASK-FRAMEWORK.md)）以来，T1 内核、T2 原子能力层、T3 Python 薄桥接、T4 移动/伐木、T5 平地（`terrain.flatten` v2）以及 17 个内置任务与 11 个 L2 动作均已落地，并做过多次隔离服冒烟与实机自测（见 dev-log 12-20 至 12-26 各节）；正式独立验收项仍以 SPEC 为准，不因自测通过而自动勾选。测试数量随用例增删变化，这里不再写死总数，最近一次定向/全量运行结果看 dev-log。模型工具入口已收敛为 `mc_actions`/`mc_do`/`mc_observe`/`mc_task`（`mc_character` 已从模型工具表移除，旧动作并入 `mc_do`、长期目标并入 `mc_focus_end`），执行后端为 `mcagent-body`。2026-12-26 已完成一轮架构重构（写入口准入、完成判定确认、中断残留清理、返回形状统一、隐式依赖显式化，见 `ARCH-REFACTOR-PLAN-2026-12-26.md`），**这批重构后的隔离服直接调用层实机复测已于 2026-12-26 完成**（见 dev-log「重构实机复测」与 `evidence/refactor-verify-2026-12-26/`；复测暴露的 `woodcut` 高树干站位与收工拾取问题已修复）。2026-12-31 又完成动作契约、写前日志与恢复、补救决策树的隔离服实机验证（见 `evidence/action-contract-verify-2026-12-31/`）。通过真人 QQ 对话驱动模型的端到端链路本轮未测；正式独立验收仍由服主复核。
 
 ## A. 需要服主决定或操作（当前阻塞）
 
 - [x] **重载 AstrBot 插件**：历史重载与真实对话复核见 dev-log「M3 元工具真实对话实机复核」；注意后续提交仍会自动同步文件但不自动重载，最新改动需在批准后重载才生效。
 - [x] **批准启隔离测试服 + sidecar**：已在 12-19 至 12-25 多次批准并执行隔离服冒烟与实机自测（证据见 `evidence/` 与 dev-log）；后续新功能或本轮重构后的实机验证仍需单独经服主批准开服。
 - [ ] **补齐正式运行配置**：`interact_targets` 练习区坐标、`places` 登记地点、`regions` 至少登记一块练习区授权区域（`mc_do` 的 `dig_block/place_block/open/craft(station)` 在无登记区域时会按设计拒绝）、`features.embodiment`、`player_client` 指向；确认是否开启 `features.conversation` / `features.privacy`。
-- [ ] **MCC 停止能力拍板**：是否放开“不改桥接”约定，为桥接加请求级取消路由。不放开的结论是 G08「叫停后 1 秒内不再发起动作」记不支持、Phase 2 首步止步。
-- [ ] **`testkit/cases/l1.js` 遗留改动**：`follow_arrives_and_stops` 用例是否保留并提交（当前未提交、未实机）。
+- [x] **MCC 停止能力拍板**：已放弃「不改桥接」限制，执行后端改为 `mcagent-body`，叫停直接走本机取消路由；不再需要为 MCC 桥接加请求级取消。
+- [x] **`testkit/cases/l1.js` 遗留改动**：`follow_arrives_and_stops` 用例已提交；实机仍按 C 节验证。
 - [ ] **真实 QQ 端到端与本人目视验收**：群聊桥接、两个审批入口（独立 QQ 管理账号私聊 + MC 审批入口）、叫醒链路、MC 公屏发言真人可见确认。
 - [ ] **低优先确认**：`E:/tmp` 临时下载（`fabric-installer.jar`、`mcc-src`）是否删除；`POST /quit` 去留是否已定；正式服是否启用 `ownerpass` 口令。
 
@@ -27,7 +27,7 @@
 - [ ] 实机未冒烟：`/eat` 成功进食路径、`/follow`（新用例）、装备/整理点击序列在 26.3 服务端的实测。
 - [ ] G02c / G02d 实机：群内/游戏内绑定、冲突、重启、在线选角、离线署名。
 - [ ] G12 开放场地绕墙组合与弯路线路（过门落点目前按直线推算，弯路线路需扩展路线点配置）。
-- [ ] 正式验收由服主复核；当前仅“已实现 + 单测通过（插件 278 / 执行层 68）+ 未实机验证”，不自行宣布通过。
+- [ ] 正式验收由服主复核；当前已有隔离服实机自测与 12-31 动作契约实机验证证据（见 dev-log 最近记录与 `evidence/`），仍不自行宣布通过。
 
 ## D. 后续功能候选（对照 MineAstr 差距，按建议优先级）
 
@@ -42,15 +42,15 @@
 
 方向：任务内核放在 `mcagent-body`（Node），Python 控制面只做根任务状态机、授权与薄桥接；底层动作统一为共享原语，安全/防御反射可抢占，紧循环不调用模型。以下按阶段推进（部分阶段已实现并有单测，见各条括注与 dev-log）：
 
-> 2026-12-27 说明：下面未勾选的项表示“正式独立验收未完成”，不代表任务不存在。`mine.collect`、`smelt.item`、`storage.deposit/withdraw`、`farm.harvest`、`breed.animals`、`shear.sheep`、`ensure.item`、`item.give` 等已作为内置任务实现并有单测（见 `dev-log.md`）；`smelt.item` 只有任务、没有 L2 基本动作；`mine.collect` 与 `smelt.item` 尚未在隔离服实机冒烟。
+> 2026-12-31 说明：下面未勾选的项表示“正式独立验收未完成”，不代表能力不存在。17 个内置任务已注册（含 `smelt.item`、`mine.collect`、`build.design`、`place.station`、`storage.deposit/withdraw`、`farm.harvest`、`breed.animals`、`shear.sheep`、`ensure.item`、`item.give`），均有单测（见 `dev-log.md`）。`smelt.item` 已有内置任务但没有对应的 L2 基本动作、也尚未在隔离服实机冒烟；`mine.collect` 已在 12-31 动作契约实机验证中闭环通过。
 
 - [x] **T0 定案与文档**：社区取舍、优先级带、状态归属、第一版范围与不做项、分阶段 TODO 写入 `TASK-FRAMEWORK.md`、本文件与 `dev-log.md`；无业务代码改动。
 - [x] **T1 Node 任务内核**：`mcagent-body/src/tasks/` 的注册表（定义/参数校验/原始坐标拒绝/目录过滤）、内核（单身体租约、优先级抢占与 LIFO 重入、取消传播、超时、子任务树、事件、非阻塞 `start`）、上下文与回路守卫（无进展/振荡/连续失败/上限/单步超时）、假会话单测 31 项全过。
 - [ ] **T2 原子能力层**（代码与单测完成；部分原语已随 L2 冒烟与任务实机自测验证，**正式逐项冒烟验收仍未做完**）：`mcagent-body/src/capabilities/` 薄适配现有 move/follow/flee/swim/walk_through_door/turn/shield/interact/inventory/sort/equip/toss/eat，并补 dig/place/collect/attack/select_tool/look_at/inspect/craft/smelt；区域/保护方块/允许清单/丢弃授权/攻击半径校验、写后核对与确认窗口、取消与 `AbortSignal` 传播、统一 `{ok, reason, state}` 回执、`createObserver`；新原语默认关闭（fail-closed）。`smelt` 尚未实机。
 - [x] **T3 Python 薄桥接**：`player_client.py` 任务与 L2 接口；`tasks.py` 根任务状态映射；`skills.py` 任务目录/提交/查询与 `mc_do`；插件元工具 `mc_actions/mc_do/mc_observe/mc_task` 已重载并完成真实对话实机复核（见 dev-log M3 复核节，单步写随后亦多次实测）；`mc_character` 保留过渡入口与 `task_*` 兼容动作，并已补充任务占用时的可读提示。
-- [ ] **T4 竖切一（移动 + 伐木）**（代码与单测完成；移动、伐木、拾取等已在隔离服实机自测中跑通并迭代，**正式独立验收与重构后复测未做**）：`src/tasks/builtins/` 注册 `move.to`、`inventory.unload`、`woodcut.gather` 等 17 个内置任务；`scope.js` 支持 `places`、区域 `name` 别名与 `discard_items`；Python 只按申请的 `region/place` 语义参数解析并下发最小 scope，未登记 ID 提交前拒绝。单测与实机自测记录见 `dev-log.md`。
-- [ ] **T5 平地闭环**：`terrain.flatten` 小区域（脚本算坐标、按方块选工具、挖填、清理、流体/保护方块阻塞）。
-- [ ] **T6 挖矿闭环**：`mine.collect`（授权范围可见矿物、工具、拾取、背包、复杂地形与怪物）。
+- [ ] **T4 竖切一（移动 + 伐木）**（代码与单测完成；移动、伐木、拾取等已在隔离服实机自测中跑通并迭代，12-26 重构实机复测与 12-31 动作契约实机验证已完成，**正式独立验收未做**）：`src/tasks/builtins/` 注册 `move.to`、`inventory.unload`、`woodcut.gather` 等 17 个内置任务；`scope.js` 支持 `places`、区域 `name` 别名与 `discard_items`；Python 只按申请的 `region/place` 语义参数解析并下发最小 scope，未登记 ID 提交前拒绝。单测与实机自测记录见 `dev-log.md`。
+- [ ] **T5 平地闭环**（已实现为 `terrain.flatten` v2，正式独立验收未做）：按授权区域勘察并给出报价，再砍树、围堤、挖高、排水、填低并复核，缺料时停下返回备货报价；流体与保护方块按规则阻塞。
+- [ ] **T6 挖矿闭环**（`mine.collect` 已实现，12-31 动作契约实机验证中闭环通过；复杂地形与怪物场景未完整覆盖）：在授权范围内找可见矿物、选工具、采集并核对背包。
 - [ ] **T7 LLM 调控**：任务目录给模型、仅含已注册任务名与语义参数的计划提交、有限升级选项、调用次数与预算验证（循环内模型调用为 0）。
 - [ ] **T8 机械/蓝图地基**（代码与单测完成（2026-12-27），未隔离服实机）：移植 Blockhead 蓝图模块（地标模板、村庄小屋、勘测计划、自然方块判定、朝向编译器、分段执行器）与 `build.design` 任务：参数只收区域、蓝图种类/名称、朝向与锚点，坐标在任务内编译；逐操作执行、逐块核对，缺料/场地被占/世界变化时阻塞，被抢占或重新提交后跳过已建部分；插件任务目录列出可用蓝图并解析地点型 anchor；LLM 不填坐标清单。
 - [ ] **T9 鞘翅预研（独立门禁）**：隔离服连续 3 次验证起飞/航向/高度/烟花/落点；不通过记不支持，不阻塞其他项。
@@ -58,7 +58,7 @@
 
 ## F. ADR 0002 自底向上里程碑（2026-12-20 起；详见 ADR 0002）
 
-- [ ] **M1 原语导入**（代码与单测完成；L2 冒烟与后续任务自测已覆盖其中多项，**独立验收未全部完成**）：安装锁定 `mineflayer-tool@1.2.0`/`collectblock@1.6.0`/`pvp@1.3.2`/`auto-eat@5.0.3`/`armor-manager@2.0.1`（MIT）；新增 `src/primitives/*` 薄包装，`dig/place/attack/select_tool/collect/eat` 接入生态包并保留 scope/写后核对/取消/失败原因；新增 `look_at` 原语；`/tasks/status` 暴露 `result_reason` 与 `result_data`。历史冒烟记录见 `evidence/l2-smoke-2026-12-20/`（37/42）与 dev-log，`eat` 已成功路径复测并加消耗确认。
-- [ ] **M2 L2 核心动作**（代码与单测完成；11 动作曾在隔离服批量冒烟，后续窗口与显式参数契约已再改动，最新契约见 README）：`src/skills/l2/` 落地 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe/close` 与统一回执、`/l2/actions`、`/l2/run`；`craft` 改为窗口点击逐次合成并含缺料清单与工作台显式需求（`window_id` 必传于容器取放关闭）；26.3 组件物品 legacy nbt 清理（`item_compat.js`）；熔炼原语 `smelt` 已实现（`capabilities.smelt` + `primitives/smelt.js`，默认关闭、未实机），未移植 mc_claw 配方树。
-- [x] **M3 L2 扩展与暴露**（暴露部分已重载并完成真实对话复核；写动作未成功实测，服主决定暂缓点坐标式交互，等方块感知/语义目标改进）：插件原生元工具 `mc_actions/mc_do/mc_observe/mc_task` 已对接 `/l2/actions`、`/l2/run`、`/tasks/*`（`mc_character` 已从模型工具表移除，旧动作并入 `mc_do`、长期目标并入 `mc_focus_end`）；`mc_do` 写动作按目标坐标下发最小授权区域、越界 Python 拒绝；`go_to` 支持 `place` 与超时位置核对；`skills/l2` 的 `go_to` 按真实移动结果报失败。未做：`build_platform`/`clear_area`（拆 Blockhead terrain/building）；`mc_character` 已从模型工具表移除：旧角色动作并入 `mc_do`，长期目标设置/暂停/恢复并入 `mc_focus_end`。
-- [ ] **M4 任务模板**：`woodcut.gather` 底层改 `collectblock`，按需移植 Blockhead/MineAstr 技能。
+- [ ] **M1 原语导入**（代码与单测完成；L2 冒烟与后续任务自测已覆盖其中多项，**独立验收未全部完成**）：安装锁定 `mineflayer-tool@1.2.0`/`collectblock@1.6.0`/`auto-eat@5.0.3`/`armor-manager@2.0.1`（MIT）与近战引擎 `@nxg-org/mineflayer-custom-pvp@1.7.16`（GPL-3.0，已替换旧 `mineflayer-pvp`）；新增 `src/primitives/*` 薄包装，`dig/place/attack/select_tool/collect/eat` 接入生态包并保留 scope/写后核对/取消/失败原因；新增 `look_at` 原语；`/tasks/status` 暴露 `result_reason` 与 `result_data`。历史冒烟记录见 `evidence/l2-smoke-2026-12-20/`（37/42）与 dev-log，`eat` 已成功路径复测并加消耗确认。
+- [ ] **M2 L2 核心动作**（代码与单测完成；11 动作曾在隔离服批量冒烟，后续窗口与显式参数契约已再改动，最新契约见 README）：`src/skills/l2/` 落地 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe/close` 与统一回执、`/l2/actions`、`/l2/run`；`craft` 改为窗口点击逐次合成并含缺料清单与工作台显式需求（`window_id` 必传于容器取放关闭）；26.3 组件物品 legacy nbt 清理（`item_compat.js`）；熔炼原语 `smelt` 已实现（默认关闭、未实机），熔炼任务 `smelt.item` 已注册为内置任务但尚未实机冒烟，未移植 mc_claw 配方树。
+- [x] **M3 L2 扩展与暴露**（暴露部分已重载并完成真实对话复核；12-26 重构实机复测与 12-31 动作契约实机验证已覆盖 L2 挖/放、写前日志恢复与任务闭环；`build_platform`/`clear_area` 未做）：插件原生元工具 `mc_actions/mc_do/mc_observe/mc_task` 已对接 `/l2/actions`、`/l2/run`、`/tasks/*`（`mc_character` 已从模型工具表移除，旧动作并入 `mc_do`、长期目标并入 `mc_focus_end`）；`mc_do` 写动作按目标坐标或语义参数下发最小授权区域，越界在插件侧拒绝；`go_to` 支持 `place` 与超时位置核对，并按真实移动结果报失败。未做：`build_platform`/`clear_area`（拆 Blockhead terrain/building）。
+- [ ] **M4 任务模板**（17 个内置任务已注册，含 `smelt.item`、`mine.collect`、`build.design`、`place.station`；正式独立验收与部分实机冒烟未做）：`woodcut.gather` 已改用 `collect`（collectblock）原语，并修复高树干站位与收工拾取；Blockhead 地形/建造模块与 harness 感知函数已按需移植，MineAstr/Mc_claw 技能未全量移植。
