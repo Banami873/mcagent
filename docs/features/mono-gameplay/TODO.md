@@ -4,13 +4,23 @@
 
 ## A. 需要服主决定或操作（当前阻塞）
 
-- [x] **重载 AstrBot 插件**：历史重载与真实对话复核见 dev-log「M3 元工具真实对话实机复核」；注意后续提交仍会自动同步文件但不自动重载，最新改动需在批准后重载才生效。
+- [ ] **重载 AstrBot 插件**：历史重载与真实对话复核见 dev-log「M3 元工具真实对话实机复核」；后续提交仍会自动同步文件但不自动重载，当前最新插件提交（含黑名单模式单步写、`mc_observe` 坐标展示等 8 个未推送提交）尚未重载，需服主批准后重载才生效。
 - [x] **批准启隔离测试服 + sidecar**：已在 12-19 至 12-25 多次批准并执行隔离服冒烟与实机自测（证据见 `evidence/` 与 dev-log）；后续新功能或本轮重构后的实机验证仍需单独经服主批准开服。
-- [ ] **补齐正式运行配置**：`interact_targets` 练习区坐标、`places` 登记地点、`regions` 至少登记一块练习区授权区域（`mc_do` 的 `dig_block/place_block/open/craft(station)` 在无登记区域时会按设计拒绝）、`features.embodiment`、`player_client` 指向；确认是否开启 `features.conversation` / `features.privacy`。
+- [ ] **补齐正式运行配置**（坐标类按服主决定保持留空，重点是接上未接的配置并清理失效配置）：
+  - **正式服 link 基线与测试残留**（2026-12-31 已执行）：`link` 从隔离服 `127.0.0.1:18765` + `isolated-test-token` 换回 `prod-link.bak` 的 `k1.minekuai.com:20466` + 正式 token；隔离测试残留恢复默认：`autonomy.idle_minutes` 1→10、`allowed_tasks` `["woodcut.gather"]`→`[]`、`focus_max_turns` 3→20、`focus_max_minutes` 60→120、`focus_failure_limit` 2→3、`budget.daily_autonomous_tokens` 2000000→500000、`player_client.regions_whitelist` false→true。配置改动需重载 AstrBot 才生效。
+  - **模组侧正式配置**：正式服 `config/mcagent.json` 的 `owner_auth`（ownerpass）、`identity`（`mono_players`/`owners`）、`guard` 等尚未启用或未写入的项。
+  - **sidecar 启动环境变量**：sidecar 没有配置文件，正式启动靠环境变量——`MC_HOST`/`MC_PORT`/`MC_USERNAME`/`MC_AUTH`、`MCAGENT_CAPABILITIES`、自保参数（`MCAGENT_SELF_DEFENSE_*`、`MCAGENT_PLAYER_ATTACK_REACTION`）、`MCAGENT_BUILD_PLANS_DIR` 等的正式取值清单与启动方式。
+  - **插件功能开关拍板**：`features.privacy` / `features.conversation` / `features.knowledge`、`mc_chat.allowed_players`、`autonomy` 正式值。
+  - **清理旧备份**（2026-12-31 已执行）：`data/config` 下 6 个旧 `astrbot_plugin_mcagent_config.json.*bak` 已移出配置目录（回收站接口被拦，改移到 `E:/mcagent-cleanup-backup-20261231/astrbot-config-20261231/moved-from-config/`），只保留 `prod-link.bak`。
+  - **坐标类保持留空**：`player_client.interact_targets`、`places`、`regions` 留空，不填坐标。
 - [x] **MCC 停止能力拍板**：已放弃「不改桥接」限制，执行后端改为 `mcagent-body`，叫停直接走本机取消路由；不再需要为 MCC 桥接加请求级取消。
 - [x] **`testkit/cases/l1.js` 遗留改动**：`follow_arrives_and_stops` 用例已提交；实机仍按 C 节验证。
-- [ ] **真实 QQ 端到端与本人目视验收**：群聊桥接、两个审批入口（独立 QQ 管理账号私聊 + MC 审批入口）、叫醒链路、MC 公屏发言真人可见确认。
-- [ ] **低优先确认**：`E:/tmp` 临时下载（`fabric-installer.jar`、`mcc-src`）是否删除；`POST /quit` 去留是否已定；正式服是否启用 `ownerpass` 口令。
+- [ ] **真实 QQ 端到端与本人目视验收**（需先重载插件）：按 12-26 实机结果收窄到未验证部分——QQ 回原会话、`speak_qq`、两个审批入口（独立 QQ 管理账号私聊 + MC 审批入口）、离线跳过通知、`allowed_players` 非空丢弃、宽限期后平台缺失告警、自主 GO、重载后自主回合触发、MC 公屏发言真人目视确认。已实机确认：MC 公屏点名进模型并回复、点名下线与唤醒、暂停/完成通知上公屏、用户与自主任务提交完成、抢占与自动恢复。
+- [ ] **低优先确认**：
+  - [x] `E:/tmp` 历史下载（`fabric-installer.jar`、`mcc-src`）：已迁至 `tools/reference/`，`E:/tmp` 无残留。
+  - `POST /quit`：保留（「主动下线 → 60 秒不重连 → QQ 呼叫上线」依赖的本机回环接口，无参数、不暴露给插件客户端）。
+  - 正式服 `ownerpass`：启用；服主在正式服控制台执行 `/mcagent ownerpass <口令>`，再由 `Banami873` 进服 `/mc login <口令>` 验证；未启用前服主权限不受影响。
+- [ ] **未推送提交是否 push**：根仓 45 个、插件仓 8 个本地提交未推送，待服主决定。
 
 ## B. 重载后助手可立即做的验证
 
@@ -62,3 +72,10 @@
 - [ ] **M2 L2 核心动作**（代码与单测完成；11 动作曾在隔离服批量冒烟，后续窗口与显式参数契约已再改动，最新契约见 README）：`src/skills/l2/` 落地 `go_to/dig_block/place_block/open/take/put/craft/equip/eat/observe/close` 与统一回执、`/l2/actions`、`/l2/run`；`craft` 改为窗口点击逐次合成并含缺料清单与工作台显式需求（`window_id` 必传于容器取放关闭）；26.3 组件物品 legacy nbt 清理（`item_compat.js`）；熔炼原语 `smelt` 已实现（默认关闭、未实机），熔炼任务 `smelt.item` 已注册为内置任务但尚未实机冒烟，未移植 mc_claw 配方树。
 - [x] **M3 L2 扩展与暴露**（暴露部分已重载并完成真实对话复核；12-26 重构实机复测与 12-31 动作契约实机验证已覆盖 L2 挖/放、写前日志恢复与任务闭环；`build_platform`/`clear_area` 未做）：插件原生元工具 `mc_actions/mc_do/mc_observe/mc_task` 已对接 `/l2/actions`、`/l2/run`、`/tasks/*`（`mc_character` 已从模型工具表移除，旧动作并入 `mc_do`、长期目标并入 `mc_focus_end`）；`mc_do` 写动作按目标坐标或语义参数下发最小授权区域，越界在插件侧拒绝；`go_to` 支持 `place` 与超时位置核对，并按真实移动结果报失败。未做：`build_platform`/`clear_area`（拆 Blockhead terrain/building）。
 - [ ] **M4 任务模板**（17 个内置任务已注册，含 `smelt.item`、`mine.collect`、`build.design`、`place.station`；正式独立验收与部分实机冒烟未做）：`woodcut.gather` 已改用 `collect`（collectblock）原语，并修复高树干站位与收工拾取；Blockhead 地形/建造模块与 harness 感知函数已按需移植，MineAstr/Mc_claw 技能未全量移植。
+
+## G. 全流程管家实机测试缺口（2026-12-31，见 STEWARD-E2E-PLAN-2026-12-31.md）
+
+- [ ] **自然语言发起任意多步计划**（高优，先实现再测）：目前只有两个固定组合模板（做铁镐、备料建小屋）会自动推进；`mc_task(action=plan)` 要求已有进行中的目标，而普通提交一个任务后该目标立即在执行，模型没法用自然语言把多个任务串成一条新计划。改法：没有进行中目标时允许直接用计划新建目标（带一句说明），沿用自动推进、缺料自动补做、失败暂停与恢复；同步提示词、任务目录说明与测试。
+- [ ] **地标感知补全**（高优，先实现再测）：附近地标只认树、铁/煤矿、水、工作台、熔炉、床、箱子 8 类，管家常用的农田/庄稼、木桶/潜影盒、高炉/烟熏炉看不到；补齐感知定义、快照中文标签与测试。
+- [ ] **运行中的 AstrBot 重载**：进程仍是 12-31 05:00 加载的插件代码，未包含仓储台账快照与只读台账路由（`7f459a0`）；台账段经自然语言验证前需服主批准后重载。
+- [ ] **实测中追加的缺口**：待实机执行后补充。
