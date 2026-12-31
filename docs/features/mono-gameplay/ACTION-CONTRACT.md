@@ -110,7 +110,8 @@
 - 定向测试（2026-12-28）：`capabilities-contract.test.js`、`tasks-remedy.test.js`、`action-contract-integration.test.js` 以及 `capabilities`、`tasks-kernel`、`tasks-loop`、`tasks-builtins`、`tasks-mine-collect`、`tasks-terrain`、`tasks-routes`、`l2-actions`、`server`、`primitives`、`self-defense` 共 233 项通过，覆盖前置不成立被拒、写后不成立报 `verification_failed`、读不到状态按不成立、未声明契约能力行为不变、写前日志记录/摘要/恢复、补救表各路径与次数上限、任务结果 `changes` 摘要、`POST /tasks/restore`。
 - 隔离服实机验证（2026-12-31，证据见 `evidence/action-contract-verify-2026-12-31/`）：前置拦截 5 条（越权、缺工具、超距、目标被占、无依托面）全部被契约拒绝且方块未变；建造 2×2 四块放置并核对后按运行恢复 4/4；建造中途叫停结果带 `changes: {changed:2, restorable:2}` 且恢复 2/2、区域无残留；L2 直接挖方块带 run_id 记录写前日志并恢复回原方块；`mine.collect` 挖取闭环通过；缺镐采石触发补救 1 次后以 `blocked/no_tool` 结束且不循环。
 - 实机过程中修复：任务状态暴露 `changes`、状态按写前日志实时汇总、写入后被中止的 `dig`/`place` 仍记写前日志、中止动作时等待执行器收尾（避免叫停后恢复漏块）。
-- 未验证：写后谓词失败（`verification_failed`）与补救成功自愈（换工具后重试成功）在实机没有自然触发路径，仅单测覆盖；取消/抢占与越权不补救由单测覆盖；2026-12-31 迁移的 14 个写能力（`till`、`plant`、`interact`、`toss`、`give_item`、`equip`、`eat`、`sort`、`craft`、`smelt`、容器存取、`feed_animal`、`shear`）仅单测通过，未在隔离服实机复测；未跑全量测试。
+- 未验证：写后谓词失败（`verification_failed`）与补救成功自愈（换工具后重试成功）在实机没有自然触发路径，仅单测覆盖；取消/抢占与越权不补救由单测覆盖；未跑全量测试。
+- 迁移后的 14 个写能力隔离服实机验证（2026-12-31，证据见 `evidence/migrated-contracts-verify-2026-12-31/`）：43 项全部通过，覆盖 `till`、`plant`（含写前日志与恢复）、`interact`、`toss`、`equip`、`eat`、`sort`、`craft`、`smelt`、`container_open/put/take/close`、`feed_animal`、`shear`、`give_item` 的成功路径与前置拒绝（越权、缺工具、缺料、非法目标、无窗口、玩家不存在等）。未验证：`eat` 面包成功路径（饱食度已满且饥饿效果未降，改用金苹果验证成功路径）、写前日志不跨重启。
 
 ## 10. 实现落地记录（2026-12-28）
 

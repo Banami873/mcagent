@@ -1,0 +1,686 @@
+{
+  "total": 43,
+  "passed": 43,
+  "failed": 0,
+  "results": [
+    {
+      "name": "setup: 角色位置与场景方块",
+      "pass": true,
+      "detail": {
+        "pos": {
+          "x": 300.5,
+          "y": 121,
+          "z": 300.5,
+          "health": 20,
+          "food": 20,
+          "gamemode": "survival",
+          "on_ground": true,
+          "sneak": false,
+          "sprinting": false,
+          "in_water": false,
+          "oxygen": null,
+          "blocking": false,
+          "held": {
+            "name": "oak_log",
+            "count": 6
+          },
+          "yaw_deg": 180,
+          "pitch_deg": 0
+        },
+        "till": "dirt",
+        "soil": "farmland",
+        "table": "crafting_table",
+        "chest": "chest",
+        "furnace": "furnace",
+        "lever": "lever",
+        "dirt": 8
+      }
+    },
+    {
+      "name": "till 越权（无授权区域）",
+      "pass": true,
+      "detail": {
+        "expected": "out_of_scope",
+        "got": "out_of_scope",
+        "detail": {
+          "action": "till"
+        }
+      }
+    },
+    {
+      "name": "till 不可耕方块（石头）",
+      "pass": true,
+      "detail": {
+        "expected": "unsupported_target",
+        "got": "unsupported_target",
+        "detail": {
+          "target": {
+            "x": 300,
+            "y": 120,
+            "z": 300
+          },
+          "block": "stone"
+        }
+      }
+    },
+    {
+      "name": "equip 准备（主手锄头）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": "[object Object]"
+      }
+    },
+    {
+      "name": "till 成功（泥土→耕地）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "tilled": {
+            "x": 300,
+            "y": 120,
+            "z": 302,
+            "before": "dirt",
+            "after": "farmland",
+            "hoe": "iron_hoe"
+          },
+          "confirmed": true
+        }
+      }
+    },
+    {
+      "name": "plant 越权（无授权区域）",
+      "pass": true,
+      "detail": {
+        "expected": "out_of_scope",
+        "got": "out_of_scope",
+        "detail": {
+          "action": "plant"
+        }
+      }
+    },
+    {
+      "name": "plant 土壤不符（下方石头）",
+      "pass": true,
+      "detail": {
+        "expected": "invalid_support",
+        "got": "invalid_support",
+        "detail": {
+          "target": {
+            "x": 300,
+            "y": 121,
+            "z": 303
+          },
+          "support": {
+            "x": 300,
+            "y": 120,
+            "z": 303
+          },
+          "block": "stone",
+          "required": "farmland"
+        }
+      }
+    },
+    {
+      "name": "plant 非种子物品",
+      "pass": true,
+      "detail": {
+        "expected": "invalid_params",
+        "got": "invalid_params",
+        "detail": {
+          "item": "stone"
+        }
+      }
+    },
+    {
+      "name": "plant 缺种子",
+      "pass": true,
+      "detail": {
+        "expected": "missing_materials",
+        "got": "missing_materials",
+        "detail": {
+          "item": "wheat_seeds",
+          "need": 1,
+          "have": 0
+        }
+      }
+    },
+    {
+      "name": "plant 成功（播种小麦）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "planted": {
+            "x": 300,
+            "y": 121,
+            "z": 301,
+            "item": "wheat_seeds",
+            "crop": "wheat",
+            "block": "wheat",
+            "age": 0
+          },
+          "inventory_before": 4,
+          "inventory_after": 3,
+          "confirmed": true
+        }
+      }
+    },
+    {
+      "name": "plant 写前日志（air→wheat）",
+      "pass": true,
+      "detail": [
+        {
+          "pos": {
+            "x": 300,
+            "y": 121,
+            "z": 301
+          },
+          "before": "air",
+          "after": "wheat",
+          "capability": "plant",
+          "task": null
+        }
+      ]
+    },
+    {
+      "name": "plant 写前日志恢复（挖回空气）",
+      "pass": true,
+      "detail": {
+        "restoreRes": [
+          {
+            "pos": {
+              "x": 300,
+              "y": 121,
+              "z": 301
+            },
+            "ok": true,
+            "error": null
+          }
+        ],
+        "block": "air"
+      }
+    },
+    {
+      "name": "equip 缺物品",
+      "pass": true,
+      "detail": {
+        "expected": "item_not_found",
+        "got": "item_not_found",
+        "detail": {
+          "item": "diamond_sword",
+          "need": 1,
+          "have": 0
+        }
+      }
+    },
+    {
+      "name": "equip 非法 destination",
+      "pass": true,
+      "detail": {
+        "expected": "invalid_params",
+        "got": "invalid_params",
+        "detail": {
+          "destination": "tail"
+        }
+      }
+    },
+    {
+      "name": "equip 成功（主手铁剑）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": "[object Object]"
+      }
+    },
+    {
+      "name": "eat 饱食度已满",
+      "pass": true,
+      "detail": {
+        "expected": "food_full",
+        "got": "food_full",
+        "detail": {
+          "food": 20
+        }
+      }
+    },
+    {
+      "name": "eat 背包没有指定食物",
+      "pass": true,
+      "detail": {
+        "expected": "item_not_found",
+        "got": "item_not_found",
+        "detail": {
+          "item": "apple"
+        }
+      }
+    },
+    {
+      "name": "eat 成功（金苹果，不依赖饱食度）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "ate": {
+            "name": "golden_apple",
+            "count": 1
+          },
+          "via": "auto-eat",
+          "food_before": 20,
+          "food_after": 20,
+          "confirmed": true
+        }
+      }
+    },
+    {
+      "name": "sort 成功（整理背包并回读确认）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": "[object Object]"
+      }
+    },
+    {
+      "name": "toss 未授权丢弃",
+      "pass": true,
+      "detail": {
+        "expected": "discard_not_allowed",
+        "got": "discard_not_allowed",
+        "detail": {
+          "item": "dirt"
+        }
+      }
+    },
+    {
+      "name": "toss 成功（丢弃 1 个泥土）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": "[object Object]"
+      }
+    },
+    {
+      "name": "give_item 玩家不存在",
+      "pass": true,
+      "detail": {
+        "expected": "player_not_found",
+        "got": "player_not_found",
+        "detail": {
+          "player": "GhostPlayer"
+        }
+      }
+    },
+    {
+      "name": "give_item 准备：辅助角色可见",
+      "pass": true,
+      "detail": {
+        "players": [
+          "Mono_official",
+          "TestFollower"
+        ]
+      }
+    },
+    {
+      "name": "give_item 成功（面向玩家丢出泥土）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "tossed": {
+            "name": "dirt",
+            "count": 1
+          },
+          "player": {
+            "name": "TestFollower",
+            "x": 300.5,
+            "y": 121,
+            "z": 302.5
+          },
+          "distance": 2
+        }
+      }
+    },
+    {
+      "name": "craft station 不是工作台",
+      "pass": true,
+      "detail": {
+        "expected": "station_not_found",
+        "got": "station_not_found",
+        "detail": {
+          "station": {
+            "x": 300,
+            "y": 120,
+            "z": 300
+          }
+        }
+      }
+    },
+    {
+      "name": "craft 成功（手搓木板）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "item": "oak_planks",
+          "crafted": 1,
+          "produced": 4,
+          "station": null,
+          "via": "window-clicks"
+        }
+      }
+    },
+    {
+      "name": "craft 成功（工作台合成木板）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "item": "oak_planks",
+          "crafted": 1,
+          "produced": 4,
+          "station": {
+            "x": 301,
+            "y": 121,
+            "z": 300
+          },
+          "via": "window-clicks"
+        }
+      }
+    },
+    {
+      "name": "smelt 目标不是熔炉",
+      "pass": true,
+      "detail": {
+        "expected": "invalid_support",
+        "got": "invalid_support",
+        "detail": {
+          "target": {
+            "x": 300,
+            "y": 120,
+            "z": 300
+          },
+          "block": "stone"
+        }
+      }
+    },
+    {
+      "name": "smelt 缺燃料",
+      "pass": true,
+      "detail": {
+        "expected": "missing_fuel",
+        "got": "missing_fuel",
+        "detail": {
+          "fuel": "charcoal",
+          "need": 1,
+          "have": 0
+        }
+      }
+    },
+    {
+      "name": "smelt 成功（沙子→玻璃）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "smelted": 1,
+          "input": "sand",
+          "output": "glass",
+          "fuel": "coal",
+          "fuel_used": 1
+        }
+      }
+    },
+    {
+      "name": "container_take 无打开窗口",
+      "pass": true,
+      "detail": {
+        "expected": "no_open_window",
+        "got": "no_open_window"
+      }
+    },
+    {
+      "name": "container_open 成功",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "target": {
+            "x": 302,
+            "y": 121,
+            "z": 300,
+            "block": "chest"
+          },
+          "window_id": "1",
+          "window": {
+            "type": "minecraft:generic_9x3",
+            "title": {
+              "type": "compound",
+              "value": {
+                "translate": {
+                  "type": "string",
+                  "value": "container.chest"
+                }
+              }
+            },
+            "items": [],
+            "slots": 63
+          }
+        }
+      }
+    },
+    {
+      "name": "container_put 成功",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "window_id": "1",
+          "item": "dirt",
+          "put": 1,
+          "remaining": 6,
+          "window": {
+            "type": "minecraft:generic_9x3",
+            "title": {
+              "type": "compound",
+              "value": {
+                "translate": {
+                  "type": "string",
+                  "value": "container.chest"
+                }
+              }
+            },
+            "items": [
+              {
+                "slot": 0,
+                "name": "dirt",
+                "count": 1
+              }
+            ],
+            "slots": 63
+          }
+        }
+      }
+    },
+    {
+      "name": "container_take 成功",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "window_id": "1",
+          "item": "dirt",
+          "taken": 1,
+          "remaining": 0,
+          "window": {
+            "type": "minecraft:generic_9x3",
+            "title": {
+              "type": "compound",
+              "value": {
+                "translate": {
+                  "type": "string",
+                  "value": "container.chest"
+                }
+              }
+            },
+            "items": [],
+            "slots": 63
+          }
+        }
+      }
+    },
+    {
+      "name": "container_close 成功",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "closed": true,
+          "window_id": "1",
+          "window_type": "minecraft:generic_9x3"
+        }
+      }
+    },
+    {
+      "name": "entities 读取区域内实体",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": "[object Object]"
+      }
+    },
+    {
+      "name": "feed_animal 实体不存在",
+      "pass": true,
+      "detail": {
+        "expected": "target_not_found",
+        "got": "target_not_found",
+        "detail": {
+          "entity_id": 99999
+        }
+      }
+    },
+    {
+      "name": "feed_animal 成功（喂牛小麦）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "entity_id": 1724,
+          "species": "cow",
+          "item": "wheat",
+          "item_before": 4,
+          "item_after": 3,
+          "consumed": 1,
+          "love_before": null,
+          "love_after": null,
+          "in_love": null,
+          "confirmed": true
+        }
+      }
+    },
+    {
+      "name": "shear 缺剪刀",
+      "pass": true,
+      "detail": {
+        "expected": "no_tool",
+        "got": "no_tool",
+        "detail": {
+          "item": "shears",
+          "need": 1,
+          "have": 0
+        }
+      }
+    },
+    {
+      "name": "shear 成功（剪羊毛）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "entity_id": 1725,
+          "species": "sheep",
+          "sheared_before": false,
+          "sheared_after": true,
+          "wool_before": 0,
+          "wool_after": 0,
+          "wool_delta": 0,
+          "wool_items": {
+            "before": {},
+            "after": {}
+          },
+          "confirmed": true
+        }
+      }
+    },
+    {
+      "name": "shear 已剪过再剪",
+      "pass": true,
+      "detail": {
+        "expected": "unsupported_target",
+        "got": "unsupported_target",
+        "detail": {
+          "entity_id": 1725,
+          "already_sheared": true
+        }
+      }
+    },
+    {
+      "name": "interact 越权（无授权区域）",
+      "pass": true,
+      "detail": {
+        "expected": "out_of_scope",
+        "got": "out_of_scope",
+        "detail": {
+          "action": "interact"
+        }
+      }
+    },
+    {
+      "name": "interact 成功（拉杆）",
+      "pass": true,
+      "detail": {
+        "ok": true,
+        "reason": null,
+        "state": {
+          "interacted": {
+            "name": "lever",
+            "x": 299,
+            "y": 121,
+            "z": 300
+          },
+          "state_before": {
+            "powered": false,
+            "facing": "north",
+            "face": "floor"
+          },
+          "state_after": {
+            "powered": true,
+            "facing": "north",
+            "face": "floor"
+          },
+          "changed": true,
+          "confirmed": true
+        }
+      }
+    }
+  ]
+}
