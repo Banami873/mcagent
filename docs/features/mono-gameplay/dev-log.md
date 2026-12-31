@@ -1880,3 +1880,10 @@
 - **改动**：修正 `HIGH-LEVEL-TOOLS-PLAN.md` 中「`smelt.item` 任务未做」的错误说法（任务已在 `builtins/smelt.js` 注册，未做的是隔离服实机冒烟），补齐已注册内置任务清单至 17 个并同步 P4/P5 与缺口表；更新 `TODO.md` 顶部状态、A 节两项已解决阻塞、C 节写死的测试计数、E 节 T4–T6 与 F 节 M1–M4 的现状描述。
 - **验证**：对照 `builtins/index.js`、L2 `ACTION_CATALOG`、`capabilities/index.js`、`main.py` 与最近 dev-log 逐项核实；无代码改动，未跑测试。
 - **未验证**：无；实机状态以既有证据为准。
+
+### 仓库卫生清理（2026-12-31）
+
+- **起因**：清单列出的已合并/过期 worktree、分支、stash 与临时目录仍占用工作区，且部分文档与代码不一致。
+- **改动**：确认 10 个已合并分支与 11 个 worktree 无未提交改动后，移除根仓 9 个与插件仓 2 个 worktree，删除 10 个已合并分支、`wt/escape-fallback-ground`、`wt/plugin-needs-selfdefense-status` 与根仓 `stash@{0}`（旧 pvp 备份）；清理 `E:/mcagent-worktrees`、`E:/mcagent-wt`、`C:/Users/Banan/WorkBuddy/Worktrees/mcagent` 下残留目录及 `E:/tmp` 下 `pvp-inspect*`、`pvpcheck`、`mcagent-testkit`。`E:/tmp/ref-repos` 与清单外的 `agg-sample`、`mcagent-sync-sandbox`、`tail_death.txt` 保留；插件仓已合并的 `feat/autonomy-core`、`feat/task-notifications` 未在清单内，保留。
+- **验证**：清理前后核对 `git worktree list`、`git branch -vv`、`git stash list` 与目录存在性；删除前完整备份到 `E:/mcagent-cleanup-backup-20261231/`，目录通过回收站删除。
+- **未验证**：无业务代码改动，未跑测试。
