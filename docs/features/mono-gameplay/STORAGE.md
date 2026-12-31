@@ -96,7 +96,7 @@
 ## 7. 影响哪些已有功能
 
 - 统一接地快照多一节【仓储台账】，插件快照相关测试需同步更新。
-- `container_open` / `container_take` / `container_put` 成功后多一次台账写入，返回内容不变；`storage.deposit` / `storage.withdraw` 自动更新台账。
+- `container_open` / `container_take` / `container_put` 与 L2 动作 `open` / `take` / `put` 成功后多一次台账写入（只记箱子/木桶/潜影盒等可存取容器，工作台与熔炉不记），返回内容不变；`storage.deposit` / `storage.withdraw` 自动更新台账。
 - 任务目录多 `storage.organize`，插件任务中文名映射补「整理仓储」；`mc_actions` / 任务列表相应变化。
 - 不改审批、自保、自主、专注、对话、QQ 桥接、模组。
 

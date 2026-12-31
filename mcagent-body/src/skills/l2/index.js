@@ -7,7 +7,7 @@
 const { TaskError } = require('../../tasks/errors');
 const { normalizeScope, assertWritable, assertBlockWritable } = require('../../capabilities/scope');
 const { reasonOf } = require('../../primitives/reasons');
-const { openBlockWindow, summarizeWindow, takeFromWindow, putToWindow, normalizeBlockName } = require('../../primitives/container');
+const { CONTAINER_BLOCKS, openBlockWindow, summarizeWindow, takeFromWindow, putToWindow, normalizeBlockName } = require('../../primitives/container');
 const { craftItem } = require('../../primitives/craft');
 const { equipArmor } = require('../../primitives/armor');
 const { observeWorld } = require('./observe');
@@ -78,9 +78,43 @@ function createL2Actions(options = {}) {
   const act = options.act;
   if (typeof act !== 'function') throw new TaskError('invalid_kernel', 'createL2Actions 需要 act');
   const reach = options.reach === undefined ? 4.5 : options.reach;
+  const ledger = options.ledger || null;
   const state = { window: null, windowId: null, openedAt: null };
   const watchedBots = new WeakSet();
   let windowSeq = 0;
+
+  const dimensionOf = (bot) => {
+    const dim = bot && bot.game && bot.game.dimension;
+    return typeof dim === 'string' && dim ? dim : 'minecraft:overworld';
+  };
+
+  const ledgerContents = (window) => {
+    const out = {};
+    const summary = summarizeWindow(window);
+    for (const it of (summary && summary.items) || []) {
+      const name = normalizeBlockName(it.name);
+      const count = Number(it.count) || 0;
+      if (!name || count <= 0) continue;
+      out[name] = (out[name] || 0) + count;
+    }
+    return out;
+  };
+
+  const rememberWindow = (bot, window) => {
+    const opened = state.openedAt;
+    if (!ledger || !window || !opened || !opened.pos || !CONTAINER_BLOCKS.has(opened.block)) return;
+    try {
+      ledger.recordSeen({
+        dimension: dimensionOf(bot),
+        x: opened.pos.x,
+        y: opened.pos.y,
+        z: opened.pos.z,
+        contents: ledgerContents(window),
+      });
+    } catch (_) {
+      // 台账写入失败不影响容器动作
+    }
+  };
 
   const clearWindow = () => {
     state.window = null;
@@ -218,6 +252,7 @@ function createL2Actions(options = {}) {
       state.window = window;
       state.windowId = String(++windowSeq);
       state.openedAt = { pos, block: name, at: Date.now() };
+      rememberWindow(bot, window);
       return { target: { ...pos, block: name }, window_id: state.windowId, window: summarizeWindow(window) };
     },
 
@@ -228,6 +263,7 @@ function createL2Actions(options = {}) {
       const bot = containerBot();
       const window = requireWindowOf(bot, params);
       const res = await takeFromWindow(bot, session, window, item, count);
+      rememberWindow(bot, window);
       return res;
     },
 
@@ -238,6 +274,7 @@ function createL2Actions(options = {}) {
       const bot = containerBot();
       const window = requireWindowOf(bot, params);
       const res = await putToWindow(bot, session, window, item, count);
+      rememberWindow(bot, window);
       return res;
     },
 

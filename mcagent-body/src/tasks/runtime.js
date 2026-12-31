@@ -36,7 +36,7 @@ function createTaskRuntime(options = {}) {
     : parseCapabilities(options.capabilities);
   const executor = createCapabilityExecutor({ session, ledger: options.ledger || null });
   const observer = createObserver({ session });
-  const l2 = createL2Actions({ session, act: executor.act, observe: observer });
+  const l2 = createL2Actions({ session, act: executor.act, observe: observer, ledger: options.ledger || null });
   const kernel = createKernel({
     registry,
     capabilities,

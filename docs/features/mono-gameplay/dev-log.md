@@ -1931,3 +1931,10 @@
 - **AstrBot 重载**：用本机面板配置里的密钥签临时 JWT 调用 `POST /api/plugin/reload`（插件 `astrbot_plugin_mcagent`），返回「重载成功」。重载后插件读取的是磁盘上的正式服配置（link 指向 `k1.minekuai.com`），随即把原配置备份到 `E:/tmp/mcagent-testkit/astrbot_plugin_mcagent_config.prod-backup-20261231.json`，临时改为隔离测试服值（link `127.0.0.1:18765`、令牌 `isolated-test-token`、`regions_whitelist=false`）并再次重载，日志确认已连接 `mc-isolated-test`。
 - **验证**：sidecar `l2-perception.test.js` 4 项通过；插件 `test_goal_wiring.py`、`test_tools.py`、`test_snapshot.py`、`test_skills.py` 全部通过；未跑全量。插件文件已由 post-commit 钩子同步到 AstrBot 插件目录。
 - **未验证**：两个缺口尚未在实机经自然语言验证（由随后的全流程管家实机测试覆盖）；AstrBot 重载后热重载重绑平台实例未单独复测（由随后的实机测试顺带验证）。
+
+### L2 动作补写仓储台账（2026-12-31）
+
+- **起因**：全流程管家实机测试第一段中，模型经 `mc_do open` 打开种子箱并读出 22 种物品、未取物，但 `GET /storage/ledger` 仍为空；排查发现台账只在 L1 能力 `container_open/take/put` 与 `storage.organize` 里更新，L2 动作 `open/take/put` 走自己的原语实现，不写台账。
+- **改动**：`mcagent-body/src/skills/l2/index.js` 新增台账旁路记录（`options.ledger`，打开/取出/放入成功后按窗口实际内容 `recordSeen`，仅记 `CONTAINER_BLOCKS` 里的可存取容器，工作台/熔炉/附魔台不记，写入失败不影响动作）；`mcagent-body/src/tasks/runtime.js` 创建 L2 动作时传入 `ledger`；`test/storage-ledger.test.js` 新增「L2 动作打开、取出、放入后自动更新台账内容」用例；`STORAGE.md` 影响范围与 `TODO.md` G 节同步。
+- **验证**：sidecar `storage-ledger.test.js` 10 项通过；相邻 `l2-actions`、`l2-perception`、`tasks-storage` 共 29 项通过；未跑全量。
+- **未验证**：尚未在隔离服经自然语言复测开箱后台账是否出现（需重启 sidecar 加载新代码后再测）；此前实机观察到的 `place_block` 放种子（`actual wheat, expected wheat_seeds`）判失败与同一条消息重复送模型两轮的问题未在本轮处理。

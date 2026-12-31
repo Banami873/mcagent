@@ -18,6 +18,7 @@ const {
   CATEGORY_CHEST_MIN_ITEMS,
 } = require('../src/storage/categories');
 const { createCapabilityExecutor } = require('../src/capabilities');
+const { createL2Actions } = require('../src/skills/l2');
 const { createTaskRuntime } = require('../src/tasks/runtime');
 const { validateOrganize, registerOrganize } = require('../src/tasks/builtins/organize');
 const { createRegistry } = require('../src/tasks/registry');
@@ -217,6 +218,30 @@ test('容器打开、取出、放入后自动更新台账内容', async () => {
   assert.deepStrictEqual(entry.lastContents, { cobblestone: 8 });
 
   const put = await executor.act('container_put', { window_id: winId, item: 'dirt', count: 2 }, { scope });
+  assert.strictEqual(put.ok, true);
+  entry = ledger.findAt('minecraft:overworld', 2, 64, 0);
+  assert.deepStrictEqual(entry.lastContents, { cobblestone: 8, dirt: 2 });
+});
+
+test('L2 动作打开、取出、放入后自动更新台账内容', async () => {
+  const { session } = makeContainerHarness();
+  const ledger = new StorageLedger({ filePath: tmpFile() });
+  const l2 = createL2Actions({ session, act: async () => ({ ok: true }), ledger });
+  const meta = { scope: { regions: [{ id: 'r', min: { x: 0, y: 63, z: -2 }, max: { x: 4, y: 66, z: 2 } }] } };
+
+  const opened = await l2.run('open', { x: 2, y: 64, z: 0 }, meta);
+  assert.strictEqual(opened.ok, true);
+  let entry = ledger.findAt('minecraft:overworld', 2, 64, 0);
+  assert.ok(entry);
+  assert.deepStrictEqual(entry.lastContents, { cobblestone: 12 });
+
+  const winId = opened.data.window_id;
+  const taken = await l2.run('take', { window_id: winId, item: 'cobblestone', count: 4 }, meta);
+  assert.strictEqual(taken.ok, true);
+  entry = ledger.findAt('minecraft:overworld', 2, 64, 0);
+  assert.deepStrictEqual(entry.lastContents, { cobblestone: 8 });
+
+  const put = await l2.run('put', { window_id: winId, item: 'dirt', count: 2 }, meta);
   assert.strictEqual(put.ok, true);
   entry = ledger.findAt('minecraft:overworld', 2, 64, 0);
   assert.deepStrictEqual(entry.lastContents, { cobblestone: 8, dirt: 2 });
