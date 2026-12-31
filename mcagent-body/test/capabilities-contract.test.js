@@ -358,3 +358,26 @@ test('journal restore 按倒序逐条恢复并返回逐条结果；失败不抛�
   journal.clear('restore-ok');
   journal.clear('restore-fail');
 });
+
+test('写入世界后才被叫停打断的 place 仍记录写前日志', async () => {
+  const { exec, bot, blocks, set } = makeHarness();
+  set(1, 65, 0, 'air');
+  bot.heldItem = { name: 'dirt', count: 1 };
+  const controller = new AbortController();
+  const originalPlace = bot.placeBlock.bind(bot);
+  bot.placeBlock = async (ref, face) => {
+    await originalPlace(ref, face);
+    controller.abort('cancelled');
+  };
+  journal.clear('abort-place');
+  await assert.rejects(
+    () => exec.act('place', { x: 1, y: 65, z: 0, item: 'dirt', against: 'down' }, meta({ run_id: 'abort-place', signal: controller.signal })),
+    (err) => err && err.code === 'cancelled',
+  );
+  assert.equal(blocks.get(key(1, 65, 0)).name, 'dirt');
+  const entries = journal.list('abort-place');
+  assert.equal(entries.length, 1);
+  assert.equal(entries[0].before, 'air');
+  assert.equal(entries[0].after, 'dirt');
+  journal.clear('abort-place');
+});

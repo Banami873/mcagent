@@ -1698,6 +1698,10 @@ function createCapabilityExecutor(options = {}) {
         reason: ok ? null : (typeof src.reason === 'string' && src.reason ? src.reason : 'unknown_error'),
         state,
       };
+    }, (err) => {
+      // 写入世界后才被中止或报错的（如叫停打断 place），仍按真实方块变化记写前日志，供后续恢复。
+      if (hasContract && (name === 'dig' || name === 'place')) recordWorldChange(name, args, callMeta, ctx.before);
+      throw err;
     });
   }
 
