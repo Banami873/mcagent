@@ -16,19 +16,15 @@ const LANDMARK_RADIUS = 32;
 const LANDMARK_SCAN = 64;
 
 // 照 Blockhead inspectArea 的 8 类地标，只报存在性；树按全部原木类型匹配（排除去皮原木）。
-// 管家场景补农田/庄稼、木桶、潜影盒，并把高炉/烟熏炉并入熔炉一类。
 const LANDMARK_DEFS = [
   { id: 'tree', match: (name) => /_log$/.test(name) && !name.startsWith('stripped_') },
   { id: 'iron_ore', match: (name) => name === 'iron_ore' || name === 'deepslate_iron_ore' },
   { id: 'coal_ore', match: (name) => name === 'coal_ore' || name === 'deepslate_coal_ore' },
   { id: 'water', match: (name) => name === 'water' || name === 'flowing_water' },
   { id: 'crafting_table', match: (name) => name === 'crafting_table' },
-  { id: 'furnace', match: (name) => ['furnace', 'lit_furnace', 'blast_furnace', 'smoker'].includes(name) },
+  { id: 'furnace', match: (name) => name === 'furnace' || name === 'lit_furnace' },
   { id: 'bed', match: (name) => /_bed$/.test(name) },
   { id: 'chest', match: (name) => name === 'chest' || name === 'trapped_chest' },
-  { id: 'barrel', match: (name) => name === 'barrel' },
-  { id: 'shulker_box', match: (name) => /_shulker_box$/.test(name) },
-  { id: 'crops', match: (name) => ['wheat', 'carrots', 'potatoes', 'beetroots', 'nether_wart'].includes(name) },
 ];
 
 function distanceBetween(a, b) {
