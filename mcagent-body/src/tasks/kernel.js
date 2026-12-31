@@ -959,6 +959,7 @@ function createKernel(options = {}) {
       result_status: entry.result ? entry.result.status : null,
       result_reason: entry.result && entry.result.reason !== undefined ? entry.result.reason : null,
       result_data: viewResultData(entry),
+      changes: entry.result && entry.result.changes ? entry.result.changes : null,
     };
   }
 

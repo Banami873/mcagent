@@ -46,9 +46,12 @@ test('任务失败时结果附带写前日志改动摘要，成功时不附带',
   const failed = await kernel.submit({ run_id: 'journal-fail-1', task: 'demo.fail', params: {} });
   assert.equal(failed.status, 'failed');
   assert.deepEqual(failed.changes, { changed: 1, restorable: 1, sample: [{ x: 1, y: 2, z: 3 }] });
+  const failedView = kernel.status().runs.find((r) => r.run_id === 'journal-fail-1');
+  assert.deepEqual(failedView.changes, { changed: 1, restorable: 1, sample: [{ x: 1, y: 2, z: 3 }] });
   const ok = await kernel.submit({ run_id: 'journal-ok-1', task: 'demo.ok', params: {} });
   assert.equal(ok.status, 'succeeded');
   assert.equal(ok.changes, undefined);
+  assert.equal(kernel.status().runs.find((r) => r.run_id === 'journal-ok-1').changes, null);
 });
 
 test('POST /tasks/restore 按 run_id 恢复方块改动并逐条报告', async () => {
