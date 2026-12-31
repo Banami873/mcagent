@@ -1923,3 +1923,11 @@
   - 文档：`STORAGE.md` 标为已实现并补落地记录，`THIRD-PARTY.md` 登记纳入的 Blockhead 文件，`REQUIREMENTS-BASELINE.md` 任务清单 17→18 并记变更，`README.md` 同步。
 - **验证**：sidecar `storage-ledger.test.js` 9 项通过；相邻 `tasks-storage`、`capabilities`、`l2-actions`、`server`、`tasks-builtins` 共 77 项通过；插件 `test_storage_ledger.py` 与 `test_player_client.py` 共 23 项通过，`test_snapshot.py` 通过；未跑全量测试。
 - **未验证**：未在隔离服实机验证（台账打开/存取更新、跨重启保留、整理任务分类搬移/建箱/缺料停下/叫停恢复）；`organize` 完整搬移与建箱路径仅有任务流程单测（register、缺料、越权），未在真实容器上跑过；未重载 AstrBot，插件新代码尚未生效。
+
+### 全流程管家两个缺口恢复实施与 AstrBot 重载（2026-12-31）
+
+- **起因**：服主确认 `STEWARD-GAPS.md` 设计并要求实施，同时批准重载运行中的 AstrBot 与继续全流程管家实机测试。
+- **改动**：根仓恢复地标感知实现并提交 `d11c1bd`（`observe.js` 附近地标补农田/木桶/潜影盒、高炉/烟熏炉并入熔炉，`l2-perception.test.js` 补新类别断言）；插件仓恢复地标标签 `5654f93` 与计划新建目标 `9d14535`（无进行中目标时 `mc_task(action=plan)` 新建多步目标并自动推进，任务目录补计划用法说明，相关测试同步更新）；`STEWARD-GAPS.md` 标为已实施，`TODO.md` G 节前两项勾选。
+- **AstrBot 重载**：用本机面板配置里的密钥签临时 JWT 调用 `POST /api/plugin/reload`（插件 `astrbot_plugin_mcagent`），返回「重载成功」。重载后插件读取的是磁盘上的正式服配置（link 指向 `k1.minekuai.com`），随即把原配置备份到 `E:/tmp/mcagent-testkit/astrbot_plugin_mcagent_config.prod-backup-20261231.json`，临时改为隔离测试服值（link `127.0.0.1:18765`、令牌 `isolated-test-token`、`regions_whitelist=false`）并再次重载，日志确认已连接 `mc-isolated-test`。
+- **验证**：sidecar `l2-perception.test.js` 4 项通过；插件 `test_goal_wiring.py`、`test_tools.py`、`test_snapshot.py`、`test_skills.py` 全部通过；未跑全量。插件文件已由 post-commit 钩子同步到 AstrBot 插件目录。
+- **未验证**：两个缺口尚未在实机经自然语言验证（由随后的全流程管家实机测试覆盖）；AstrBot 重载后热重载重绑平台实例未单独复测（由随后的实机测试顺带验证）。
