@@ -214,4 +214,13 @@ test('observe：附近地标只报看得见的，树按原木类型泛化', asyn
   hidden['1,64,-4'] = 'chest';
   const behind = await makeL2(makeBot({ blocks: hidden })).run('observe', { radius: 6 });
   assert.deepEqual(behind.data.landmarks, []);
+
+  const steward = {
+    '2,64,0': 'wheat',
+    '-2,64,0': 'barrel',
+    '0,64,2': 'white_shulker_box',
+    '0,64,-2': 'blast_furnace',
+  };
+  const extra = await makeL2(makeBot({ blocks: steward })).run('observe', { radius: 6 });
+  assert.deepEqual(extra.data.landmarks, ['furnace', 'barrel', 'shulker_box', 'crops']);
 });
