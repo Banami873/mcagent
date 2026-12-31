@@ -45,6 +45,7 @@
 - [x] **P2 工具按场景再裁剪**（2026-12-27，Cogito 语义改写）：角色控制未启用时只留只读查询（`mc_status`）；角色离线或链路未连接时只留状态/唤醒类工具（`mc_status`、`mc_do`）；在线时按角色与权限暴露；专注事件回合额外隐藏 `mc_tell_user`/`mc_focus_end` 或只保留它们；实机（2026-12-27，证据 `evidence/oss-verify-2026-12-27/`）验证了在线普通回合与自主专注回合路径；实机后收尾（2026-12-27）把自主专注回合改为保留只读观察工具 `mc_status`/`mc_observe`，专注块列出自主白名单，普通回合的 `[SILENT]` 占位丢弃并审计；离线/角色离线/非管理员路径仍未逐项观测。
 - [ ] **P3 多步任务/任务图**：转入任务框架（见下节 E），原“固定 action 扩展为多步计划”由注册任务树承接。
 - [ ] **后续按需**：截图异步审批、临时保护区、地区活动摘要、主动聊天独立循环、寻路挂起恢复。
+- [ ] **第三方参考扩充调研（2026-12-31）**：见 `REFERENCE-EXPANSION-2026-12-31.md`（`E:/tmp/ref-repos/` 新增 34 个参考副本，按缺口对照与可照搬件清单）；是否引入 `mineflayer-schem`/`mineflayer-gui`/`mineflayer-mouse` 等依赖或照搬源码待服主拍板。
 - [ ] **蓝图与截图（评估结论）**：Cogito 的蓝图与截图依赖其客户端模组的 `get_screenshot`/`put_blueprint`/`blueprint_info`/`find_build_site`/`build_status`；我方 sidecar 与服务端模组没有对应能力，本轮不接入，等先有画面采集与蓝图文件能力再谈。
 - [ ] **明确不做**：WorldMind 示范学习 DSL（mono 不生成技能）、复制 AGPL 的 MineAstr 代码、NeoForge 结构。
 

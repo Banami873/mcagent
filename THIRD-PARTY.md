@@ -94,6 +94,8 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 | `AstrBotDevs/AstrBot` | AGPL-3.0 | 宿主框架 | 不复制 |
 | `Railgun19457/astrbot_plugin_minecraft_adapter` | MIT（SPEC 记录） | 平台适配器参考 | 不采用 |
 
+2026-12-31 扩充调研新增的参考项目（只读参考、未复制代码）见 2.10 节。
+
 ### 2.6 npm 直接依赖（不复制源码）
 
 | 包 | 锁定版本（参考） | 许可 | 用途 |
@@ -153,6 +155,47 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
   - `resilience.js`、`self_defense.js`、`session.js`、`supervisor.js`（原有实现改写为 Embark 语义并接入会话/自保）
 - 不纳入：Embark 的 LLM 调用、TUI、动作表与任务系统；我方测试文件为自行编写。
 
+### 2.10 参考副本（2026-12-31 扩充，仅参考，未复制代码）
+
+> 2026-12-31 调研见 `docs/features/mono-gameplay/REFERENCE-EXPANSION-2026-12-31.md`。以下项目浅克隆到 `E:/tmp/ref-repos/`，锁定提交如下，只作阅读与对照，**未复制代码**；若后续照搬，按第 3、4 节补文件头，并把文件登记到对应条目。许可以仓库 LICENSE 文件为准；仓库没有 LICENSE 文件、仅 `package.json` 声明的已在「许可」列注明，照搬前先确认。
+
+| 本地目录 | 仓库 | 锁定提交 | 许可 | 用途 |
+|---|---|---|---|---|
+| `aicraft` | https://github.com/1357koushik/AiCraft | `004faddfe5aa0e0bc192a798dabbf99ba180634c` | MIT | 动作全集、离线场景测试 |
+| `airi` | https://github.com/moeru-ai/airi | `aa3ec62ede90479d463390cde4093a7ec3fd854b` | MIT | 四层认知、query-dsl、js-planner 沙箱（只拉 `integrations/minecraft`） |
+| `angel-heart` | https://github.com/kawayiYokami/astrbot_plugin_angel_heart | `00013e365ad1b23a7066daa05e9b825a6f3c01ac` | AGPL-3.0 | 群聊时机、精力账本 |
+| `angel-memory` | https://github.com/kawayiYokami/astrbot_plugin_angel_memory | `ae3308f455d9c84804f6e3c4c77ad307fcdeee64` | GPL-3.0 | 睡眠整理记忆 |
+| `astrcraft` | https://github.com/iownmmiku/astrbot_plugin_astrcraft | `77c3bc3ed90de04313e6b2bc25119bc02c5936da` | MIT | AstrBot 插件 + Node 引擎自主游玩 |
+| `cairn` | https://github.com/VasilisDragon/cairn | `77e4b136d841708ebb4cd517f0a0ef1a277251f6` | AGPL-3.0 | 计划世界校验、每 tick 生存控制器 |
+| `dafeiyu-astrbot` | https://github.com/whyever77/dafeiyu-astrbot | `64274354c4331591620a925b3df498725df4564f` | MIT | 自主生活打分与主动联系额度 |
+| `dsh-mc-agent` | https://github.com/blueziii/dsh-mc-agent | `af7ea21d203e3d975b3e7a99152a35561e813e1a` | MIT | 只叫醒不代劳、证据式成功、踩坑档案 |
+| `livingmemory` | https://github.com/lxfight-s-Astrbot-Plugins/astrbot_plugin_livingmemory | `bc3d7f07a6f836cf48d1d5e5b793b1a39dd145a8` | AGPL-3.0 | 长期记忆原子/图谱 |
+| `lyra-mc-skills` | https://github.com/lyrasamaishere/lyra-mc-skills | `090f7e5879bdb09ca5629c14736c608470a13f05` | MIT | 技能库、进度阶梯、蓝图、下界/末地 |
+| `mc-aiplayer` | https://github.com/zoyluoblue/mc_aiplayer | `a029fa6a3760fd0f83834c104051b041d986da60` | MIT | Goal/Task 状态机、重启探针、证据分级 |
+| `mc-claw` | https://github.com/mewamew/mc_claw | `341183035aa6f1b8ce9654f87d98d102a9ce19ed` | MIT | 已列于 2.2，补本地副本 |
+| `mcpfabric` | https://github.com/denfry/mcpfabric | `dad9afc5cdf511b1fab2ef46b73c25740e40a6e9` | MIT | 记忆/目标树/世界地图 SQLite 表结构 |
+| `memory-companion` | https://github.com/menglimi/astrbot_plugin_memory_companion | `44c3b7f635c63372f21d4861cf38f77c6f39ae6a` | MIT | 三档记忆注入 |
+| `mindcraft-ce` | https://github.com/mindcraft-ce/mindcraft-ce | `257f13a901fb967ba1843b78d2c3c1567bb0e722` | MIT | 世界记忆、公平感知 |
+| `mineastr-plugin` | https://github.com/Hgit-1/mineastr-plugin | `b0336d4e2fbaf22b4c241e31a068135369200610` | AGPL-3.0 | 已列于 2.4，补本地副本 |
+| `minecraft-agent-harness` | https://github.com/yc-software/minecraft-agent-harness | `775d558689f5e4eaa0f1d0d7a320035190b1fce6` | MIT | 已列于 2.7，补本地副本 |
+| `minecraft-wiki` | https://github.com/Mxpea/astrbot_plugin_minecraft_wiki | `dd353dca9ae0fe5693fd1a909516915dea8b3d4c` | AGPL-3.0 | Wiki 查询工具 |
+| `mineflayer-autototem` | https://github.com/Chicken-Jocky/mineflayer-autototem | `07517c1cfb4a86f2125c5a3584de2912b6cc0648` | MIT（package.json） | 自动副手图腾 |
+| `mineflayer-baritone` | https://github.com/miner-org/mineflayer-baritone | `5bbb91eeb2ace18b4c83a56d00fcd494f0f976f2` | ISC（npm） | 寻路/搭桥/跑酷（只借思路） |
+| `mineflayer-builder` | https://github.com/PrismarineJS/mineflayer-builder | `f268deed675aa0ee6da96602ac0158281d9d6a9b` | MIT | WIP，历史参考 |
+| `mineflayer-cicerone` | https://github.com/Lirihiwa/mineflayer-cicerone | `125e25a3fb4ac6adf6d4356072d99986d0e049b3` | MIT | 路径回滚脱困 |
+| `mineflayer-craft-engine` | https://github.com/IveNeSGaming/mineflayer-craft-engine | `091c9e0cca0665ad7f4bd6a42f22b7d330aedc40` | MIT | 配方书合成、起止箱路由 |
+| `mineflayer-death-event` | https://github.com/tuanzisama/mineflayer-death-event | `c01aae29bf7da580e0ba3420b740dec7be43c615` | MIT | 死亡事件 |
+| `mineflayer-elytrafly` | https://github.com/amoraschi/mineflayer-elytrafly | `588a00af1bd36ca0d6d8591980cdc46009b836ab` | ISC（npm） | 鞘翅飞行（T9 预研） |
+| `mineflayer-gui` | https://github.com/firejoust/mineflayer-GUI | `caab3f1b308b935981391caf961ddaddbe47cb06` | ISC（package.json） | 嵌套窗口管理 |
+| `mineflayer-mouse` | https://github.com/zardoy/mineflayer-mouse | `74144ad175e8ec07fb7dbb2cc20858aab9af498b` | MIT（package.json） | 鼠标点槽位 |
+| `mineflayer-schem` | https://github.com/AnonymoDGH/mineflayer-schem | `c4b0abdd6c78caae6e75152c6d6e03dbb95cf0e1` | MIT | schem 建造、箱子取料 |
+| `mineflayer-statemachine` | https://github.com/PrismarineJS/mineflayer-statemachine | `30193e6d7fec2754a3de72876abeeaf6931cd23d` | MIT | 状态机设计参考 |
+| `odyssey` | https://github.com/zju-vipa/Odyssey | `260303c8c0c5afd86d8b50edffb5ffac0de01d4f` | MIT | 已列于 2.5，补本地副本（只拉技能库） |
+| `prismarine-schematic` | https://github.com/PrismarineJS/prismarine-schematic | `4b80a265f026d43ed2c7ce9101d85d591ed57c8f` | MIT | schem/schematic 解析 |
+| `proactive-chat` | https://github.com/Pancakes-Labs/astrbot_plugin_proactive_chat | `fdc4edd16e996672fc8873c4b7127a5c2edd306e` | AGPL-3.0 | 主动消息管线、免打扰 |
+| `self-learning` | https://github.com/NickCharlie/astrbot_plugin_self_learning | `d1bdaa872f17a3a703b4692936b96d65b4c2dce0` | AGPL-3.0 | 学习审查队列、可回滚注入 |
+| `voyager` | https://github.com/MineDojo/Voyager | `55e45a880755d0c8c66ca7fb5fe7962ac8974f89` | MIT | 技能库/自动课程（历史参考） |
+
 ## 3. 署名与改动标注规则
 
 1. 每个复制/改写的上游文件顶部加 SPDX 头与来源注释（见第 4 节），保留原版权行。
@@ -170,7 +213,7 @@ AstrBot 宿主本身为 AGPL-3.0（`AstrBotDevs/AstrBot`，Copyright (C) 2022-20
 // Adapted for MC Agent (2026-12-xx): <changed points>
 ```
 
-## 5. MIT License 全文（适用于 Blockhead、MC Claw、Mindcraft、Odyssey、Cogito、Embark-Ai）
+## 5. MIT License 全文（适用于 Blockhead、MC Claw、Mindcraft、Odyssey、Cogito、Embark-Ai 及 2.10 中标注 MIT 的参考项目）
 
 ```text
 MIT License

@@ -1938,3 +1938,13 @@
 - **改动**：`mcagent-body/src/skills/l2/index.js` 新增台账旁路记录（`options.ledger`，打开/取出/放入成功后按窗口实际内容 `recordSeen`，仅记 `CONTAINER_BLOCKS` 里的可存取容器，工作台/熔炉/附魔台不记，写入失败不影响动作）；`mcagent-body/src/tasks/runtime.js` 创建 L2 动作时传入 `ledger`；`test/storage-ledger.test.js` 新增「L2 动作打开、取出、放入后自动更新台账内容」用例；`STORAGE.md` 影响范围与 `TODO.md` G 节同步。
 - **验证**：sidecar `storage-ledger.test.js` 10 项通过；相邻 `l2-actions`、`l2-perception`、`tasks-storage` 共 29 项通过；未跑全量。
 - **未验证**：尚未在隔离服经自然语言复测开箱后台账是否出现（需重启 sidecar 加载新代码后再测）；此前实机观察到的 `place_block` 放种子（`actual wheat, expected wheat_seeds`）判失败与同一条消息重复送模型两轮的问题未在本轮处理。
+
+### 第三方参考项目扩充调研（2026-12-31）
+
+- **起因**：服主提出做一轮大调研、并行扩充第三方参考项目，为全流程管家之后的玩法与架构找现成开源实现（遵循 AGENT.md 开源拼接与 Lazy 原则）。
+- **改动**（仅文档与本地参考副本，未改代码、未加依赖、未复制源码）：
+  - 新增 `docs/features/mono-gameplay/REFERENCE-EXPANSION-2026-12-31.md`：五个最值得先读的项目（AIRI `integrations/minecraft`、Cairn、mc_aiplayer、dsh-mc-agent、AiCraft）、可直接补缺口的现成件（`mineflayer-schem`+`prismarine-schematic`、`mineflayer-gui`+`mineflayer-mouse`、`@miner-org/mineflayer-physics-reworked`、`mineflayer-cicerone`、`mineflayer-autototem`/`mineflayer-death-event`、鞘翅预研插件）、按缺口对照表、建议下一步、仅记录未拉取名单与副本用法。
+  - `THIRD-PARTY.md` 新增 2.10 节登记 34 个参考副本（本地目录、仓库、锁定提交、许可、用途），2.5 节加指引，第 5 节 MIT 适用范围同步。
+  - `E:/tmp/ref-repos/` 新增 34 个浅克隆副本（`airi`、`odyssey` 用 sparse checkout 只拉相关目录；原有 `cogito`、`embark` 保留；合计 36 个目录）；`TODO.md` D 节加一条待服主拍板的跟踪项。
+- **验证**：逐个核对 `git rev-parse HEAD` 与仓库元数据（GitHub API / npm registry 2026-12-31），许可以仓库 LICENSE 文件或 `package.json` 为准；无代码改动，未跑测试。
+- **未验证**：未逐个通读源码，推荐顺序为初筛；所有 mineflayer 插件在 MC 26.3 + `@wp2508/mineflayer` 下的兼容性未实机验证；是否引入依赖或照搬源码待服主拍板。
