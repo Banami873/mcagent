@@ -1906,3 +1906,10 @@
 - **做法**：临时脚本 `E:/tmp/mcagent-testkit/verify-migrated-contracts.js`（副本存入证据目录）直接建会话与能力执行器，在平台 `x297..303 / z297..303 / y=120` 布置耕地、作物、工作台、箱子、熔炉、拉杆、牛与羊，逐项调用 `executor.act` 覆盖成功路径与前置拒绝；`give_item` 用辅助角色 `TestFollower`。
 - **结果**（证据 `evidence/migrated-contracts-verify-2026-12-31/`，原始结果 `results.json`）：43 项全部通过。`till` 泥土→耕地成功；`plant` 缺种子/土壤不符/非种子被拒、播种成功并记写前日志 `air→wheat`、恢复挖回空气 1/1；`interact` 拉杆成功；`toss` 未授权拒绝、授权后背包减少；`equip` 缺物品/非法目标拒绝、主手装备成功；`eat` 饱食度已满拒绝、金苹果成功 `confirmed:true`；`sort` 回读确认；`craft` 非工作台拒绝、手搓与工作台合成各产出 4；`smelt` 非熔炉/缺燃料拒绝、沙子→玻璃成功；容器开箱/放入/取出/关窗成功且无窗口被拒；`feed_animal` 喂牛成功；`shear` 缺剪刀/已剪拒绝、剪毛成功；`give_item` 玩家不存在拒绝、面向辅助角色丢出成功。
 - **未验证**：`eat` 面包成功路径（饱食度已满且 `effect give hunger` 10 秒内未降，改用金苹果验证）；写前日志不跨重启；`till`/交互/物品与容器类改动不承诺恢复；未跑全量测试。测试平台与 forceload 已清空、实体与掉落物已清理、测试服已停止。
+
+### 仓储系统方案文档定稿（2026-12-31）
+
+- **起因**：实机长测前评估发现缺少容器/箱子台账与整理能力；服主决定暂不做种植，改为照搬开源实现做箱子，并要求先出方案和文档、暂不动代码。
+- **改动**：新增 `docs/features/mono-gameplay/STORAGE.md`（方案与文档，未实现）：以 Blockhead（MIT，锁定提交 `6b5cb37e396e14aa85cf92f7f3da2e34bb11f664`）的 `memory/storage.ts`、`minecraft/containers.ts`、`skills/organize-storage.ts`、`tools/storage.ts` 为蓝本；容器台账按维度+坐标登记并保存最后已知内容（被动在打开/存取后更新，JSON 落盘不新增依赖，只读路由 `GET /storage/ledger`，快照新增【仓储台账】）；新增任务 `storage.organize`（`organize`/`register`/`create`，授权区域内分类搬移、平衡、满时建箱，材料不足报缺口，不远程采集，不丢物品，不新增 LLM 工具）；不另建地点体系；分台账、整理任务两阶段实施，并列出移植清单、许可、限制、失败行为与验证计划。
+- **验证**：无代码改动，未跑测试；工作区已恢复（仅原有 `TODO.md` 本地改动与未跟踪 `data/`）。
+- **未验证**：方案待服主确认后按阶段实施与实机验证。
