@@ -942,6 +942,18 @@ function createKernel(options = {}) {
     return data;
   }
 
+  // 叫停时可能有动作在任务收尾后才落账，状态视图按写前日志实时汇总，避免摘要漏报。
+  function changesView(entry) {
+    if (!entry.result || entry.result.status === 'succeeded') return null;
+    const summary = journal.summary(entry.run_id);
+    if (summary.changed === 0) return null;
+    return {
+      changed: summary.changed,
+      restorable: summary.restorable,
+      sample: journal.list(entry.run_id).slice(0, 5).map((item) => item.pos),
+    };
+  }
+
   function entryView(entry) {
     return {
       run_id: entry.run_id,
@@ -959,7 +971,7 @@ function createKernel(options = {}) {
       result_status: entry.result ? entry.result.status : null,
       result_reason: entry.result && entry.result.reason !== undefined ? entry.result.reason : null,
       result_data: viewResultData(entry),
-      changes: entry.result && entry.result.changes ? entry.result.changes : null,
+      changes: changesView(entry),
     };
   }
 
