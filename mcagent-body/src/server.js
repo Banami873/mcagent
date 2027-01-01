@@ -6,6 +6,7 @@
 const http = require('node:http');
 const { createSession } = require('./session');
 const { createTaskRuntime, parseCapabilities } = require('./tasks/runtime');
+const { loadResultTextConfig, classifyFailure } = require('./tasks/result-text');
 const { listBlueprints } = require('./building/catalog');
 const { createFileLogger } = require('./log');
 const journal = require('./capabilities/journal');
@@ -76,6 +77,21 @@ function createHandler(session, options = {}) {
   const needs = options.needs || null;
   const ledger = options.ledger || null;
   const log = typeof options.log === 'function' ? options.log : () => {};
+  const resultText = options.resultText !== undefined
+    ? options.resultText
+    : loadResultTextConfig();
+
+  // 错误分内外两层：error/detail 保持既有字段兼容（detail 属调试字段），
+  // failure_category/say 是对外给模型看的一层，只取配置文案，不含底层异常文本。
+  function errorFields(code, extra = null) {
+    const failure = classifyFailure(resultText, { status: 'failed', reason: code });
+    return {
+      error: code,
+      ...(extra || {}),
+      failure_category: failure.category,
+      say: failure.say,
+    };
+  }
 
   // 单步写入口准入并占位：内核空闲才放行，占用返回 409；动作结束（含报错、超时）后在 finally 释放。
   async function withWriteClaim(name, fn) {
@@ -311,7 +327,7 @@ function createHandler(session, options = {}) {
     const remote = req.socket && req.socket.remoteAddress;
     if (remote && !LOOPBACK.has(remote)) {
       log(`${req.method} ${req.url || ''} 403 loopback_only`);
-      send(res, 403, { error: 'loopback_only' });
+      send(res, 403, errorFields('loopback_only'));
       return;
     }
 
@@ -320,13 +336,13 @@ function createHandler(session, options = {}) {
       path = new URL(req.url, 'http://127.0.0.1').pathname;
     } catch (err) {
       log(`${req.method} ${req.url || ''} 400 bad_url`);
-      send(res, 400, { error: 'bad_url' });
+      send(res, 400, errorFields('bad_url'));
       return;
     }
 
     if (!allowedMethods.has(path)) {
       log(`${req.method} ${path} 404 unknown_path`);
-      send(res, 404, { error: 'unknown_path' });
+      send(res, 404, errorFields('unknown_path'));
       return;
     }
 
@@ -334,10 +350,9 @@ function createHandler(session, options = {}) {
     const route = routes[key];
     if (!route) {
       log(`${req.method} ${path} 405 method_not_allowed`);
-      send(res, 405, {
-        error: 'method_not_allowed',
+      send(res, 405, errorFields('method_not_allowed', {
         allowed: [...allowedMethods.get(path)],
-      });
+      }));
       return;
     }
 
@@ -347,7 +362,7 @@ function createHandler(session, options = {}) {
     } catch (err) {
       if (err instanceof HttpError) {
         log(`${req.method} ${path} ${err.status} ${err.code}`);
-        send(res, err.status, { error: err.code, ...(err.extra || {}) });
+        send(res, err.status, errorFields(err.code, err.extra));
         return;
       }
       const BAD_REQUEST = new Set([
@@ -369,7 +384,9 @@ function createHandler(session, options = {}) {
             : err && BAD_REQUEST.has(err.code) ? 400
               : 500;
       log(`${req.method} ${path} ${status} ${err && err.code ? err.code : 'internal_error'}`);
-      send(res, status, { error: err && err.code ? err.code : 'internal_error', detail: err ? err.message : null });
+      send(res, status, errorFields(err && err.code ? err.code : 'internal_error', {
+        detail: err ? err.message : null,
+      }));
     }
   };
 }
@@ -421,6 +438,7 @@ function main() {
   });
 
   const buildPlansDir = process.env.MCAGENT_BUILD_PLANS_DIR || undefined;
+  const resultText = loadResultTextConfig({ configPath: process.env.MCAGENT_RESULT_TEXT_CONFIG || undefined });
   const ledger = new StorageLedger({
     filePath: process.env.MCAGENT_STORAGE_LEDGER_FILE || 'data/storage-ledger.json',
     log,
@@ -430,6 +448,7 @@ function main() {
     capabilities: parseCapabilities(process.env.MCAGENT_CAPABILITIES),
     buildPlansDir,
     ledger,
+    resultText,
   });
   // 任务终态按固定键值行落日志，供离线失败聚合脚本统计高频原因。
   if (taskRuntime.kernel && typeof taskRuntime.kernel.onEvent === 'function') {
@@ -445,7 +464,7 @@ function main() {
   // 自动反击骨架复用能力层：能力集用于判断 attack 是否启用，执行器 act 复用其玩家/被动生物/攻击距离校验。
   session.capabilities = taskRuntime.capabilities;
   session.capabilityAct = taskRuntime.executor.act;
-  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, ledger, log, buildPlansDir });
+  const server = createServer(session, { kernel: taskRuntime.kernel, l2: taskRuntime.l2, needs: taskRuntime.needs, ledger, log, buildPlansDir, resultText });
   server.listen(port, host, () => {
     log(`listening on http://${host}:${port} (version ${VERSION})`);
   });

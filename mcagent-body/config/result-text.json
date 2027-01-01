@@ -1,0 +1,148 @@
+{
+  "max_summary_length": 160,
+  "max_say_length": 120,
+  "status_keys": {
+    "succeeded": "completed",
+    "failed": "failed",
+    "blocked": "blocked",
+    "cancelled": "cancelled",
+    "preempted": "paused",
+    "paused": "paused",
+    "suspended": "paused"
+  },
+  "paused_reasons": ["preempted"],
+  "summary": {
+    "fallback": {
+      "completed": "{task}已经完成。",
+      "failed": "{task}没有做成。",
+      "blocked": "{task}暂时做不下去。",
+      "paused": "{task}暂时停下来了。",
+      "cancelled": "{task}已经停下了。",
+      "default": "{task}有结果了。"
+    },
+    "tasks": {
+      "woodcut.gather": {
+        "completed": "砍到了 {cut} 根原木。",
+        "failed": "没砍成树，已砍 {cut}/{target} 根。",
+        "blocked": "砍树暂时停下，已砍 {cut}/{target} 根。",
+        "paused": "砍树暂停了，已砍 {cut}/{target} 根。",
+        "cancelled": "砍树停下了，已砍 {cut}/{target} 根。"
+      },
+      "farm.harvest": {
+        "completed": "收获了 {harvested} 个{product}。",
+        "failed": "收割没成功，已收 {harvested}/{target} 个{product}。",
+        "blocked": "收割暂时停下，已收 {harvested}/{target} 个{product}。",
+        "paused": "收割暂停了，已收 {harvested}/{target} 个{product}。",
+        "cancelled": "收割停下了，已收 {harvested}/{target} 个{product}。"
+      },
+      "terrain.flatten": {
+        "completed": "把 {columns} 列地面整平了，挖掉 {cut} 格、填上 {filled} 格。",
+        "failed": "整地没有做成。",
+        "blocked": "整地暂时停下，已挖 {cut} 格、已填 {filled} 格。",
+        "paused": "整地暂停了，已挖 {cut} 格、已填 {filled} 格。",
+        "cancelled": "整地停下了，已挖 {cut} 格、已填 {filled} 格。"
+      },
+      "storage.organize": {
+        "completed": "仓库整理好了，搬动了 {items_moved} 件物品，登记了 {chests_registered} 个箱子。",
+        "failed": "仓库没整理成。",
+        "blocked": "仓库整理暂时停下，已搬动 {items_moved} 件物品。",
+        "paused": "仓库整理暂停了，已搬动 {items_moved} 件物品。",
+        "cancelled": "仓库整理停下了，已搬动 {items_moved} 件物品。"
+      },
+      "storage.deposit": {
+        "completed": "存进了 {deposited} 个{item}。",
+        "failed": "没能把{item}存进去。",
+        "blocked": "存入{item}暂时停下，已存 {deposited} 个。",
+        "paused": "存入{item}暂停了，已存 {deposited} 个。",
+        "cancelled": "存入{item}停下了，已存 {deposited} 个。"
+      },
+      "storage.withdraw": {
+        "completed": "取出了 {withdrawn} 个{item}。",
+        "failed": "没能取出{item}。",
+        "blocked": "取出{item}暂时停下，已取 {withdrawn} 个。",
+        "paused": "取出{item}暂停了，已取 {withdrawn} 个。",
+        "cancelled": "取出{item}停下了，已取 {withdrawn} 个。"
+      },
+      "move.to": {
+        "completed": "已经走到 {place}。",
+        "failed": "没能走到 {place}。",
+        "blocked": "去 {place} 暂时停在半路。",
+        "paused": "去 {place} 的路线暂停了。",
+        "cancelled": "去 {place} 停下了。"
+      },
+      "craft.item": {
+        "completed": "做好了 {produced} 个{item}。",
+        "failed": "没能做出{item}。",
+        "blocked": "合成{item}暂时停下，已做出 {produced} 个。",
+        "paused": "合成{item}暂停了。",
+        "cancelled": "合成{item}停下了。"
+      },
+      "ensure.item": {
+        "completed": "准备好了 {after} 个{item}。",
+        "failed": "没能备齐{item}。",
+        "blocked": "备货暂时停下，已有 {have} 个{item}。",
+        "paused": "备货暂停了，已有 {have} 个{item}。",
+        "cancelled": "备货停下了，已有 {have} 个{item}。"
+      }
+    }
+  },
+  "failure": {
+    "default_category": "other",
+    "categories": {
+      "missing_material": {
+        "say": "{task}缺少材料，需要先补材料再试。"
+      },
+      "no_path": {
+        "say": "{task}找不到能走的路，暂时过不去。"
+      },
+      "unauthorized": {
+        "say": "这里没有授权，{task}不能在这里做。"
+      },
+      "paused": {
+        "say": "{task}暂时停下来了，等安全了再继续。"
+      },
+      "timeout": {
+        "say": "{task}花的时间太长了，已经先停下。"
+      },
+      "cancelled": {
+        "say": "{task}已经停下了。"
+      },
+      "other": {
+        "say": "{task}这次没做成，暂时先停下。"
+      }
+    },
+    "reasons": {
+      "missing_materials": "missing_material",
+      "missing_material": "missing_material",
+      "item_not_found": "missing_material",
+      "no_tool": "missing_material",
+      "missing_fuel": "missing_material",
+      "wrong_item": "missing_material",
+      "no_held_item": "missing_material",
+      "no_food": "missing_material",
+      "no_path": "no_path",
+      "stuck": "no_path",
+      "not_at_target": "no_path",
+      "blocked_path": "no_path",
+      "out_of_scope": "unauthorized",
+      "region_not_authorized": "unauthorized",
+      "place_not_authorized": "unauthorized",
+      "protected_block": "unauthorized",
+      "block_not_allowed": "unauthorized",
+      "region_too_large": "unauthorized",
+      "protected_target": "unauthorized",
+      "preempted": "paused",
+      "stopped": "paused",
+      "move_stopped": "paused",
+      "interrupted": "paused",
+      "self_defense_paused": "paused",
+      "cancelled": "cancelled",
+      "timeout": "timeout",
+      "move_timeout": "timeout",
+      "target_alive": "timeout"
+    },
+    "status_categories": {
+      "cancelled": "cancelled"
+    }
+  }
+}

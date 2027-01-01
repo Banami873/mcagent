@@ -44,6 +44,7 @@ function createTaskRuntime(options = {}) {
     observe: observer,
     settleMs: options.settleMs,
     ledger: options.ledger || null,
+    ...(options.resultText !== undefined ? { resultText: options.resultText } : {}),
   });
   // 缺料请求板：订阅内核 materials_needed 事件，供 HTTP 路由 / 外部脚本 / 聊天播报消费。
   const needs = options.needs || createNeedBoard();

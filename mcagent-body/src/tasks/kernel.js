@@ -4,6 +4,12 @@ const { TaskError } = require('./errors');
 const { ALLOWED_PRIORITIES, DEFAULT_TIMEOUT_MS } = require('./registry');
 const { runLoop, createGuard, normalizeSignature, abortResult, RESULT_STATUSES } = require('./loop');
 const { createRemedyPolicy, createRemedyState } = require('./remedy');
+const {
+  resolveResultTextConfig,
+  buildTaskSummary,
+  classifyFailure,
+  isVerifiedResult,
+} = require('./result-text');
 const journal = require('../capabilities/journal');
 
 const MAX_ESCALATE_OPTIONS = 4;
@@ -44,6 +50,7 @@ function createKernel(options = {}) {
   }
   if (!Number.isInteger(maxDepth) || maxDepth < 1) throw new TaskError('invalid_kernel', 'maxDepth 必须为正整数');
   const caps = options.capabilities instanceof Set ? new Set(options.capabilities) : new Set(options.capabilities || []);
+  const resultText = resolveResultTextConfig(options.resultText);
   const remedyPolicy = options.remedy === undefined ? createRemedyPolicy() : options.remedy;
   if (
     typeof remedyPolicy !== 'function' &&
@@ -512,6 +519,31 @@ function createKernel(options = {}) {
     completeEntry(entry, result);
   }
 
+  // 结果文案与失败分层：summary/verified/failure_category/say 都按配置生成，不改动任务原有字段。
+  function resultTextView(entry, result) {
+    const task = entry.def.name;
+    const taskTitle = entry.def.title || task;
+    const summary = buildTaskSummary(resultText, {
+      task,
+      taskTitle,
+      status: result.status,
+      reason: result.reason,
+      data: result.data,
+    });
+    const failure = classifyFailure(resultText, {
+      task,
+      taskTitle,
+      status: result.status,
+      reason: result.reason,
+    });
+    return {
+      summary,
+      verified: isVerifiedResult(result),
+      failure_category: failure.category,
+      say: failure.say,
+    };
+  }
+
   function completeEntry(entry, result) {
     if (entry.finished) return false;
     entry.finished = true;
@@ -566,6 +598,11 @@ function createKernel(options = {}) {
       };
       finalResult.data = { ...finalResult.data, material_request: materialRequest };
     }
+    const text = resultTextView(entry, finalResult);
+    finalResult.summary = text.summary;
+    finalResult.verified = text.verified;
+    finalResult.failure_category = text.failure_category;
+    finalResult.say = text.say;
     entry.result = finalResult;
     if (materialRequest) {
       emit('materials_needed', {
@@ -980,6 +1017,32 @@ function createKernel(options = {}) {
   }
 
   function entryView(entry) {
+    const result = entry.result;
+    let text;
+    if (result) {
+      text = {
+        summary: result.summary !== undefined ? result.summary : resultTextView(entry, result).summary,
+        verified: result.verified === true,
+        failure_category: result.failure_category !== undefined
+          ? result.failure_category
+          : resultTextView(entry, result).failure_category,
+        say: result.say !== undefined ? result.say : resultTextView(entry, result).say,
+      };
+    } else if (entry.state === 'suspended') {
+      text = {
+        summary: buildTaskSummary(resultText, {
+          task: entry.def.name,
+          taskTitle: entry.def.title || entry.def.name,
+          status: 'paused',
+          reason: 'preempted',
+        }),
+        verified: false,
+        failure_category: null,
+        say: null,
+      };
+    } else {
+      text = { summary: null, verified: false, failure_category: null, say: null };
+    }
     return {
       run_id: entry.run_id,
       task: entry.def.name,
@@ -997,6 +1060,10 @@ function createKernel(options = {}) {
       result_reason: entry.result && entry.result.reason !== undefined ? entry.result.reason : null,
       result_data: viewResultData(entry),
       changes: changesView(entry),
+      summary: text.summary,
+      verified: text.verified,
+      failure_category: text.failure_category,
+      say: text.say,
     };
   }
 
