@@ -105,7 +105,7 @@ async function waitForRow(base, runId) {
   return null;
 }
 
-test('任务结果带 summary 与 verified：任务自报摘要优先，成功且明确核实才算 verified', async () => {
+test('任务结果带 summary 与 verified：任务自报摘要优先，成功默认算核实，显式未核实才不算', async () => {
   const session = fakeSession();
   const runtime = createTaskRuntime({ session, capabilities: new Set(['inventory']) });
   runtime.registry.define({
@@ -119,7 +119,14 @@ test('任务结果带 summary 与 verified：任务自报摘要优先，成功�
     name: 'demo.unverified', version: 1, title: '尽力而为', priority: 500,
     requires: ['inventory'],
     async run() {
-      return { status: 'succeeded', data: { note: '尽力了' } };
+      return { status: 'succeeded', data: { verified: false, note: '尽力了' } };
+    },
+  });
+  runtime.registry.define({
+    name: 'demo.default', version: 1, title: '默认核实', priority: 500,
+    requires: ['inventory'],
+    async run() {
+      return { status: 'succeeded', data: { cut: 3 } };
     },
   });
   const server = createServer(session, { kernel: runtime.kernel, l2: runtime.l2 });
@@ -147,6 +154,15 @@ test('任务结果带 summary 与 verified：任务自报摘要优先，成功�
     assert.equal(unvRow.summary, '尽力而为已经完成。');
     assert.equal(unvRow.failure_category, null);
     assert.equal(unvRow.say, null);
+
+    await fetch(`${base}/tasks/run`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ run_id: 'def1', task: 'demo.default', params: {} }),
+    });
+    const defRow = await waitForRow(base, 'def1');
+    assert.equal(defRow.verified, true);
+    assert.equal(defRow.summary, '默认核实已经完成。');
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
@@ -207,7 +223,7 @@ test('失败与暂停结果按配置给出 failure_category、say 与任务模�
     });
     const woodRow = await waitForRow(base, 'w1');
     assert.equal(woodRow.summary, '砍到了 3 根原木。');
-    assert.equal(woodRow.verified, false);
+    assert.equal(woodRow.verified, true);
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }

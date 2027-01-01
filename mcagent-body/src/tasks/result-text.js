@@ -153,11 +153,11 @@ function classifyFailure(config, input = {}) {
   };
 }
 
-// 核实标记：只有成功且任务自己明确给出 verified:true 才算经内核核实；其余（未核对/尽力而为/未知）都是 false。
+// 核实标记：成功结果默认算经内核核实；任务显式标注 verified:false（尽力而为/没核对）或非成功结果都算未核实。
 function isVerifiedResult(result) {
   if (!result || result.status !== 'succeeded') return false;
-  if (result.verified === true) return true;
-  return Boolean(result.data && typeof result.data === 'object' && result.data.verified === true);
+  if (result.verified === false) return false;
+  return !(result.data && typeof result.data === 'object' && result.data.verified === false);
 }
 
 module.exports = {
