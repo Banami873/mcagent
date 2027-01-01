@@ -80,6 +80,35 @@ test('session.equip 在服务端拒绝（物品未落到目标槽位）时返回
   await assert.rejects(() => session.equip('apple', 'head'), (e) => e.code === 'wrong_item');
 });
 
+test('session.equip 点击前先同步窗口，首次点击被服务端忽略时重试一次并成功', async () => {
+  const slots = new Array(46).fill(null);
+  const pick = { name: 'wooden_pickaxe', type: 900, count: 1, metadata: 0, nbt: null, components: [], slot: 10 };
+  slots[10] = pick;
+  const calls = [];
+  let equipAttempts = 0;
+  const bot = {
+    entity: { position: { x: 0, y: 64, z: 0 } },
+    quickBarSlot: 0,
+    inventory: { slots, items: () => slots.filter(Boolean) },
+    getEquipmentDestSlot(dest) { return dest === 'hand' ? 36 + this.quickBarSlot : null; },
+    async _syncWindow() { calls.push('sync'); },
+    async equip(item, dest) {
+      calls.push('equip');
+      equipAttempts += 1;
+      if (equipAttempts === 1) return; // 服务端忽略第一次点击，物品留在原槽位
+      const target = this.getEquipmentDestSlot(dest);
+      slots[target] = { ...item, slot: target };
+      slots[item.slot] = null;
+    },
+  };
+  const session = connectedSession(bot);
+  const res = await session.equip('wooden_pickaxe', 'hand');
+  assert.equal(res.equipped.name, 'wooden_pickaxe');
+  assert.equal(equipAttempts, 2);
+  assert.equal(calls[0], 'sync', '点击前必须先对齐服务端窗口状态');
+  assert.equal(slots[36].name, 'wooden_pickaxe');
+});
+
 test('equipArmor 一键穿甲前清理背包物品的 legacy nbt', async () => {
   const slots = new Array(46).fill(null);
   slots[7] = { name: 'diamond_leggings', nbt: { type: 'compound', value: { Damage: { value: 0 } } }, components: [] };

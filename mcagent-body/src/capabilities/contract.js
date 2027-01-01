@@ -6,6 +6,7 @@
 const { harvestRequirement, toolKindFor } = require('../primitives/tool');
 const { normalizeBlockName, FURNACE_BLOCKS } = require('../primitives/container');
 const { TILLABLE_BLOCKS, HOE_PREFERENCE, PLANTABLE_BY_ITEM } = require('../primitives/farm');
+const { isReplaceableBlock } = require('../primitives/replaceable');
 const {
   BREEDABLE_ANIMALS,
   SHEAR_TOOL,
@@ -67,11 +68,7 @@ function isFluid(name) {
 }
 
 function isReplaceable(block) {
-  if (!block) return false;
-  const name = nameOf(block);
-  if (isAir(name)) return true;
-  if (isFluid(name)) return false;
-  return block.boundingBox === 'empty';
+  return isReplaceableBlock(block);
 }
 
 function isSolid(block) {
@@ -440,7 +437,9 @@ const PREDICATES = Object.freeze({
       const block = blockAt(bot, pos);
       const name = nameOf(block);
       if (ctx.capability === 'place') {
-        const expected = normalizeBlockName(ctx.params && ctx.params.item);
+        const raw = ctx.params && ctx.params.item;
+        const info = PLANTABLE_BY_ITEM.get(itemNameOf(raw));
+        const expected = info ? info.block : normalizeBlockName(raw);
         if (!expected) return { ok: false, reason: 'verification_failed' };
         if (name === expected) return true;
         if (expected === 'sponge' && name === 'wet_sponge') return true;

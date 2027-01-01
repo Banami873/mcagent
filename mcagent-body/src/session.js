@@ -1290,26 +1290,35 @@ class Session {
     // L2 目录写 off-hand，mineflayer 的 armorSlots 也是 off-hand；兼容两种写法。
     if (dest === 'offhand') dest = 'off-hand';
     sanitizeContainer(bot.inventory);
-    const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
-    const item = items.find((it) => it.name === name);
-    if (!item) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
-    await bot.equip(item, dest);
-    // 写后核对：服务端会拒绝把非护甲放进护甲槽并回滚（如 apple→head），此时客户端预测已落空。
-    // 同步一次背包窗口再核对目标槽位，未落入则如实返回 wrong_item。
-    if (typeof bot._syncWindow === 'function') {
+    const syncWindow = async () => {
+      if (typeof bot._syncWindow !== 'function') return;
       try { await bot._syncWindow(bot.inventory); } catch (_) { /* 核对失败按未装备处理 */ }
-    }
-    const destSlot = typeof bot.getEquipmentDestSlot === 'function' ? bot.getEquipmentDestSlot(dest) : null;
-    if (Number.isInteger(destSlot) && Array.isArray(bot.inventory && bot.inventory.slots)) {
-      const landed = bot.inventory.slots[destSlot];
-      if (!landed || landed.name !== name) {
-        throw Object.assign(new Error('wrong_item'), {
-          code: 'wrong_item',
-          detail: { item: name, destination: dest, actual: landed ? landed.name : null },
-        });
+    };
+    // 点击前先对齐服务端窗口状态：stateId 过期时第一次点击会被服务端忽略，物品留在原槽位。
+    await syncWindow();
+    let lastDetail = null;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const items = bot.inventory && typeof bot.inventory.items === 'function' ? bot.inventory.items() : [];
+      const item = items.find((it) => it.name === name);
+      if (!item) throw Object.assign(new Error('item_not_found'), { code: 'item_not_found' });
+      await bot.equip(item, dest);
+      // 写后核对：服务端会拒绝把非护甲放进护甲槽并回滚（如 apple→head），此时客户端预测已落空。
+      // 同步一次背包窗口再核对目标槽位，未落入则如实返回 wrong_item。
+      await syncWindow();
+      const destSlot = typeof bot.getEquipmentDestSlot === 'function' ? bot.getEquipmentDestSlot(dest) : null;
+      if (!Number.isInteger(destSlot) || !Array.isArray(bot.inventory && bot.inventory.slots)) {
+        return { equipped: { name, destination: dest }, inventory: this.inventory() };
       }
+      const landed = bot.inventory.slots[destSlot];
+      if (landed && landed.name === name) {
+        return { equipped: { name, destination: dest }, inventory: this.inventory() };
+      }
+      lastDetail = { item: name, destination: dest, actual: landed ? landed.name : null };
     }
-    return { equipped: { name, destination: dest }, inventory: this.inventory() };
+    throw Object.assign(new Error('wrong_item'), {
+      code: 'wrong_item',
+      detail: lastDetail || { item: name, destination: dest, actual: null },
+    });
   }
 
   async toss(itemName, count) {

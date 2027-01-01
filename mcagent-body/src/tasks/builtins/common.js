@@ -5,6 +5,7 @@
 
 const { TaskError } = require('../errors');
 const { preferredPlank } = require('../../building/simple');
+const { isReplaceableBlock: sharedIsReplaceableBlock } = require('../../primitives/replaceable');
 
 const INVENTORY_SLOTS = 36;
 
@@ -142,10 +143,7 @@ function buildBlockView(inspected) {
 }
 
 function isReplaceableBlock(block) {
-  if (!block) return false;
-  const name = bareName(block.name);
-  if (name === 'air' || name === 'cave_air' || name === 'void_air') return true;
-  return block.boundingBox === 'empty' && name !== 'lava' && name !== 'water';
+  return sharedIsReplaceableBlock(block);
 }
 
 function isSolidBlock(block) {

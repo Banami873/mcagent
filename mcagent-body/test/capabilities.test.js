@@ -196,6 +196,7 @@ test('dig/select_tool 对需要工具的方块做前置检查：空手 no_tool�
 test('place 依赖支持方块、核对主手物品与写后结果', async () => {
   const { exec, bot, set } = makeHarness();
   const base = meta();
+  bot.entity.position = { x: 0, y: 64, z: -2 };
   bot.heldItem = { name: 'dirt', count: 5 };
   const res = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, base);
   assert.equal(res.ok, true);
@@ -221,6 +222,67 @@ test('place 依赖支持方块、核对主手物品与写后结果', async () =>
   await assert.rejects(
     () => exec.act('place', { x: 0, y: 65, z: 0, against: 'down', item: 'dirt' }, base),
     (e) => e.code === 'verification_failed',
+  );
+});
+
+test('place 放种子类物品按作物方块名核对，不按物品名误报', async () => {
+  const { exec, bot, set, blocks, key } = makeHarness();
+  const base = meta();
+  bot.entity.position = { x: 0, y: 64, z: -2 };
+  set(0, 63, 0, 'farmland');
+  set(0, 64, 0, 'air');
+  bot.inventory.items().push({ name: 'wheat_seeds', count: 4 }, { name: 'carrot', count: 3 });
+  bot.placeBlock = async (ref, face) => {
+    const x = ref.position.x + face.x;
+    const y = ref.position.y + face.y;
+    const z = ref.position.z + face.z;
+    const name = bot.heldItem.name === 'wheat_seeds' ? 'wheat' : 'carrots';
+    blocks.set(key(x, y, z), { name, position: { x, y, z }, boundingBox: 'empty' });
+  };
+
+  bot.heldItem = { name: 'wheat_seeds', count: 4 };
+  const wheat = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'wheat_seeds' }, base);
+  assert.equal(wheat.ok, true);
+  assert.equal(wheat.state.placed.item, 'wheat_seeds');
+
+  set(0, 64, 0, 'air');
+  bot.heldItem = { name: 'carrot', count: 3 };
+  const carrot = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'carrot' }, base);
+  assert.equal(carrot.ok, true);
+});
+
+test('place 前置拒绝非可替换空碰撞箱方块占用，服务端拒绝映射为 target_occupied 并标出自己', async () => {
+  const { exec, bot, set } = makeHarness();
+  const base = meta();
+  bot.heldItem = { name: 'dirt', count: 5 };
+
+  // 白旗帜是空碰撞箱但服务端不允许直接替换
+  bot.entity.position = { x: 0, y: 64, z: -2 };
+  set(0, 64, 0, 'air');
+  set(0, 64, 0, 'white_banner');
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, base),
+    (e) => e.code === 'target_occupied' && e.detail && e.detail.block === 'white_banner',
+  );
+
+  // 前置通过但服务端仍拒绝：报目标占用并带上仍是哪个方块
+  set(0, 64, 0, 'air');
+  bot.placeBlock = async () => {
+    throw new Error('Server refused to place dirt at (0, 64, 0): the block is still stone');
+  };
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, base),
+    (e) => e.code === 'target_occupied' && e.detail && e.detail.block === 'stone' && e.detail.refused === true,
+  );
+
+  // 角色站在目标格上导致服务端拒绝（still air）：标出是自己占位
+  bot.entity.position = { x: 0, y: 64, z: 0 };
+  bot.placeBlock = async () => {
+    throw new Error('Server refused to place dirt at (0, 64, 0): the block is still air');
+  };
+  await assert.rejects(
+    () => exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, base),
+    (e) => e.code === 'target_occupied' && e.detail && e.detail.entity === 'self',
   );
 });
 

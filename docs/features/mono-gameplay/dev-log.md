@@ -1957,3 +1957,15 @@
 - **现场**：农田 254/175/71 → 253/174/70（耕地/小麦/胡萝卜）；挖泥土 12 处、砍橡木原木 10 块、种子箱与大箱存入若干、工作台放在 `(-293,65,346)`、新箱未放下在背包；记录与清理清单见 `evidence/steward-e2e-2026-12-31/RESULTS.md`。
 - **当前状态**：测试服仍运行（新模组 jar），sidecar 已停（8765 无监听），AstrBot 插件配置仍是隔离测试服值（正式配置备份 `E:/tmp/mcagent-testkit/astrbot_plugin_mcagent_config.prod-backup-20261231.json`），需恢复并重载（待批准）。
 - **未验证**：任务链路（需带全量能力重启 sidecar 重测）；L2 台账修复未实机复测；第五至八、十至十二段未执行；测试现场未清理。
+
+### 管家实机测试暴露的三处动作缺陷修复（2027-01-01）
+
+- **起因**：全流程管家实机测试（`evidence/steward-e2e-2026-12-31/RESULTS.md` 问题 4/5/6）中，放种子类物品已种下却报核对未通过、刚合成的工具装备报 `wrong_item actual null`、放箱子报 `still white_banner`/`still air` 且只显示未知错误。
+- **改动**：
+  - 种子类放置核对：`place` 的写后核对与契约谓词按作物方块名核对可种植物品（`wheat_seeds`→`wheat`、`carrot`→`carrots` 等，沿用 `PLANTABLE_BY_ITEM`），不再拿物品名与方块名比对；同时去掉放置写后对「目标不是可替换方块」的旧判断，避免作物这类空碰撞箱方块被误判。
+  - 可替换方块判定统一：新增 `mcagent-body/src/primitives/replaceable.js`，只把空气与植物类方块（草、花、树苗、蘑菇、作物等）当作可被放置直接替换；白旗帜、火把、按钮、铁轨等空碰撞箱方块不再误判为可替换。契约前置、`place` 能力与任务层共用这一判定。
+  - 服务端拒绝放置：`place` 把服务端的 `Server refused to place ... the block is still X` 转成 `target_occupied`，带出目标格仍是哪个方块；若角色自身碰撞箱占住目标格，标 `entity: self` 并说明角色正站在目标位置，不再落到未知错误。
+  - 装备先同步再核对：`session.equip` 点击前先同步背包窗口对齐服务端状态，装备后同步核对目标槽位，未落入时重试一次，仍不成立才报 `wrong_item`。
+  - 测试夹具：`capabilities.test.js` 与 `capabilities-contract.test.js` 中假角色原本站在放置目标格上（真实服务端会拒绝），改为站在相邻格。
+- **验证**：sidecar 定向测试 `capabilities`、`capabilities-contract`、`equip-item-compat`、`action-contract-integration`、`place-station`、`l2-actions`、`l2-perception`、`building-design`、`tasks-build`、`tasks-build-design`、`tasks-farm`、`tasks-storage`、`tasks-terrain`、`storage-ledger` 共 151 项通过；未跑全量。
+- **未验证**：未在隔离服实机复测（需带全量 `MCAGENT_CAPABILITIES` 重启 sidecar 后重测）；`place.station` 选位仍只排除脚下与头顶格，未排除角色碰撞箱擦到的相邻格，真机站在格子边界时可能选中被自己挡住的格子，本轮未改。

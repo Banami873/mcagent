@@ -80,4 +80,4 @@
 - [x] **地标感知补全**（已按 `STEWARD-GAPS.md` 恢复实现：根仓 `d11c1bd`、插件仓 `5654f93`，相关测试通过；实机验证见全流程管家实机测试）：附近地标新增农田、木桶、潜影盒，高炉/烟熏炉并入熔炉，快照中文标签同步。
 - [x] **运行中的 AstrBot 重载**（2026-12-31 22:53 服主批准后经面板重载接口完成，加载了 `7f459a0` 及两个缺口实现；重载前把磁盘插件配置临时切回隔离测试服并备份原正式配置，测后恢复再重载）。
 - [x] **L2 动作不更新仓储台账**（2026-12-31 实机开箱时发现，当日修复）：模型日常走的 `mc_do` 的 `open` / `take` / `put` 之前只走容器原语、不写台账，导致开箱后【仓储台账】仍为空；现已把台账传入 L2 动作，打开/取出/放入成功后按窗口实际内容记账，仅记可存取容器，`storage-ledger.test.js` 补了对应用例。
-- [ ] **实机测试新增待查问题**（2026-12-31 夜，详见 `evidence/steward-e2e-2026-12-31/RESULTS.md`）：① `place`/`place_block` 放种子类物品实际种下但写后核对按物品名比对误报（`actual wheat, expected wheat_seeds`、`actual carrots, expected carrot`）；② 刚合成的木镐 `equip` 报 `wrong_item actual null`；③ 放箱子多次失败（`still white_banner`、`still air`、书架占位），根因未查；④ 任务链路因 sidecar 默认能力集未启用而未测到，需带全量 `MCAGENT_CAPABILITIES` 重测。
+- [ ] **实机测试新增待查问题**（2026-12-31 夜，详见 `evidence/steward-e2e-2026-12-31/RESULTS.md`）：① `place`/`place_block` 放种子类物品写后核对误报——已修（按作物方块名核对，待实机复测）；② `equip` 报 `wrong_item actual null`——已修（点击前同步窗口并重试一次，待实机复测）；③ 放箱子失败——已修可替换判定与服务端拒绝映射（白旗帜不再当可替换、角色占位标 `self`、仍报 `target_occupied`，待实机复测）；④ 任务链路因 sidecar 默认能力集未启用而未测到，需带全量 `MCAGENT_CAPABILITIES` 重测。

@@ -120,3 +120,4 @@
 - 写前日志：`mcagent-body/src/capabilities/journal.js` 按 `run_id` 内存记录（最多 64 个运行、每个 512 条），`dig`/`place`/`plant` 在成功变化后记录（`till` 耕地不可逆、交互与物品/容器变化不承诺恢复，不记）；任务失败/阻塞/叫停时结果附带 `changes`；`POST /tasks/restore` 在任务结束后、身体空闲时倒序尽力恢复并逐条报告。恢复不跨 sidecar 重启，不重新校验授权区域（恢复的是同一运行里已授权的改动）。
 - 补救：`mcagent-body/src/tasks/remedy.js` 接入内核 `executeAct`，覆盖动作级 `no_tool`（换工具后重试）、`verification_failed`（重观察后重试）、`target_occupied`/`not_interactable`（等待后重试）；每原因最多 1 次、总次数默认 2、冷却 5 秒；任务级原因仍由任务与 provision/needs 处理；超时不自动重发写动作；取消/抢占不补救。
 - 离线聚合：`mcagent-body/scripts/aggregate-failures.js` 读插件审计 JSONL 与 sidecar 日志，`server.js` 增加任务终态 `task_done` 键值日志行。
+- 实机缺陷修复（2027-01-01）：`place` 放种子类物品按作物方块名核对（`wheat_seeds`→`wheat`、`carrot`→`carrots` 等）；可替换判定收紧为空气与植物类方块（白旗帜、火把等空碰撞箱方块不再当作可替换）；服务端拒绝放置映射为 `target_occupied`，角色自身占位时标 `entity: self`；`session.equip` 点击前先同步窗口、核对失败时重试一次。

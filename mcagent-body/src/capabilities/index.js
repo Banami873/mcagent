@@ -20,11 +20,13 @@ const journal = require('./journal');
 const {
   CROP_INFO,
   CROP_BY_BLOCK,
+  PLANTABLE_BY_ITEM,
   cropStateInBox,
   tillSoil,
   plantCrop,
   normalizeName: normalizeCropName,
 } = require('../primitives/farm');
+const { isReplaceableBlock } = require('../primitives/replaceable');
 const {
   BREEDABLE_ANIMALS,
   defaultFoodFor,
@@ -293,11 +295,18 @@ function pointInBox(pos, box, pad = 0) {
 }
 
 function isReplaceable(block) {
-  if (!block) return false;
-  const name = normalizeBlockName(block.name);
-  if (name === 'air' || name === 'cave_air' || name === 'void_air') return true;
-  if (name === 'water' || name === 'flowing_water' || name === 'lava' || name === 'flowing_lava') return false;
-  return block.boundingBox === 'empty';
+  return isReplaceableBlock(block);
+}
+
+function selfOccupiesBlock(bot, pos) {
+  const entity = bot && bot.entity;
+  const p = entity && entity.position;
+  if (!p || !finite(p.x) || !finite(p.y) || !finite(p.z)) return false;
+  const w = finite(entity.width) && entity.width > 0 ? entity.width : 0.6;
+  const h = finite(entity.height) && entity.height > 0 ? entity.height : 1.8;
+  return p.x - w / 2 < pos.x + 1 && p.x + w / 2 > pos.x
+    && p.y < pos.y + 1 && p.y + h > pos.y
+    && p.z - w / 2 < pos.z + 1 && p.z + w / 2 > pos.z;
 }
 
 function isSolid(block) {
@@ -1022,6 +1031,18 @@ function createCapabilityExecutor(options = {}) {
         if (signal) signal.addEventListener('abort', onAbort, { once: true });
         try {
           await bot.placeBlock(chosen.support, vec(chosen.dir.face[0], chosen.dir.face[1], chosen.dir.face[2]));
+        } catch (err) {
+          const msg = err && err.message ? String(err.message) : '';
+          const refused = msg.match(/Server refused to place .*: the block is still (\S+)/);
+          if (refused) {
+            const detail = { target: pos, block: refused[1], refused: true };
+            if (selfOccupiesBlock(bot, pos)) {
+              detail.entity = 'self';
+              throw new TaskError('target_occupied', '放置被服务端拒绝：角色正站在目标位置', detail);
+            }
+            throw new TaskError('target_occupied', `放置被服务端拒绝：目标位置仍是 ${refused[1]}`, detail);
+          }
+          throw err;
         } finally {
           if (signal) signal.removeEventListener('abort', onAbort);
         }
@@ -1029,7 +1050,9 @@ function createCapabilityExecutor(options = {}) {
         const after = blockAt(bot, pos);
         const afterName = after ? normalizeBlockName(after.name) : '';
         const itemName = normalizeBlockName(item);
-        let placedOk = Boolean(after) && !isReplaceable(after) && afterName === itemName;
+        const plantable = PLANTABLE_BY_ITEM.get(itemName);
+        const expectedBlock = plantable ? plantable.block : itemName;
+        let placedOk = Boolean(after) && afterName === expectedBlock;
         let landedAt = null;
         if (!placedOk && GRAVITY_BLOCKS.has(itemName)) {
           // 重力方块落入水中会沉底：向下找第一格非空气非水的方块核对落点
@@ -1038,7 +1061,7 @@ function createCapabilityExecutor(options = {}) {
             if (!below) break;
             const bn = normalizeBlockName(below.name);
             if (bn === 'air' || bn === 'cave_air' || bn === 'void_air' || bn === 'water' || bn === 'flowing_water') continue;
-            if (bn === itemName) {
+            if (bn === expectedBlock) {
               placedOk = true;
               landedAt = { x: pos.x, y: pos.y - dy, z: pos.z };
             }
@@ -1049,7 +1072,7 @@ function createCapabilityExecutor(options = {}) {
         if (!placedOk && itemName === 'sponge' && afterName === 'wet_sponge') placedOk = true;
         if (!placedOk) {
           throw new TaskError('verification_failed', '放置后目标方块未变为预期物品', {
-            target: pos, expected: item, actual: after ? after.name : null,
+            target: pos, expected: item, expected_block: expectedBlock, actual: after ? after.name : null,
           });
         }
         return {

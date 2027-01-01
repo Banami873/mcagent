@@ -228,6 +228,7 @@ test('dig/place 成功变化时按 run_id 写 journal，无 run_id 不记', asyn
   const dug = await exec.act('dig', { x: 1, y: 64, z: 0 }, m);
   assert.equal(dug.ok, true);
   bot.heldItem = { name: 'dirt', count: 5 };
+  bot.entity.position = { x: 0, y: 64, z: -2 };
   const placed = await exec.act('place', { x: 0, y: 64, z: 0, against: 'down', item: 'dirt' }, m);
   assert.equal(placed.ok, true);
 
